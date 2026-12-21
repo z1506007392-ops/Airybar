@@ -261,10 +261,21 @@ impl IAudioEndpointVolumeCallback_Impl for VolumeCallback_Impl {
     fn OnNotify(&self, data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
         // Runs on a Core Audio thread: only copy the numbers and publish.
         if let Some(data) = unsafe { data.as_ref() } {
-            let mut state = latest();
-            state.volume = scalar_to_percent(data.fMasterVolume);
-            state.muted = data.bMuted.as_bool();
-            publish(state);
+            // Changed in place under one lock: a read-then-publish could write back an older device list
+            // that the worker published in between (a device switch) with the new volume.
+            let (volume, muted) = (scalar_to_percent(data.fMasterVolume), data.bMuted.as_bool());
+            let snapshot = {
+                let mut l = LATEST.lock();
+                if l.volume == volume && l.muted == muted {
+                    return Ok(());
+                }
+                l.volume = volume;
+                l.muted = muted;
+                l.clone()
+            };
+            if let Some(app) = APP.get() {
+                app.emit("audio:state", serde_json::to_value(&snapshot).unwrap_or_default());
+            }
         }
         Ok(())
     }

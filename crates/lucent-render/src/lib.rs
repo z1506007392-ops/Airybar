@@ -13,7 +13,7 @@ pub mod text;
 pub mod ui;
 
 pub use frost::{Frost, bright_diffusion, frost_preset};
-pub use text::{DISPLAY, FONTS, Text, TextDraw, TextStyle, set_font};
+pub use text::{DISPLAY, FONTS, Text, TextDraw, TextStyle, has_han, set_font};
 pub use ui::{ICON_LAYERS, ICON_MIPS, ICON_SIZE, NO_CLIP, PICTURE_LAYERS, PICTURE_MIPS, PICTURE_SIZE, Quad, Rgba};
 
 /// Uniform slot stride for the blur passes (the minimum dynamic-offset alignment wgpu guarantees).

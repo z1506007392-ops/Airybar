@@ -204,6 +204,8 @@ pub(super) struct Search {
     pub(super) query: String,
     caret: Caret,
     selected: usize,
+    /// The arrow keys moved `selected`: the list scrolls to keep it in view.
+    follow: bool,
     /// Key of the row waiting for its confirming second Enter.
     armed: Option<String>,
     /// The tile is the magnifying glass only: the flyout carries the input.
@@ -644,10 +646,12 @@ impl DockWidget for Search {
                 KeyIn::Down if !items.is_empty() => {
                     self.selected = (self.selected + 1) % items.len();
                     self.armed = None;
+                    self.follow = true;
                 }
                 KeyIn::Up if !items.is_empty() => {
                     self.selected = (self.selected + items.len() - 1) % items.len();
                     self.armed = None;
+                    self.follow = true;
                 }
                 KeyIn::AdminEnter => {
                     if let Some(target) = items.get(self.selected).and_then(admin_target) {
@@ -702,6 +706,17 @@ impl DockWidget for Search {
         self.selected = self.selected.min(items.len().saturating_sub(1));
         let row_h = 40.0;
         let list_h = (items.len() as f32 * row_h).min(row_h * 8.0);
+        // Up / Down past the eighth row: scroll so the selected row stays on screen (Enter runs what is shown).
+        if std::mem::take(&mut self.follow) {
+            let id = ui.id(1);
+            let cur = ui.input.scroll.get(&id).copied().unwrap_or(0.0);
+            let top = self.selected as f32 * row_h;
+            if top < cur {
+                ui.scroll_to(1, top);
+            } else if top + row_h > cur + list_h {
+                ui.scroll_to(1, top + row_h - list_h);
+            }
+        }
         let mut clicked = None;
         let mut right_clicked = None;
         let sel = self.selected;

@@ -40,6 +40,14 @@ const ROWS: usize = 3;
 /// The open folder's card: three columns, like Windows.
 const CARD_COLS: usize = 3;
 const CELL_H: f32 = 86.0;
+
+/// An open folder card's columns and rows for `n` apps in a grid `area_h` tall: three columns while the rows fit,
+/// then wider (up to the grid's six) rather than taller, so the cells never run past the card onto the rows below.
+fn card_grid(n: usize, area_h: f32) -> (usize, usize) {
+    let fit = (((area_h - 50.0) / CELL_H).floor().max(1.0)) as usize;
+    let cols = if n > fit * CARD_COLS { n.div_ceil(fit).min(COLS) } else { n.clamp(1, CARD_COLS) };
+    (cols, n.div_ceil(cols).clamp(1, fit))
+}
 /// How long the cursor must rest on a tile's edge before the grid makes room for the dragged item.
 const SHIFT_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 /// A typed command's row: two of them take one line of the grid.
@@ -416,7 +424,10 @@ impl StartMenu {
         let n = cmds.len() + grid.len();
         if n == 0 {
             None
-        } else if self.picked || self.query.trim().is_empty() {
+        } else if self.query.trim().is_empty() {
+            // The pinned grid; the A–Z list hides it, so nothing there is picked.
+            (!self.all_apps).then(|| self.selected.min(n - 1))
+        } else if self.picked {
             Some(self.selected.min(n - 1))
         } else {
             default_pick(&self.query, self.fresh(cx), cmds, grid)
@@ -608,7 +619,8 @@ impl StartMenu {
             if self.letters_open && self.all_apps && self.query.is_empty() {
                 match &k {
                     KeyIn::Text(t) => {
-                        self.jump = t.chars().next().map(|c| if c.is_alphabetic() { c.to_ascii_uppercase() } else { '#' });
+                        // The headings' own mapping: « é » jumps to E and « 微 » to W, like the list's letters.
+                        self.jump = (!t.is_empty()).then(|| lucent_core::win32::app_search::index_letter(t));
                         self.letters_open = false;
                         continue;
                     }
@@ -669,6 +681,10 @@ impl StartMenu {
                 }
                 KeyIn::Enter => {
                     let Some(i) = pick else { continue };
+                    // Nothing typed and no arrow key yet: no app is highlighted, so Enter opens none.
+                    if self.query.trim().is_empty() && !self.picked {
+                        continue;
+                    }
                     if let Some(cmd) = cmds.get(i) {
                         // Held here: a second Enter confirms this same row.
                         self.select(i);
@@ -1127,9 +1143,7 @@ impl StartMenu {
     /// so a cell under the card would bleed through it).
     fn folder_card(&self, area: [f32; 4]) -> Option<[f32; 4]> {
         let g = self.groups.get(self.fold?)?;
-        let n = g.apps.len();
-        let cols = n.clamp(1, CARD_COLS);
-        let rows = n.saturating_sub(1) / CARD_COLS + 1;
+        let (cols, rows) = card_grid(g.apps.len(), area[3]);
         let cell = ((area[2] - 24.0) / COLS as f32).min(96.0);
         let w = (cols as f32 * cell + 24.0).min(area[2]);
         let h = (38.0 + rows as f32 * CELL_H + 12.0).min(area[3]);
@@ -1146,8 +1160,7 @@ impl StartMenu {
         let g = self.groups.get(fi)?.clone();
         let cx = ui.cx;
         let n = g.apps.len();
-        let cols = n.clamp(1, CARD_COLS);
-        let rows = n.saturating_sub(1) / CARD_COLS + 1;
+        let (cols, rows) = card_grid(n, area[3]);
         let card = self.folder_card(area)?;
         let e = if self.fold_open { ease_out_back(t) } else { t * t * (3.0 - 2.0 * t) };
         let p = lerp4(self.fold_from, card, e);
@@ -1855,7 +1868,7 @@ impl DockWidget for StartMenu {
                 let target = if live {
                     merge_rect
                 } else {
-                    rects.iter().copied().find(|b| ui.hovered(*b)).or_else(|| cell.filter(|_| searching).and_then(|c| rects.get(c).copied()))
+                    rects.iter().copied().find(|b| ui.hovered(*b)).or_else(|| cell.filter(|_| searching || self.picked).and_then(|c| rects.get(c).copied()))
                 };
                 let mut glow = std::mem::take(&mut self.glow);
                 glow.draw(ui, target);

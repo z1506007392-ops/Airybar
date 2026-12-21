@@ -66,7 +66,8 @@ pub fn gb(lang: Lang, v: f64) -> String {
 /// `formatBytesPerSecond`.
 pub fn bps(lang: Lang, v: f64) -> String {
     let fr = lang == Lang::Fr;
-    if v >= 1024.0 * 1024.0 {
+    // From 1023.5 KB/s, which would round to « 1024 KB/s », on to MB/s.
+    if v >= 1024.0 * 1024.0 - 512.0 {
         format!("{} {}", decimal(lang, v / (1024.0 * 1024.0), 1), if fr { "Mo/s" } else { "MB/s" })
     } else if v >= 1024.0 {
         format!("{} {}", decimal(lang, v / 1024.0, 0), if fr { "Ko/s" } else { "KB/s" })
@@ -185,8 +186,9 @@ pub fn money(lang: Lang, v: f64, currency: &str, compact: bool) -> String {
 pub fn countdown(lang: Lang, minutes: f64, short: bool) -> String {
     let fill = |k: &'static str, a: &[(&str, &str)]| lucent_core::i18n::ui_fill(lang, k, a);
     let total = minutes.ceil() as i64;
+    // Branch on the rounded-up minutes: 59.3 min reads « 1h 00 », not « 60 min ».
     if short && minutes > 0.0 {
-        if minutes < 60.0 {
+        if total < 60 {
             return minutes_short(lang, total.max(1));
         }
         let h = total / 60;
@@ -203,7 +205,7 @@ pub fn countdown(lang: Lang, minutes: f64, short: bool) -> String {
     if minutes < 0.0 {
         return fill("fmt.startedAgo", &[("n", &(-minutes).round().to_string())]);
     }
-    if minutes < 60.0 {
+    if total < 60 {
         return fill("fmt.inMinutes", &[("n", &total.max(1).to_string())]);
     }
     let (h, m) = (total / 60, total % 60);

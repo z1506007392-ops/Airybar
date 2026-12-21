@@ -474,6 +474,21 @@ impl<'a> Ui<'a> {
         self.p.measure(self.m, text, size, weight, false)
     }
 
+    /// Width of `text[..end]` as part of `text`: the caret and selection of a text field. A line with any Chinese
+    /// is drawn in the Han face, smaller, but a Latin-only prefix of it (« abc » of « abc中文 ») measured alone
+    /// comes out in Inter, so the caret drifted off inside the Latin part. Such a prefix is measured in the Han face.
+    pub fn prefix_width(&mut self, text: &str, end: usize, size: f32, weight: u16) -> f32 {
+        let prefix = &text[..end];
+        if end == 0 {
+            0.0
+        } else if lucent_render::has_han(text) && !lucent_render::has_han(prefix) {
+            const HAN: &str = "国";
+            (self.measure(&format!("{prefix}{HAN}"), size, weight) - self.measure(HAN, size, weight)).max(0.0)
+        } else {
+            self.measure(prefix, size, weight)
+        }
+    }
+
     /// `text` from `x` (its left edge), centred on `cy`. Returns its width.
     pub fn text(&mut self, text: &str, size: f32, weight: u16, x: f32, cy: f32, color: Rgba) -> f32 {
         let c = self.fade(color);
@@ -1096,7 +1111,7 @@ impl<'a> Ui<'a> {
         let full = self.measure(text, size, 400);
         // Distance of char `i` from the text's start edge. shortcut: logical prefixes, exact for text of one
         // direction; a line mixing Arabic and Latin places the caret by its logical order.
-        let off = |ui: &mut Ui, i: usize| if i == 0 { 0.0 } else { ui.measure(&text[..caret::byte(text, i)], size, 400) };
+        let off = |ui: &mut Ui, i: usize| ui.prefix_width(text, caret::byte(text, i), size, 400);
         // The text's left edge on screen; a line longer than the field scrolls to keep the caret in view.
         let left = |ui: &mut Ui, at: usize| {
             if full <= r[2] {

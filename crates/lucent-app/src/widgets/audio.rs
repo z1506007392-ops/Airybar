@@ -95,7 +95,8 @@ impl DockWidget for Volume {
             let step = wheel_step(lines, &mut self.last_wheel, ui.cx.settings.volume_step);
             let v = (shown + step as f64).clamp(0.0, 100.0);
             self.pending = Some(Pending { value: v, at: Instant::now() });
-            ui.act(Act::Volume(v as u32));
+            // Scrolling down while muted keeps the mute (the core un-mutes on any level > 0); only up un-mutes.
+            ui.act(if muted && step < 0 { Act::VolumeStep(step) } else { Act::Volume(v as u32) });
         }
         let g = speaker(shown, muted || !available);
         let gc = if muted || !available || shown <= 0.0 { RED } else { cx.theme.text };
@@ -205,7 +206,8 @@ pub(crate) fn app_rows(ui: &mut Ui, r: [f32; 4], apps: &[Value], levels: &mut Ha
                     Some(p) => levels.insert(pid, p),
                     None => levels.remove(&pid),
                 };
-                let shown = if app_muted { 0.0 } else { lvl };
+                // A drag while muted moves the knob at once and un-mutes the app, like the master slider.
+                let shown = if app_muted && p.is_none() { 0.0 } else { lvl };
                 let ix = ui.at(r, 4.0, 28.0);
                 let alpha = if flag(a, "active") { 1.0 } else { 0.65 };
                 if flag(a, "isSystem") {
@@ -230,6 +232,9 @@ pub(crate) fn app_rows(ui: &mut Ui, r: [f32; 4], apps: &[Value], levels: &mut Ha
                     let v = (v * 100.0).round() as f64;
                     levels.insert(pid, Pending { value: v, at: Instant::now() });
                     sends.push(Act::AppVolume(pid, v as u32));
+                    if app_muted && v > 0.0 {
+                        sends.push(Act::AppMute(pid, false));
+                    }
                 }
             }
     });
