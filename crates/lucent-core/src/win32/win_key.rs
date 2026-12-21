@@ -598,6 +598,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
             digit: WIN_DIGIT.load(Ordering::SeqCst),
             used: WIN_USED.load(Ordering::SeqCst),
         };
+        // Win+L in a chord: the lock screen took the Win release, so the state still says « held ». A press while
+        // Windows no longer holds that key is a new one: forget the stale press, or this Win press would go to
+        // Windows' Start and Lucent's Alt+Tab would stay off until then. (In a chord Windows got the press, so its
+        // key state is reliable; injected keys, our own replayed press among them, are left alone.)
+        let state = if state.down != 0 && state.chord && pressed && info.flags.0 & LLKHF_INJECTED.0 == 0 && !held(state.down as u16) { WinKey::default() } else { state };
         // Only a fresh Win press asks whether the hook may take over (the checks open a process handle).
         let fresh = info.flags.0 & LLKHF_INJECTED.0 == 0 && is_win && pressed && state.down == 0;
         let shared = keys & KEYS_WIN == 0;
