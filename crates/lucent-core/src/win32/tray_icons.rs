@@ -320,6 +320,18 @@ struct Entry {
     snapshot: Option<Vec<u8>>,
 }
 
+/// What makes two registry entries one icon to the user: the tooltip and the picture Windows saved for it. Two programs
+/// of one vendor can share both: NVIDIA app's `nvcontainer.exe` and the driver's `NVDisplay.Container.exe` each register
+/// the same « NVIDIA Settings » icon, and both open NVIDIA app. None when either is missing (Windows 10's `IconStreams`
+/// has neither): such entries are never merged.
+fn look(e: &Entry) -> Option<(String, Vec<u8>)> {
+    let tip = fold(&e.tooltip);
+    if tip.is_empty() {
+        return None;
+    }
+    Some((tip, e.snapshot.clone()?))
+}
+
 fn reg_value(key: HKEY, sub: &str, name: &str, flags: windows::Win32::System::Registry::REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
     let wsub = wide(sub);
     let wname = wide(name);
@@ -639,6 +651,8 @@ pub fn list() -> Vec<TrayIcon> {
     let seen = SEEN_NAMES.lock().clone();
     let now = Instant::now();
     let mut covered_exes: HashSet<String> = HashSet::new();
+    // The `look` of every item listed so far: a second entry that looks the same is the same icon (`look`).
+    let mut looks: HashSet<(String, Vec<u8>)> = HashSet::new();
     let mut out = Vec::new();
 
     // First emit live icons tracked directly by `tray_host` so multi-icon apps and live `szTip` tooltips stay intact.
@@ -668,6 +682,7 @@ pub fn list() -> Vec<TrayIcon> {
         if !live.clickable && lower != own {
             tray_host::ask_again(&pids(&lower));
         }
+        looks.extend(reg.and_then(look));
         out.push(TrayIcon {
             id: live.id,
             name: apps_enum::tidy_name(&clean_name(&name)).to_string(),
@@ -680,10 +695,18 @@ pub fn list() -> Vec<TrayIcon> {
     }
 
     // Fall back to registry entries (`NotifyIconSettings` / `IconStreams`) for apps started before `tray_host` began listening.
+    // Of entries that look the same (`look`), the one the user put on the taskbar is kept.
+    let mut entries = entries;
+    entries.sort_by_key(|e| !e.promoted);
     for e in entries {
         let lower = e.exe.to_ascii_lowercase();
         if covered_exes.contains(&lower) || ABSENT.lock().contains(&lower, now, ABSENT_TTL) {
             continue;
+        }
+        if let Some(l) = look(&e) {
+            if !looks.insert(l) {
+                continue;
+            }
         }
         let name = seen
             .iter()
@@ -1316,6 +1339,26 @@ mod tests {
         }
         assert!(!same(&badge, false) && !same(&badge, true), "an unread badge stays");
         assert!(!same(&image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4])), false));
+    }
+
+    #[test]
+    fn entries_with_the_same_tooltip_and_picture_look_the_same() {
+        let entry = |exe: &str, tooltip: &str, snapshot: Option<&[u8]>| Entry {
+            id: exe.into(),
+            exe: exe.into(),
+            tooltip: tooltip.into(),
+            promoted: false,
+            snapshot: snapshot.map(<[u8]>::to_vec),
+        };
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 1, 2, 3];
+        let app = entry(r"c:\program files\nvidia corporation\nvcontainer\nvcontainer.exe", "NVIDIA 设置", Some(png));
+        let driver = entry(r"c:\windows\system32\driverstore\nvdisplay.container.exe", " nvidia 设置 ", Some(png));
+        assert!(look(&app).is_some() && look(&app) == look(&driver), "one icon, listed once");
+        let other = entry(r"c:\a\b.exe", "NVIDIA 设置", Some(&[0x89, b'P', b'N', b'G', 9]));
+        assert_ne!(look(&app), look(&other), "another picture is another icon");
+        assert_ne!(look(&app), look(&entry(r"c:\a\c.exe", "Steam", Some(png))), "another name is another icon");
+        assert_eq!(look(&entry(r"c:\a\d.exe", "", Some(png))), None, "no name: never merged");
+        assert_eq!(look(&entry(r"c:\a\e.exe", "NVIDIA 设置", None)), None, "no picture (Windows 10): never merged");
     }
 
     #[test]

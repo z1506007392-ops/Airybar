@@ -493,19 +493,36 @@ impl<'a> Ui<'a> {
         self.p.label(self.m, text, size, weight, x, w, cy, align, c)
     }
 
+    /// `text` broken into lines at most `w` wide. A word wider than the line breaks between characters: Chinese
+    /// and Japanese have no spaces, and a whole sentence of them used to end up on one line, cut with « … ».
+    pub fn wrap(&mut self, text: &str, size: f32, weight: u16, w: f32) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            if let Some(last) = out.last_mut() {
+                let joined = format!("{last} {word}");
+                if self.measure(&joined, size, weight) <= w {
+                    *last = joined;
+                    continue;
+                }
+            }
+            let mut cur = String::new();
+            for ch in word.chars() {
+                cur.push(ch);
+                if cur.chars().count() > 1 && self.measure(&cur, size, weight) > w {
+                    cur.pop();
+                    out.push(std::mem::take(&mut cur));
+                    cur.push(ch);
+                }
+            }
+            out.push(cur);
+        }
+        out
+    }
+
     /// `text` word-wrapped in `[x, w]` from `top`, `line_h` per line, aligned to the reading start. Returns its height.
     #[allow(clippy::too_many_arguments)]
     pub fn wrapped(&mut self, text: &str, size: f32, weight: u16, x: f32, w: f32, top: f32, line_h: f32, color: Rgba) -> f32 {
-        let mut lines: Vec<String> = Vec::new();
-        for word in text.split_whitespace() {
-            match lines.last_mut() {
-                Some(l) if self.measure(&format!("{l} {word}"), size, weight) <= w => {
-                    l.push(' ');
-                    l.push_str(word);
-                }
-                _ => lines.push(word.to_string()),
-            }
-        }
+        let lines = self.wrap(text, size, weight, w);
         for (i, l) in lines.iter().enumerate() {
             self.label(l, size, weight, x, w, top + line_h * (i as f32 + 0.5), Align::Start, color);
         }
