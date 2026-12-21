@@ -236,7 +236,7 @@ pub(crate) fn icons(data: &super::data::Data) -> impl Iterator<Item = &Value> {
 /// The pointer is already unfolded into the same virtual space as the card.
 pub(crate) fn hit(widgets: &super::Widgets, size: &Size, pref: &str, rtl: bool, p: (f32, f32)) -> Option<String> {
     let f = widgets.flyout.as_ref()?;
-    if f.closing || f.alpha <= 0.5 || widgets.items.get(f.index)?.widget != "hidden-tray" || !super::ui::inside(f.rect, p) {
+    if f.closing || f.alpha <= 0.5 || !widgets.tray_flyout() || !super::ui::inside(f.rect, p) {
         return None;
     }
     let [x, y, w, h] = f.rect;

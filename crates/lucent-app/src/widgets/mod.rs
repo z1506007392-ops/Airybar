@@ -445,6 +445,7 @@ pub fn place_flyout(anchor: [f32; 4], w: f32, h: f32, window_w: f32, below: bool
 
 pub struct Flyout {
     pub index: usize,
+    pub opened_at: std::time::Instant,
     /// The card, CSS px in the window (last frame).
     pub rect: [f32; 4],
     pub alpha: f32,
@@ -596,6 +597,11 @@ impl Widgets {
         self.flyout.as_ref().filter(|f| !f.closing).map(|f| f.index)
     }
 
+    /// Includes the fade out, so closing the tray never triggers a late resize.
+    pub fn tray_flyout(&self) -> bool {
+        self.flyout.as_ref().is_some_and(|f| !f.options && self.items.get(f.index).is_some_and(|it| it.widget == "hidden-tray"))
+    }
+
     /// Widget id of the currently open (not closing) flyout, if any.
     pub fn open_widget_id(&self) -> Option<&str> {
         self.open_index().map(|i| self.items[i].widget.as_str())
@@ -634,7 +640,7 @@ impl Widgets {
             // From a shown neighbour: no fade, the card slides over from where that one is.
             let slide = self.flyout.as_ref().filter(|f| !f.closing && f.alpha > 0.5 && f.rect[3] > 0.0).map(|f| (f.rect, 0.0));
             let (alpha, fits) = if slide.is_some() { (1.0, true) } else { (0.0, false) };
-            self.flyout = Some(Flyout { index: i, rect: [0.0; 4], alpha, closing: false, fits, need: 0.0, slide, options: false });
+            self.flyout = Some(Flyout { index: i, opened_at: std::time::Instant::now(), rect: [0.0; 4], alpha, closing: false, fits, need: 0.0, slide, options: false });
             self.input.scroll.clear();
         }
     }
@@ -644,7 +650,7 @@ impl Widgets {
         if i >= self.menu_index() {
             return;
         }
-        self.flyout = Some(Flyout { index: i, rect: [0.0; 4], alpha: 0.0, closing: false, fits: false, need: 0.0, slide: None, options: true });
+        self.flyout = Some(Flyout { index: i, opened_at: std::time::Instant::now(), rect: [0.0; 4], alpha: 0.0, closing: false, fits: false, need: 0.0, slide: None, options: true });
         self.input.scroll.clear();
     }
 
@@ -761,8 +767,18 @@ impl Widgets {
 
     fn paint_flyout(&mut self, out: &mut Frame, cx: &CxParts, m: &mut dyn Measure, window: (f32, f32), dt: f32) {
         self.card = None;
+        let tray = self.tray_flyout();
         let Some(f) = &mut self.flyout else { return };
         let i = f.index;
+        // A cold tray poll normally finishes before the fade would finish. Keep the demand
+        // active and let the result wake us instead of flashing a differently sized loading card.
+        if tray && !f.closing && f.slide.is_none() && f.rect[3] == 0.0 && self.data.get("tray").is_null() {
+            let remaining = 0.18 - f.opened_at.elapsed().as_secs_f32();
+            if remaining > 0.0 {
+                out.wake_at(Some(remaining));
+                return;
+            }
+        }
         let rate = if f.closing { FLYOUT_OUT } else { FLYOUT_IN };
         let target = if f.closing || !f.fits { 0.0 } else { 1.0 };
         f.alpha += (target - f.alpha) * (1.0 - (-dt * rate).exp());
@@ -833,8 +849,14 @@ impl Widgets {
             h
         };
         let h = (used + 2.0 * pad).min(FLYOUT_MAX_H);
-        let placed = place_flyout(anchor, w, h, window.0, below);
-        let rise = (1.0 - alpha) * if below { -6.0 } else { 6.0 };
+        let mut placed = place_flyout(anchor, w, h, window.0, below);
+        // Fade the tray in place. Moving the glass changes the capture bounds and blur
+        // texture on each frame, particularly visible across contrasting window edges.
+        if tray {
+            placed[0] = (placed[0] * s).round() / s;
+            placed[1] = (placed[1] * s).round() / s;
+        }
+        let rise = if tray { 0.0 } else { (1.0 - alpha) * if below { -6.0 } else { 6.0 } };
         // The card: its own place, or on its way there from the neighbour's card (ease-out cubic, size morphs too).
         let card = match slide {
             Some((from, t)) => {

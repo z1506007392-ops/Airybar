@@ -1020,6 +1020,12 @@ impl Dock {
             return;
         }
         self.popup_closed = None;
+        // The compact tray usually fits the existing surface. Moving the native window
+        // and resizing its swapchain mid-fade can expose the windows underneath.
+        let need = self.widgets.room_needed();
+        if self.widgets.tray_flyout() && need <= 0.5 && self.menu.is_none() && self.preview.is_none() && !self.dropping() {
+            return;
+        }
         // Measure from the actual client area. A delayed WM_SIZE must not add
         // the same missing height twice.
         let mut extra = POPUP_ROOM - COMPACT_ROOM;
@@ -1027,7 +1033,6 @@ impl Dock {
             // Match the menu's 4 px cursor gap and 8 px outer margin.
             extra = extra.max(menu.rect[3] + 12.0 - COMPACT_ROOM);
         }
-        let need = self.widgets.room_needed();
         if need > 0.5 {
             extra = extra.max((self.screen.1 + need - self.compact_height()).ceil());
         }
@@ -4467,7 +4472,7 @@ mod tests {
         let mut d = dock(Lang::En);
         let h = d.window_height();
         d.widgets.flyout = Some(widgets::Flyout {
-            index: 0, rect: [0.0; 4], alpha: 0.0, closing: false, fits: false, need: 540.0, slide: None, options: false,
+            index: 0, opened_at: Instant::now(), rect: [0.0; 4], alpha: 0.0, closing: false, fits: false, need: 540.0, slide: None, options: false,
         });
         for _ in 0..3 {
             d.reserve_popup_space();
