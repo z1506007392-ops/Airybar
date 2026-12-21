@@ -17,14 +17,18 @@ use super::taskbar;
 
 pub const GUARDIAN_FLAG: &str = "--lucent-guardian";
 
-/// Launch the guardian for the current process. Failure is logged, never fatal.
+/// One watcher per process, even after changing taskbar modes. Retry on the
+/// next arm if Windows refused to create the process the first time.
 pub fn spawn() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let result = Command::new(exe)
-        .arg(GUARDIAN_FLAG)
-        .arg(std::process::id().to_string())
-        .creation_flags(CREATE_NO_WINDOW.0 | DETACHED_PROCESS.0)
-        .spawn();
+    static STARTED: once_cell::sync::OnceCell<()> = once_cell::sync::OnceCell::new();
+    let result = STARTED.get_or_try_init(|| {
+        Command::new(std::env::current_exe()?)
+            .arg(GUARDIAN_FLAG)
+            .arg(std::process::id().to_string())
+            .creation_flags(CREATE_NO_WINDOW.0 | DETACHED_PROCESS.0)
+            .spawn()
+            .map(|_| ())
+    });
     if let Err(err) = result {
         eprintln!("[lucent] could not start taskbar guardian: {err}");
     }

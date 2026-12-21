@@ -223,7 +223,10 @@ impl TaskbarGuard {
             eprintln!("lucent-obsidian: Lucent (Tauri) is running and owns the taskbar: --hide-taskbar ignored");
             return None;
         }
-        guardian::install_crash_guards();
+        // A mode change replaces TaskbarGuard, but the hooks and the guardian
+        // live until this process exits.
+        static HOOKS: std::sync::Once = std::sync::Once::new();
+        HOOKS.call_once(guardian::install_crash_guards);
         // Dropping the previous guard (the mode changed in Settings) latched « quitting », which refuses every hide.
         taskbar::cancel_quit();
         taskbar::init();
