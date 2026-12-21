@@ -239,6 +239,19 @@ pub fn reset_in(lang: Lang, secs: f64) -> String {
 
 /// `formatHour`: "16h" (French, 24 h) / "4pm".
 pub fn hour(lang: Lang, time_format: &str, h: u32) -> String {
+    // Chinese and Japanese: 24 h by default, like Windows' own zh-CN / ja-JP clock, with their hour sign (« 16时 »,
+    // « 下午4时 »), never an English « 4pm ».
+    if let Some((sign, am, pm)) = match lang {
+        Lang::Zh => Some(("时", "上午", "下午")),
+        Lang::Ja => Some(("時", "午前", "午後")),
+        _ => None,
+    } {
+        if time_format == "12h" {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            return format!("{}{h12}{sign}", if h < 12 { am } else { pm });
+        }
+        return format!("{h}{sign}");
+    }
     let h24 = time_format == "24h" || (time_format != "12h" && lang == Lang::Fr);
     if h24 {
         format!("{h}h")
@@ -275,9 +288,10 @@ pub fn month_day(lang: Lang, d: NaiveDate) -> String {
     }
 }
 
-/// `firstDayOfWeek` as days from Monday: Monday in French, Sunday otherwise (as the WebView).
+/// `firstDayOfWeek` as days from Monday: Monday in French and Chinese (a week starts on Monday in China, as in
+/// Windows' zh-CN calendar), Sunday otherwise (as the WebView).
 pub fn first_weekday(lang: Lang) -> u32 {
-    if lang == Lang::Fr { 0 } else { 6 }
+    if matches!(lang, Lang::Fr | Lang::Zh) { 0 } else { 6 }
 }
 
 /// `formatRelativeDay`: "today" / "tomorrow" / "on Thursday".
@@ -514,6 +528,10 @@ mod tests {
         assert_eq!(reset_in(Lang::Ru, 76.0 * 3600.0), "3 дн. 4 ч");
         assert_eq!(hour(Lang::En, "auto", 16), "4pm");
         assert_eq!(hour(Lang::Fr, "auto", 16), "16h");
+        assert_eq!(hour(Lang::Zh, "auto", 16), "16时");
+        assert_eq!(hour(Lang::Zh, "12h", 16), "下午4时");
+        assert_eq!(hour(Lang::Zh, "12h", 0), "上午12时");
+        assert_eq!(hour(Lang::Ja, "auto", 9), "9時");
         assert_eq!(month_year(Lang::Fr, 2026, 11), "Novembre 2026");
     }
 

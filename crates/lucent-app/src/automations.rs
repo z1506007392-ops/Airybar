@@ -309,12 +309,72 @@ pub fn provider_of<'a>(topic: &str, v: &'a Value) -> Option<&'a str> {
 }
 
 /// Toasts for results that come back as events: a failed act, an ejected drive.
+/// The act's code name in Simplified Chinese: the failure toast read « volume失败 », half English. No dictionary has
+/// these names yet; the other languages keep the code name, as before.
+fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
+    if lang != Lang::Zh {
+        return None;
+    }
+    Some(match what {
+        "launcher" => "启动器",
+        "floating picture" => "悬浮图片",
+        "wifi" => "Wi-Fi",
+        "wifi page" => "Wi-Fi 页面",
+        "volume" => "调整音量",
+        "run as administrator" => "以管理员身份运行",
+        "open" => "打开",
+        "open path" => "打开路径",
+        "desktop" => "桌面",
+        "new desktop" => "新建桌面",
+        "brightness" => "调整亮度",
+        "uninstall" => "卸载",
+        "tray icon" => "托盘图标",
+        "task view" => "任务视图",
+        "start image" => "开始按钮图片",
+        "start Ollama" => "启动 Ollama",
+        "sign in" => "登录",
+        "show player" => "显示播放器",
+        "settings" => "设置",
+        "seek" => "调整播放进度",
+        "secret" => "保存密钥",
+        "recent" => "最近打开",
+        "radio" => "无线开关",
+        "power" => "电源操作",
+        "paste" => "粘贴",
+        "output device" => "切换输出设备",
+        "notifications" => "通知",
+        "notification" => "通知",
+        "note" => "保存笔记",
+        "mute" => "静音",
+        "microphone" => "麦克风",
+        "media" => "媒体控制",
+        "local AI" => "本地 AI",
+        "liner" => "Liner",
+        "launch" => "启动应用",
+        "launch game" => "启动游戏",
+        "keyboard layout" => "切换键盘布局",
+        "image frame" => "图片相框",
+        "hotspot" => "热点",
+        "folder picture" => "文件夹图片",
+        "event" => "添加日程",
+        "diagnostics export" => "导出诊断",
+        "dark mode" => "深色模式",
+        "copy" => "复制",
+        "battery saver" => "省电模式",
+        "app volume" => "调整应用音量",
+        "app mute" => "应用静音",
+        "app icon" => "应用图标",
+        "eject" => "弹出",
+        _ => return None,
+    })
+}
+
 pub fn from_event(topic: &str, v: &Value, usb: &Value, lang: Lang) -> Option<Toast> {
     match topic {
         "act:failed" => {
             let what = text(v, "what");
             // The act's code name, in the UI language when it has one.
-            let action = ui_dyn(lang, &format!("act.{what}")).unwrap_or(what);
+            let action = ui_dyn(lang, &format!("act.{what}")).or_else(|| act_name_zh(lang, what)).unwrap_or(what);
             Some(Toast::new(format!("act-{what}"), "warning", ui_fill(lang, "sysmenu.failed", &[("action", action)]), Some(text(v, "error").to_string())))
         }
         "usb:ejected" => {
@@ -521,5 +581,7 @@ mod tests {
         assert_eq!(busy.kind.as_deref(), Some("warning"));
         let failed = from_event("act:failed", &json!({ "what": "volume", "error": "no device" }), &Value::Null, Lang::En).unwrap();
         assert_eq!(failed.title, "volume failed");
+        let zh = from_event("act:failed", &json!({ "what": "volume", "error": "no device" }), &Value::Null, Lang::Zh).unwrap();
+        assert_eq!(zh.title, "调整音量失败");
     }
 }
