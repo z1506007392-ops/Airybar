@@ -311,6 +311,8 @@ struct StartMenu {
     uninstall_armed: bool,
     /// A right-clicked folder (and its cell): the header becomes its Rename / Delete bar.
     folder_bar: Option<(usize, [f32; 4])>,
+    /// The header's height at the last frame: the band its buttons were seen in when a click was aimed at them.
+    head_seen: f32,
     power_open: bool,
     /// The profiles row above the options, a right-clicked profile's Rename / Delete bar (Delete asked once more),
     /// and a profile being renamed (old name, typed text).
@@ -1693,6 +1695,13 @@ impl DockWidget for StartMenu {
         let selected = self.pick(cx, &cmds, &grid).and_then(|i| i.checked_sub(cmds.len())).and_then(|i| grid.get(i));
         let app = match selected { Some(Item::App(a, _)) => Some(a), _ => None };
         let head = self.header(ui, r, y, searching, app);
+        // A click on the header's buttons (« Pin to Lucent »…) folds the header back in this same frame, and the list
+        // under it moves up under the pointer: the same release must not also open the app now there.
+        let band = [r[0], y, r[2], self.head_seen.max(head) + 6.0];
+        self.head_seen = head;
+        if ui.input.release.is_some_and(|(x, by, _)| inside(band, (x, by))) {
+            ui.input.release = None;
+        }
         // The menu is as tall as a flyout gets: what a taller header (a right-clicked app's actions) takes comes off the
         // list under it, not off the account row.
         let taller = (head - 28.0).max(0.0);
