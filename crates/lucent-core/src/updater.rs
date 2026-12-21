@@ -14,7 +14,7 @@ use serde_json::Value;
 /// The manifest: an asset of the latest GitHub release of this fork. Upstream's feed offered upstream's installer,
 /// and « Update now » then replaced this build and its fixes. A fork release can only install once it carries a
 /// manifest signed for `PUBKEY`; until then the check reports « no release » and nothing is installed.
-pub const FEED: &str = "https://github.com/z1506007392-ops/Lucent-Obsidian/releases/latest/download/latest.json";
+pub const FEED: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest/download/latest.json");
 /// `plugins.updater.pubkey` of src-tauri/tauri.conf.json (minisign key id A6F52293A5FCBBB1).
 pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2RjUyMjkzQTVGQ0JCQjEKUldTeHUveWxreUwxcG9sVElUNmU3dUwvL2x0UjU2bS94Z2xKNlQxOXpYL051Y1pjZUw1blZpNXcK";
 /// The manifest's platform entry.
@@ -202,6 +202,11 @@ mod tests {
     use super::*;
 
     const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    #[test]
+    fn update_feed_uses_this_forks_releases() {
+        assert_eq!(FEED, "https://github.com/z1506007392-ops/Lucent-Obsidian/releases/latest/download/latest.json");
+    }
 
     #[test]
     fn versions_compare_by_number_and_pre_releases_come_first() {

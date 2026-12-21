@@ -17,7 +17,10 @@ $root = Split-Path $PSScriptRoot -Parent
 $manifest = Join-Path $root "Cargo.toml"
 
 $meta = cargo metadata --format-version 1 --no-deps --manifest-path $manifest | ConvertFrom-Json
-$version = ($meta.packages | Where-Object name -eq "lucent-app").version
+$app = $meta.packages | Where-Object name -eq "lucent-app"
+$version = $app.version
+$repository = $app.repository
+if ($repository -notmatch '^https://github\.com/[\w.-]+/[\w.-]+$') { throw "Invalid Cargo repository URL: $repository" }
 $target = $meta.target_directory
 
 if (-not $SkipBuild) {
@@ -52,7 +55,7 @@ if ($Sign) {
         pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         platforms = [ordered]@{
             "windows-x86_64" = [ordered]@{
-                url       = "https://github.com/Ayoub-Yone/Lucent-Obsidian/releases/download/v$version/$name"
+                url       = "$repository/releases/download/v$version/$name"
                 signature = (Get-Content -Raw "$setup.sig").Trim()
                 sha256    = $hash
             }
