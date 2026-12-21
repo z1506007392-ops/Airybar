@@ -5356,10 +5356,19 @@ fn kill_windows(hwnds: &[i64]) -> Result<(), String> {
     Ok(())
 }
 
+/// The standalone CI preview shares settings but must leave the installed copy's Run entry alone.
+fn is_preview_exe(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("lucent-obsidian-preview.exe"))
+}
+
 /// « Lancer au démarrage de la session »: HKCU Run value, set to this exe or removed.
 fn set_autostart(on: bool) {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegSetValueExW};
     use windows::core::w;
+    let Ok(exe) = std::env::current_exe() else { return };
+    if is_preview_exe(&exe) {
+        return;
+    }
     let mut key = HKEY::default();
     unsafe {
         // Opens it, or makes it: an account where no program ever asked to start has no Run key.
@@ -5367,11 +5376,9 @@ fn set_autostart(on: bool) {
             return;
         }
         if on {
-            if let Ok(exe) = std::env::current_exe() {
-                let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
-                let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
-                let _ = RegSetValueExW(key, w!("LucentObsidian"), None, REG_SZ, Some(bytes));
-            }
+            let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+            let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
+            let _ = RegSetValueExW(key, w!("LucentObsidian"), None, REG_SZ, Some(bytes));
         } else {
             let _ = RegDeleteValueW(key, w!("LucentObsidian"));
         }
@@ -5700,6 +5707,15 @@ fn pick_media_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_standalone_preview_skips_autostart_registration() {
+        use std::path::Path;
+        assert!(is_preview_exe(Path::new("downloads/lucent-obsidian-preview.exe")));
+        assert!(is_preview_exe(Path::new("Lucent-Obsidian-Preview.EXE")));
+        assert!(!is_preview_exe(Path::new("lucent-obsidian.exe")));
+        assert!(!is_preview_exe(Path::new("lucent-obsidian-preview.exe/lucent-obsidian.exe")));
+    }
 
     #[test]
     fn prayer_place_events_survive_an_unrelated_save() {
