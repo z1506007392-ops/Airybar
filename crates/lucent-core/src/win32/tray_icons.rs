@@ -542,7 +542,11 @@ fn remember_name(exe: &str, name: &str) {
 fn live_entries() -> Vec<Entry> {
     let running = running_exes(&running());
     let mut seen = HashSet::new();
-    let mut out: Vec<Entry> = read_entries()
+    // Promoted entries first (stable): when Windows keeps two entries for one exe (an update registers it again),
+    // the dedupe below keeps the one the user put on the taskbar, not whichever the registry lists first.
+    let mut all = read_entries();
+    all.sort_by_key(|e| !e.promoted);
+    let mut out: Vec<Entry> = all
         .into_iter()
         .filter(|e| {
             let lower = e.exe.to_ascii_lowercase();
@@ -1077,7 +1081,8 @@ struct Target {
     candidates: Vec<String>,
 }
 
-fn open_target(t: &Target) -> Result<Outcome, String> {
+/// `id`: the icon the user picked; an app with several icons gets the click on that one, not on whichever changed last.
+fn open_target(t: &Target, id: &str) -> Result<Outcome, String> {
     if t.pids.is_empty() {
         return Err("this app is no longer running".into());
     }
@@ -1112,7 +1117,7 @@ fn open_target(t: &Target) -> Result<Outcome, String> {
     // The click the user meant: the app's own tray handler opens whatever it opens (G-Helper's panel).
     // Never both ways: two clicks would switch UniKey there and back.
     let clicked = if clickable {
-        !invoked && answered(&t.pids, &lower, || tray_host::click(&lower, Click::Left))
+        !invoked && answered(&t.pids, &lower, || tray_host::click_by_id(id, Click::Left) || tray_host::click(&lower, Click::Left))
     } else {
         post_tray_click(&t.pids, &lower)
     };
@@ -1122,7 +1127,7 @@ fn open_target(t: &Target) -> Result<Outcome, String> {
     // Many apps open their window on a double click only (Windows Security, CompactGUI, NVIDIA app, Focusrite: #92).
     // The single click was the first half: the second makes it a double click, before any relaunch (which shows
     // « already running » in single-instance apps).
-    if clickable && answered(&t.pids, &lower, || tray_host::click(&lower, Click::Double)) {
+    if clickable && answered(&t.pids, &lower, || tray_host::click_by_id(id, Click::Double) || tray_host::click(&lower, Click::Double)) {
         return Ok(Outcome::Invoked);
     }
     // What a report needs to say why (#92): never reached when the click worked.
@@ -1262,8 +1267,8 @@ pub fn act(id: &str, action: Action) -> Result<Outcome, String> {
     let exe = target.exe.to_ascii_lowercase();
     let clickable = tray_host::clickable_id(id) || tray_host::clickable(&exe);
     match action {
-        Action::Open | Action::Settings => open_target(&target),
-        Action::Click if !clickable => open_target(&target),
+        Action::Open | Action::Settings => open_target(&target, id),
+        Action::Click if !clickable => open_target(&target, id),
         Action::Click | Action::DoubleClick | Action::Menu => {
             let click = match action {
                 Action::Click => Click::Left,
@@ -1584,7 +1589,7 @@ mod tests {
         let target = Target { exe, pids: pids.clone(), candidates: vec![title.clone()] };
 
         let before = shell_state();
-        assert_eq!(open_target(&target), Ok(Outcome::Focused));
+        assert_eq!(open_target(&target, ""), Ok(Outcome::Focused));
         let quit = quit_target(&target);
         let after = shell_state();
         assert_eq!(quit, Ok(Outcome::Closed));

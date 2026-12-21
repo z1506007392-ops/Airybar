@@ -376,6 +376,10 @@ pub trait DockWidget {
     fn takes_right_click(&self, _p: (f32, f32)) -> bool {
         false
     }
+    /// A middle click at `p` is the widget's own (a kept tray icon quits its app): the bar must not also remove the widget.
+    fn takes_middle_click(&self, _p: (f32, f32)) -> bool {
+        false
+    }
     /// « Paramètres du widget »: paint its own options in `r` (`has_options` lists who has some); height used.
     fn options(&mut self, _ui: &mut Ui, _r: [f32; 4]) -> f32 {
         0.0
@@ -595,6 +599,10 @@ impl Widgets {
 
     pub fn takes_right_click(&self, i: usize, p: (f32, f32)) -> bool {
         self.inst.get(i).is_some_and(|w| w.takes_right_click(p))
+    }
+
+    pub fn takes_middle_click(&self, i: usize, p: (f32, f32)) -> bool {
+        self.inst.get(i).is_some_and(|w| w.takes_middle_click(p))
     }
 
     /// Keyboard focus is wanted: a focus-taking flyout is open.

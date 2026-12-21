@@ -140,6 +140,8 @@ struct Tray {
     pinned: bool,
     /// Those that open their app's own menu, as drawn.
     own_menu: Vec<[f32; 4]>,
+    /// Every kept icon on the bar: a middle click there quits that icon's app, not the widget.
+    kept_rects: Vec<[f32; 4]>,
     /// The last click on a kept icon, for double clicks.
     clicked: Option<(String, std::time::Instant)>,
 }
@@ -195,7 +197,7 @@ fn drive_rows(ui: &mut Ui, r: [f32; 4], y0: f32, list: &[Value]) -> f32 {
         let eject = cx.t("usb.eject");
         let bw = ui.measure(eject, 12.0, 600) + 20.0;
         let x = 8.0 + 16.0 + 10.0;
-        let w = b[2] - x - bw - 16.0;
+        let w = (b[2] - x - bw - 16.0).max(0.0);
         ui.label(&format!("{label} ({})", text(d, "letter")), 12.5, 600, ui.at(b, x, w), w, y + 12.0, Align::Start, text_c);
         ui.progress([ui.at(b, x, w), y + 23.0, w, 4.0], used as f32, if used > 0.9 { RED } else { accent });
         let s = cx.tf("storage.freeOf", &[("free", &format::gb(l, free / 1024f64.powi(3))), ("total", &format::gb(l, total / 1024f64.powi(3)))]);
@@ -219,6 +221,14 @@ fn eject_status(ui: &mut Ui, r: [f32; 4], y: f32) -> f32 {
     if e.is_null() {
         return 0.0;
     }
+    // Shown for 8 s after the eject, then gone (it used to stay up for good, under drives plugged in later).
+    const SHOWN_MS: u64 = 8_000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let age = now.saturating_sub(e.get("at").and_then(Value::as_u64).unwrap_or(0));
+    if age >= SHOWN_MS {
+        return 0.0;
+    }
+    ui.wake_in((SHOWN_MS - age) as f32 / 1000.0 + 0.05);
     let (msg, c) = match e.get("error").and_then(Value::as_str) {
         None => (cx.t("usb.safe").to_string(), cx.theme.muted),
         Some("Device is currently in use") => (cx.t("usb.inUse").to_string(), RED),
@@ -288,6 +298,7 @@ impl DockWidget for Tray {
         // A left / right bar only has room for the chevron: the kept icons stay in the card.
         let fit = ((r[2] - chevron + 0.5) / slot).max(0.0) as usize;
         self.own_menu.clear();
+        self.kept_rects.clear();
         for (i, icon) in kept(cx).into_iter().take(fit).enumerate() {
             let b = [ui.at(r, i as f32 * slot, slot), r[1], slot, r[3]];
             if ui.hovered(b) {
@@ -297,6 +308,7 @@ impl DockWidget for Tray {
             let iy = (r[1] + (r[3] - icon_w) / 2.0).round();
             draw_icon(ui, icon, [ix, iy, icon_w, icon_w]);
             let id = text(icon, "id").to_string();
+            self.kept_rects.push(b);
             if flag(icon, "hasMenu") {
                 self.own_menu.push(b);
                 if ui.clicked_with(b, Button::Right) {
@@ -323,7 +335,10 @@ impl DockWidget for Tray {
         let pref = cx.settings.tray_icon_size.as_str();
         let size = flyout_size(cx.size, cx.settings);
         let u = unit_for(&size, pref);
-        Some((grid_w_for(&size, pref) + 2.0 * 16.0 * u + 24.0 * u).round())
+        let base = (grid_w_for(&size, pref) + 2.0 * 16.0 * u + 24.0 * u).round();
+        // USB drives listed under the icons: their rows (name, bar, free space, Eject) need the USB card's width; a
+        // small grid left them a few px and squeezed the text to nothing.
+        Some(if drives(cx).is_empty() { base } else { base.max(300.0) })
     }
 
     fn opened(&mut self, _acts: &mut Vec<Act>) {
@@ -354,7 +369,9 @@ impl DockWidget for Tray {
         });
         if !icons.is_empty() {
             if let Some(name) = hovered_name.filter(|n| !n.is_empty()) {
-                let size = fsize.small;
+                // Never taller than its pill: the pill follows the grid's unit, the bar's text size can be far larger
+                // (scale 2 with small icons drew 22 px text in a 16 px pill).
+                let size = fsize.small.min((pill_h * 0.7).round());
                 let w = (ui.measure(&name, size, 600) + 24.0).min(r[2]);
                 let x = (r[0] + (r[2] - w) / 2.0).round();
                 ui.quad(Quad::new(x, head_cy - pill_h / 2.0, w, pill_h, with_alpha(text_c, 0.08)).radius(pill_h / 2.0).border(1.0, with_alpha(text_c, 0.10)));
@@ -412,6 +429,9 @@ impl DockWidget for Tray {
 
     fn takes_right_click(&self, p: (f32, f32)) -> bool {
         self.own_menu.iter().any(|r| super::ui::inside(*r, p))
+    }
+    fn takes_middle_click(&self, p: (f32, f32)) -> bool {
+        self.kept_rects.iter().any(|r| super::ui::inside(*r, p))
     }
 }
 

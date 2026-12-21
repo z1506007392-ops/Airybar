@@ -886,7 +886,9 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             let (host, poller) = (host.clone(), poller.clone());
             slow("eject", move || {
                 let r = usb::eject(&id);
-                host.emit("usb:ejected", serde_json::json!({ "id": id, "error": r.as_ref().err() }));
+                // `at`: the card shows the answer for a few seconds only, not under every drive plugged in later.
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                host.emit("usb:ejected", serde_json::json!({ "id": id, "error": r.as_ref().err(), "at": at }));
                 poller.now(Need::Usb);
             })
         }
