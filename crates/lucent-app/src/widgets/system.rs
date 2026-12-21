@@ -264,11 +264,13 @@ fn monitor(ui: &mut Ui, r: [f32; 4], clear: &mut ClearRam) -> f32 {
     ui.spark([x0 + 10.0, top, chart, 34.0], &cx.data.series("cpuPercent"), Some(100.0), accent);
     if !cores.is_empty() {
         let n = cores.len() as f32;
-        let bw = ((chart - 2.0 * (n - 1.0)) / n).max(2.0);
+        // Bar and gap both shrink with many threads (48 or 64 on a workstation), so the row stays inside the card.
+        let gap = if n > 1.0 { 2.0_f32.min(chart / n * 0.3) } else { 0.0 };
+        let bw = ((chart - gap * (n - 1.0)) / n).max(0.5);
         for (i, c) in cores.iter().enumerate() {
             let h = (c.max(8.0) / 100.0) * 22.0;
             let color = if *c >= 90.0 { RED } else if *c >= 70.0 { AMBER } else { accent };
-            ui.quad(lucent_render::Quad::new(x0 + 10.0 + i as f32 * (bw + 2.0), top + 34.0 + 6.0 + 22.0 - h, bw, h, color).radius(2.0_f32.min(bw / 2.0)));
+            ui.quad(lucent_render::Quad::new(x0 + 10.0 + i as f32 * (bw + gap), top + 34.0 + 6.0 + 22.0 - h, bw, h, color).radius(2.0_f32.min(bw / 2.0)));
         }
     }
     let x1 = cell(1);
