@@ -3840,6 +3840,17 @@ impl App {
         if let Some(w) = &self.wizard {
             w.panel.redraw();
         }
+        // Desktop-pinned cards, the island and floating pictures read the theme (and pick live glass) only when they
+        // repaint: a theme change, by hand or the day / night switch, left them in the old colours until then.
+        for p in &self.pinned {
+            p.panel.redraw();
+        }
+        if let Some(is) = &self.island {
+            is.panel.redraw();
+        }
+        for f in &self.floaters {
+            f.panel.redraw();
+        }
     }
 
     /// The Setup Wizard, centred on the main dock's monitor.
@@ -3919,10 +3930,9 @@ impl App {
     fn profile(&mut self, op: widgets::act::ProfileOp, event_loop: &ActiveEventLoop) {
         use lucent_core::storage::profiles::{self, Profiles};
         use widgets::act::ProfileOp;
-        // Settings are saved 250 ms after a change: write them now so the snapshot has them.
-        if let Err(e) = self.settings.save(self.host.db()) {
-            eprintln!("lucent-obsidian: settings: {e}");
-        }
+        // Settings are saved 250 ms after a change: write them now so the snapshot has them. Through
+        // `save_settings`, which keeps the stored theme / frost / language under a command-line override.
+        self.save_settings();
         let mut ps = Profiles::load(self.host.db());
         let mut switched = false;
         match op {

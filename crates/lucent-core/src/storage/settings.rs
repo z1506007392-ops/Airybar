@@ -634,8 +634,28 @@ impl Settings {
         }
     }
 
+    /// The stored object read key by key over the defaults: each key that reads is kept, the others are dropped.
+    fn lenient(json: &str) -> Option<Settings> {
+        let stored: serde_json::Value = serde_json::from_str(json).ok()?;
+        let mut base = serde_json::to_value(Settings::default()).ok()?;
+        for (k, v) in stored.as_object()? {
+            let mut trial = base.clone();
+            trial.as_object_mut()?.insert(k.clone(), v.clone());
+            if serde_json::from_value::<Settings>(trial.clone()).is_ok() {
+                base = trial;
+            }
+        }
+        serde_json::from_value(base).ok()
+    }
+
     pub fn parse(json: &str) -> (Settings, bool) {
-        let Ok(mut settings) = serde_json::from_str::<Settings>(json) else { return (Settings::default(), false) };
+        // One field that no longer reads (a `null` written for a non-finite number, a type changed between
+        // versions) used to throw the whole document away: French, the setup wizard again, and the next save wrote
+        // those defaults over the user's settings. Now only the fields that do not read go back to their default.
+        let parsed = serde_json::from_str::<Settings>(json).ok().or_else(|| Settings::lenient(json));
+        let Some(mut settings) = parsed else {
+            return (Settings { language: crate::i18n::Lang::system().unwrap_or(crate::i18n::Lang::En).code().into(), ..Settings::default() }, false);
+        };
         // `#[serde(default)]` fills a missing `schema` with the current one, so read it raw.
         let raw = serde_json::from_str::<serde_json::Value>(json).ok();
         let stored = raw.as_ref().and_then(|v| v.get("schema").and_then(|s| s.as_u64())).unwrap_or(1) as u32;
@@ -1156,5 +1176,15 @@ mod tests {
         assert_eq!(Settings::parse(r#"{"schema":11,"trayIconSize":"4"}"#).0.tray_icon_size, "14");
         assert_eq!(Settings::parse(r#"{"schema":11,"trayIconSize":"NaN"}"#).0.tray_icon_size, "medium");
         assert_eq!(Settings::parse(r#"{"schema":11,"trayIconSize":"huge"}"#).0.tray_icon_size, "medium");
+    }
+
+    #[test]
+    fn one_unreadable_field_keeps_the_others() {
+        // A non-finite number is stored as `null`, which no f64 field reads.
+        let (s, _) = Settings::parse(r#"{"schema":11,"language":"zh","hasCompletedSetup":true,"startButtonWidth":null,"trayIconSize":7}"#);
+        assert_eq!(s.language, "zh");
+        assert!(s.has_completed_setup);
+        assert_eq!(s.start_button_width, Settings::default().start_button_width);
+        assert_eq!(s.tray_icon_size, Settings::default().tray_icon_size);
     }
 }
