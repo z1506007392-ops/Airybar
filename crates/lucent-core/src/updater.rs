@@ -11,8 +11,10 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-/// The manifest: an asset of the latest GitHub release.
-pub const FEED: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/releases/latest/download/latest.json";
+/// The manifest: an asset of the latest GitHub release of this fork. Upstream's feed offered upstream's installer,
+/// and « Update now » then replaced this build and its fixes. A fork release can only install once it carries a
+/// manifest signed for `PUBKEY`; until then the check reports « no release » and nothing is installed.
+pub const FEED: &str = "https://github.com/z1506007392-ops/Lucent-Obsidian/releases/latest/download/latest.json";
 /// `plugins.updater.pubkey` of src-tauri/tauri.conf.json (minisign key id A6F52293A5FCBBB1).
 pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2RjUyMjkzQTVGQ0JCQjEKUldTeHUveWxreUwxcG9sVElUNmU3dUwvL2x0UjU2bS94Z2xKNlQxOXpYL051Y1pjZUw1blZpNXcK";
 /// The manifest's platform entry.
