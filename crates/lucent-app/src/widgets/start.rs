@@ -48,6 +48,14 @@ fn card_grid(n: usize, area_h: f32) -> (usize, usize) {
     let cols = if n > fit * CARD_COLS { n.div_ceil(fit).min(COLS) } else { n.clamp(1, CARD_COLS) };
     (cols, n.div_ceil(cols).clamp(1, fit))
 }
+
+/// Folder pages share the same grid and hit targets. Clamp after a drag or
+/// unpin removes the last item on the current page.
+fn folder_page(n: usize, capacity: usize, page: usize) -> std::ops::Range<usize> {
+    let start = page.min(n.saturating_sub(1) / capacity) * capacity;
+    start..(start + capacity).min(n)
+}
+
 /// How long the cursor must rest on a tile's edge before the grid makes room for the dragged item.
 const SHIFT_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 /// A typed command's row: two of them take one line of the grid.
@@ -293,6 +301,7 @@ struct StartMenu {
     fold_from: [f32; 4],
     fold_t: f32,
     fold_open: bool,
+    fold_page: usize,
     fold_at: Option<Instant>,
     glow: Glow,
     fold_glow: Glow,
@@ -528,6 +537,7 @@ impl StartMenu {
         self.fold = Some(i);
         self.fold_from = from;
         self.fold_open = true;
+        self.fold_page = 0;
         self.fold_at = None;
         self.fold_glow = Glow::default();
         ui.moving = true;
@@ -1196,7 +1206,27 @@ impl StartMenu {
         let mut closing = ui.icon_button(close, glyph::CLOSE, 10.0, cx.theme.muted, None);
         let cw = inner[2] / cols as f32;
         let top = p[1] + 38.0 + rise;
-        let rects: Vec<[f32; 4]> = (0..n.min(cols * rows))
+        let capacity = cols * rows;
+        let pages = n.div_ceil(capacity);
+        if pages > 1 {
+            let (prev, next) = if cx.rtl { (glyph::CHEVRON_RIGHT, glyph::CHEVRON_LEFT) } else { (glyph::CHEVRON_LEFT, glyph::CHEVRON_RIGHT) };
+            let button = |ui: &Ui, x| [ui.at(inner, inner[2] - x, 24.0), close[1], 24.0, 24.0];
+            let back = ui.icon_button(button(ui, 124.0), prev, 11.0, cx.theme.text, None);
+            let forward = ui.icon_button(button(ui, 52.0), next, 11.0, cx.theme.text, None);
+            let wheel = ui.wheel(p);
+            self.fold_page = self.fold_page.min(pages - 1);
+            if back || wheel > 0.0 {
+                self.fold_page = self.fold_page.saturating_sub(1);
+            } else if forward || wheel < 0.0 {
+                self.fold_page = (self.fold_page + 1).min(pages - 1);
+            }
+            let label = format!("{}/{}", self.fold_page + 1, pages);
+            ui.label(&label, 11.5, 500, ui.at(inner, inner[2] - 100.0, 48.0), 48.0, cy, Align::Center, cx.theme.muted);
+        } else {
+            self.fold_page = 0;
+        }
+        let apps = &g.apps[folder_page(n, capacity, self.fold_page)];
+        let rects: Vec<[f32; 4]> = (0..apps.len())
             .map(|k| [ui.at(inner, (k % cols) as f32 * cw, cw), top + (k / cols) as f32 * CELL_H, cw - 4.0, CELL_H - 4.0])
             .collect();
         let dragging = self.drag.as_ref().is_some_and(|d| d.live);
@@ -1204,7 +1234,7 @@ impl StartMenu {
         let mut glow = std::mem::take(&mut self.fold_glow);
         glow.draw(ui, target);
         self.fold_glow = glow;
-        for (app, b) in g.apps.iter().zip(&rects) {
+        for (app, b) in apps.iter().zip(&rects) {
             self.cell(ui, &Item::App(app.clone(), Some(fi)), *b);
         }
         if g.apps.is_empty() {
@@ -1213,7 +1243,8 @@ impl StartMenu {
         }
         // A click on an empty spot of the card ends a rename, or else closes the folder.
         let on_app = rects.iter().any(|b| inside(*b, ui.input.cursor));
-        if ui.clicked(p) && !on_app && !inside(name_r, ui.input.cursor) && !inside(close, ui.input.cursor) {
+        let header = [p[0], p[1], p[2], 38.0 + rise];
+        if ui.clicked(p) && !on_app && !inside(header, ui.input.cursor) {
             if self.renaming.is_some() {
                 self.finish_rename(ui, true);
             } else {
@@ -1917,6 +1948,20 @@ impl DockWidget for StartMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_pages_reach_every_app_and_clamp_after_removal() {
+        for height in [ROWS as f32 * CELL_H, 160.0] {
+            for n in [0, 1, 6, 12, 13, 18, 32] {
+                let (cols, rows) = card_grid(n, height);
+                let cap = cols * rows;
+                let shown: Vec<_> = (0..n.div_ceil(cap)).flat_map(|i| folder_page(n, cap, i)).collect();
+                assert_eq!(shown, (0..n).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(folder_page(13, 12, 1), 12..13);
+        assert_eq!(folder_page(12, 12, 1), 0..12);
+    }
 
     #[test]
     fn unpinning_takes_the_app_out_of_its_folder() {

@@ -42,40 +42,79 @@ pub struct ScreenTimeDay {
 /// The taskbar state, appbars and exit.log keep their shared `lucent` paths: both apps must agree on the original taskbar.
 static FOLDER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
-/// Call first thing in `main`, before anything reads `data_dir`. On the first run the folder starts as a copy of
-/// `%APPDATA%\lucent-optimized` (its former name), else `%APPDATA%\lucent` (settings, layout, pins, media), so the separate profile begins where Lucent was.
+/// Select the data directory. Only the process holding the single-instance
+/// guard should migrate it, never a helper or the installer's --quit process.
 pub fn set_data_folder(name: &'static str) {
-    if FOLDER.set(name).is_err() {
-        return;
-    }
+    let _ = FOLDER.set(name);
+}
+
+pub fn migrate_profile() -> Result<(), Box<dyn std::error::Error>> {
     let base = appdata();
-    let to = base.join(name);
-    if to.exists() {
-        return;
+    let to = data_dir();
+    if to.join("lucent.db").try_exists()? {
+        return Ok(());
     }
-    if let Some(from) = first_profile(&base) {
-        let _ = copy_dir(&from, &to);
+    if let Some(from) = first_profile(&base)? {
+        copy_profile(&from, &to)?;
     }
+    Ok(())
 }
 
-/// The profile a new data folder starts from: the app's former name, else Lucent's.
-fn first_profile(base: &std::path::Path) -> Option<PathBuf> {
-    ["lucent-optimized", "lucent"].into_iter().map(|n| base.join(n)).find(|p| p.is_dir())
+/// An empty folder (for example, only exit.log) must not shadow a real profile.
+fn first_profile(base: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
+    for name in ["lucent-optimized", "lucent"] {
+        let dir = base.join(name);
+        if dir.join("lucent.db").try_exists()? {
+            return Ok(Some(dir));
+        }
+    }
+    Ok(None)
 }
 
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+/// The database is published last. Its presence, not the directory, marks a
+/// finished migration. SQLite snapshots include committed changes in the WAL.
+fn copy_profile(from: &std::path::Path, to: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let target = to.join("lucent.db");
+    if target.try_exists()? {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to)?;
+    let partial = to.join("lucent.db.migrating");
+    if partial.try_exists()? {
+        std::fs::remove_file(&partial)?;
+    }
+    let old = Connection::open_with_flags(from.join("lucent.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    old.execute("VACUUM INTO ?1", params![partial.to_string_lossy().as_ref()])?;
+    drop(old);
+    let check = Connection::open_with_flags(&partial, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let result: String = check.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if result != "ok" {
+        return Err(format!("profile integrity check: {result}").into());
+    }
+    drop(check);
+    // An optional picture locked by another program should not block startup.
+    if let Err(err) = copy_assets(from, to) {
+        eprintln!("[lucent] could not copy all profile assets: {err}");
+    }
+    std::fs::rename(partial, target)?;
+    Ok(())
+}
+
+fn copy_assets(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
-        if matches!(name.to_str(), Some("taskbar_state.json" | "exit.log" | "appbars.json")) {
+        if matches!(name.to_str(), Some("taskbar_state.json" | "exit.log" | "appbars.json" |
+            "lucent.db" | "lucent.db-wal" | "lucent.db-shm" | "lucent.db-journal" | "lucent.db.migrating")) {
             continue;
         }
-        if entry.file_type()?.is_dir() {
-            let _ = copy_dir(&entry.path(), &to.join(&name));
-        } else {
-            // One file held by another program (antivirus, an icon being read) must not cost the settings after it.
-            let _ = std::fs::copy(entry.path(), to.join(&name));
+        let dst = to.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let _ = copy_assets(&entry.path(), &dst);
+        } else if kind.is_file() && !dst.exists() {
+            let _ = std::fs::copy(entry.path(), dst);
         }
     }
     Ok(())
@@ -282,10 +321,18 @@ impl Db {
 
     /// Store related values as one change, so a failed write cannot leave only part of a setup applied.
     pub fn kv_set_many(&self, entries: &[(&str, String)]) -> rusqlite::Result<()> {
+        self.write_setup(entries, &[])
+    }
+
+    /// The Start menu notes belong to the same snapshot as the settings and pins.
+    pub(super) fn write_setup(&self, entries: &[(&str, String)], notes: &[(&str, &str)]) -> rusqlite::Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         for (key, value) in entries {
             Self::write_kv(&tx, key, value)?;
+        }
+        for (id, text) in notes {
+            Self::write_note(&tx, id, text)?;
         }
         tx.commit()
     }
@@ -324,6 +371,16 @@ impl Db {
         )
     }
 
+    /// File names are ASCII and appear literally even inside nested profile JSON.
+    /// Count references from settings, profiles, per-screen looks and widget notes.
+    pub fn media_referenced(&self, name: &str) -> rusqlite::Result<bool> {
+        self.conn.lock().query_row(
+            "SELECT EXISTS(SELECT 1 FROM kv WHERE instr(value, ?1) > 0)
+                 OR EXISTS(SELECT 1 FROM notes WHERE instr(content, ?1) > 0)",
+            params![name], |row| row.get(0),
+        )
+    }
+
     // ---------- notes ----------
 
     pub fn get_note(&self, note_id: &str) -> String {
@@ -336,7 +393,10 @@ impl Db {
     }
 
     pub fn save_note(&self, note_id: &str, content: &str) -> rusqlite::Result<()> {
-        let conn = self.conn.lock();
+        Self::write_note(&self.conn.lock(), note_id, content)
+    }
+
+    fn write_note(conn: &Connection, note_id: &str, content: &str) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO notes(note_id, content, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(note_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
@@ -497,6 +557,82 @@ mod tests {
     use super::{Db, legacy_source, migrate_dir};
 
     #[test]
+    fn profile_migration_retries_incomplete_destinations_and_keeps_live_wal_data() {
+        let base = std::env::temp_dir().join(format!("lucent-profile-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let old = base.join("old");
+        let new = base.join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("lucent.db.migrating"), "interrupted").unwrap();
+        std::fs::write(old.join("lucent.db"), "unreadable").unwrap();
+        assert!(super::copy_profile(&old, &new).is_err());
+        assert!(!new.join("lucent.db").exists());
+        std::fs::remove_file(old.join("lucent.db")).unwrap();
+        let source = Db::open_file(&old.join("lucent.db")).unwrap();
+        source.kv_set("layout", "old").unwrap();
+        std::fs::write(old.join("marker.txt"), "kept").unwrap();
+        super::copy_profile(&old, &new).unwrap();
+        let target = Db::open_file(&new.join("lucent.db")).unwrap();
+        assert_eq!(target.kv_get("layout").as_deref(), Some("old"));
+        assert_eq!(std::fs::read_to_string(new.join("marker.txt")).unwrap(), "kept");
+        target.kv_set("layout", "changed").unwrap();
+        super::copy_profile(&old, &new).unwrap();
+        assert_eq!(target.kv_get("layout").as_deref(), Some("changed"));
+        drop((source, target));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn portable_import_rolls_back_even_when_the_last_note_fails() {
+        use super::super::portable::{export_bundle, import_bundle};
+        for rejected in ["start-folders", "start-order"] {
+            let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+            db.kv_set("settings", "{}").unwrap();
+            db.kv_set("layout", "[]").unwrap();
+            db.save_note("start-folders", "old folders").unwrap();
+            db.save_note("start-order", "old order").unwrap();
+            let mut bundle = export_bundle(&db).unwrap();
+            bundle.settings = serde_json::json!({"theme": "cobalt"});
+            bundle.layout = Some(serde_json::json!([{"widgetId":"clock"}]));
+            bundle.start_folders = Some("new folders".into());
+            bundle.start_order = Some("new order".into());
+            db.conn.lock().execute_batch(&format!(
+                "CREATE TRIGGER reject_note BEFORE INSERT ON notes WHEN NEW.note_id = '{rejected}'
+                 BEGIN SELECT RAISE(ABORT, 'note write failed'); END;"
+            )).unwrap();
+            assert!(import_bundle(&db, &bundle, None).is_err());
+            assert_eq!(db.kv_get("settings").as_deref(), Some("{}"));
+            assert_eq!(db.kv_get("layout").as_deref(), Some("[]"));
+            assert_eq!(db.get_note("start-folders"), "old folders");
+            assert_eq!(db.get_note("start-order"), "old order");
+        }
+    }
+
+    #[test]
+    fn replacing_icons_keeps_files_referenced_by_other_profiles() {
+        use super::super::{profiles, settings::Settings};
+        let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        let mut s = Settings { start_button_image_path: Some("frame-1.png".into()), ..Settings::default() };
+        s.app_icons.insert("app".into(), "frame-2.png".into());
+        s.save(&db).unwrap();
+        let mut profiles = profiles::Profiles::default();
+        profiles.upsert(profiles::snapshot(&db, "A"));
+        profiles.save(&db).unwrap();
+        s.start_button_image_path = Some("frame-3.png".into());
+        s.app_icons.clear();
+        s.save(&db).unwrap();
+        for id in 1..=3 {
+            assert!(db.media_referenced(&format!("frame-{id}.png")).unwrap());
+        }
+        profiles.remove("A");
+        profiles.save(&db).unwrap();
+        assert!(!db.media_referenced("frame-1.png").unwrap());
+        assert!(!db.media_referenced("frame-2.png").unwrap());
+        assert!(db.media_referenced("frame-3.png").unwrap());
+    }
+
+    #[test]
     fn a_failed_pin_order_write_rolls_back_the_pin_list() {
         let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
         db.kv_set("pinned_apps", "old pins").unwrap();
@@ -540,11 +676,14 @@ mod tests {
     #[test]
     fn a_renamed_app_keeps_its_profile() {
         let base = std::env::temp_dir().join(format!("lucent-rename-{}", std::process::id()));
-        assert_eq!(super::first_profile(&base), None);
+        assert_eq!(super::first_profile(&base).unwrap(), None);
         std::fs::create_dir_all(base.join("lucent")).unwrap();
-        assert_eq!(super::first_profile(&base), Some(base.join("lucent")));
+        Db::open_file(&base.join("lucent/lucent.db")).unwrap();
+        assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent")));
         std::fs::create_dir_all(base.join("lucent-optimized")).unwrap();
-        assert_eq!(super::first_profile(&base), Some(base.join("lucent-optimized")));
+        assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent")));
+        Db::open_file(&base.join("lucent-optimized/lucent.db")).unwrap();
+        assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent-optimized")));
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -89,8 +89,10 @@ pub fn export_bundle(db: &Db) -> Result<PortableBundle, String> {
         start_pins: parse_kv_json(db, "start_pins")?,
         start_folders: (!start_folders.is_empty()).then_some(start_folders),
         start_order: (!start_order.is_empty()).then_some(start_order),
-        pinned_widgets: parse_kv_json(db, "pinned_widgets")?,
-        island_widget: db.kv_get("island_widget").filter(|s| !s.trim().is_empty()),
+        // Explicit empty states clear an older setup. Omitted fields in partial
+        // bundles from older versions still leave their destination unchanged.
+        pinned_widgets: Some(parse_kv_json(db, "pinned_widgets")?.unwrap_or_else(|| Value::Array(Vec::new()))),
+        island_widget: Some(db.kv_get("island_widget").unwrap_or_default()),
         island_pos: parse_kv_json(db, "island_pos")?,
     })
 }
@@ -121,7 +123,7 @@ pub fn validate_bundle(bundle: &PortableBundle) -> Result<(), String> {
     {
         return Err("bundle 'screen_settings' must be a JSON object".into());
     }
-    for (name, val) in [("layout", &bundle.layout), ("pinned_apps", &bundle.pinned_apps), ("start_pins", &bundle.start_pins)] {
+    for (name, val) in [("layout", &bundle.layout), ("pinned_apps", &bundle.pinned_apps), ("start_pins", &bundle.start_pins), ("pinned_widgets", &bundle.pinned_widgets)] {
         if let Some(v) = val
             && !v.is_array()
         {
@@ -232,17 +234,15 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     }
 
     let kv_refs: Vec<(&str, String)> = owned_kv.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    db.kv_set_many(&kv_refs).map_err(|e| format!("failed to write imported bundle: {e}"))?;
-
-    let mut applied_keys = kv_refs.len();
-    if let Some(folders) = &clean.start_folders {
-        db.save_note("start-folders", folders).map_err(|e| format!("failed to write start-folders: {e}"))?;
-        applied_keys += 1;
+    let mut notes = Vec::new();
+    if let Some(folders) = clean.start_folders.as_deref() {
+        notes.push(("start-folders", folders));
     }
-    if let Some(order) = &clean.start_order {
-        db.save_note("start-order", order).map_err(|e| format!("failed to write start-order: {e}"))?;
-        applied_keys += 1;
+    if let Some(order) = clean.start_order.as_deref() {
+        notes.push(("start-order", order));
     }
+    db.write_setup(&kv_refs, &notes).map_err(|e| format!("failed to write imported bundle: {e}"))?;
+    let applied_keys = kv_refs.len() + notes.len();
 
     Ok(ImportReport { backup_path, skipped_missing_paths, applied_keys })
 }
@@ -309,6 +309,25 @@ mod tests {
         drop(src_db);
         drop(dst_db);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_replaces_detached_widgets_even_when_the_new_setup_is_empty() {
+        let src = Db::open_file(Path::new(":memory:")).unwrap();
+        let dst = Db::open_file(Path::new(":memory:")).unwrap();
+        dst.kv_set("pinned_widgets", r#"[{"x":12}]"#).unwrap();
+        dst.kv_set("island_widget", "old").unwrap();
+        let empty = export_bundle(&src).unwrap();
+        src.kv_set("pinned_widgets", r#"[{"x":34}]"#).unwrap();
+        src.kv_set("island_widget", "new").unwrap();
+        src.kv_set("island_pos", r#"{"x":3,"y":4}"#).unwrap();
+        import_bundle(&dst, &export_bundle(&src).unwrap(), None).unwrap();
+        assert_eq!(dst.kv_get("pinned_widgets"), src.kv_get("pinned_widgets"));
+        assert_eq!(dst.kv_get("island_widget"), src.kv_get("island_widget"));
+        assert_eq!(dst.kv_get("island_pos"), src.kv_get("island_pos"));
+        import_bundle(&dst, &empty, None).unwrap();
+        assert_eq!(dst.kv_get("pinned_widgets").as_deref(), Some("[]"));
+        assert_eq!(dst.kv_get("island_widget").as_deref(), Some(""));
     }
 
     #[test]

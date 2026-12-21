@@ -189,7 +189,7 @@ pub fn repair_from_persisted() -> bool {
             show_all();
             change_state(previous, true);
             // Explorer already gone (shutdown): it never got the state, the next launch's `init` applies it.
-            if shell_running() {
+            if restoration_confirmed(previous) {
                 clear_persisted();
             }
             true
@@ -205,6 +205,10 @@ pub fn init() {
         show_all();
         change_state(previous, false);
         ORIGINAL_STATE.store(previous, Ordering::SeqCst);
+        // Native mode may never take ownership after this startup repair.
+        if restoration_confirmed(previous) {
+            clear_persisted();
+        }
     } else {
         let state = get_state();
         ORIGINAL_STATE.store(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP), Ordering::SeqCst);
@@ -343,7 +347,8 @@ pub fn restore() {
     let icons = if (reserved || flips) && !QUITTING.load(Ordering::SeqCst) { super::desktop_icons::snapshot() } else { None };
     super::appbar::release_all();
     show_all();
-    let mut applied = true;
+    // Only the call that took ownership can finish the repair. WM_QUERYENDSESSION,
+    // the sentinel callback and TaskbarGuard::drop can all run for the same exit.
     if MODIFIED.swap(false, Ordering::SeqCst) {
         if flips {
             set_state(original);
@@ -351,26 +356,39 @@ pub fn restore() {
         // No shell to take it (Explorer already closed at shutdown, or crashed): it keeps auto-hide on and the next
         // launch would read "on" as the user's own setting, so Windows' « Automatically hide the taskbar » came back
         // on after every restart (#19). The file stays and the next launch's `init` restores the real original.
-        applied = shell_running();
+        if restoration_confirmed(original) {
+            clear_persisted();
+        }
     }
     CURRENT_MODE.store(0, Ordering::SeqCst);
-    if applied {
-        clear_persisted();
-    }
     if let Some(icons) = icons {
         let _ = std::thread::Builder::new().name("lucent-icons-settle".into()).spawn(move || icons.settle(&[250, 800, 2000]));
     }
 }
 
-/// Explorer's taskbar exists: an ABM_SETSTATE sent now reaches the shell.
-fn shell_running() -> bool {
-    !find_taskbars().is_empty()
+fn restoration_confirmed(original: u32) -> bool {
+    // Without the primary taskbar ABM_GETSTATE can return zero even if Explorer
+    // never received the restore request.
+    restored(original, primary().map(|_| get_state()))
+}
+
+fn restored(original: u32, observed: Option<u32>) -> bool {
+    original != u32::MAX && observed.is_some_and(|state| state & ABS_AUTOHIDE == original & ABS_AUTOHIDE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::win32::desktop_icons::{Layout, snapshot};
+
+    #[test]
+    fn a_missing_shell_cannot_confirm_a_restore() {
+        assert!(!restored(0, None));
+        assert!(!restored(0, Some(ABS_AUTOHIDE)));
+        assert!(!restored(u32::MAX, Some(ABS_AUTOHIDE)));
+        assert!(restored(0, Some(ABS_ALWAYSONTOP)));
+        assert!(restored(ABS_AUTOHIDE, Some(ABS_AUTOHIDE)));
+    }
 
     /// Each icon as its (column, row) cell: with « Align to grid » Explorer re-spaces the rows to the new height
     /// (149 -> 155 px seen here), so pixels change while the arrangement does not.
