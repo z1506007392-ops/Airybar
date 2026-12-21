@@ -75,7 +75,7 @@ pub(super) struct TrayPress {
 
 impl Dock {
     pub(super) fn press_tray(&mut self, p: (f32, f32), screen: (f32, f32)) -> bool {
-        let Some(id) = tray::hit(&self.widgets, &self.size, &self.settings.tray_icon_size, self.rtl(), p) else { return false };
+        let Some(id) = tray::hit(&self.widgets, &tray::flyout_size(&self.size, &self.settings), &self.settings.tray_icon_size, self.rtl(), p) else { return false };
         self.tray_press = Some(TrayPress { id, at: screen, cursor: screen, dragging: false });
         true
     }
@@ -104,7 +104,7 @@ impl Dock {
 
     fn tray_drop_command(&mut self, press: TrayPress, p: (f32, f32)) -> Option<Command> {
         if !press.dragging {
-            if tray::hit(&self.widgets, &self.size, &self.settings.tray_icon_size, self.rtl(), self.unfold(p)).as_deref() == Some(&press.id) {
+            if tray::hit(&self.widgets, &tray::flyout_size(&self.size, &self.settings), &self.settings.tray_icon_size, self.rtl(), self.unfold(p)).as_deref() == Some(&press.id) {
                 match find(&self.widgets.data, &press.id).filter(|icon| flag(icon, "hasMenu")) {
                     // The app answers clicks on its icon: a real one, the card staying for a double click.
                     Some(icon) => self.pending_acts.push(tray::click_action(&mut self.last_tray_click, icon)),

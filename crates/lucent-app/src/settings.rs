@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use lucent_core::graphics;
 use lucent_core::i18n::{Lang, Text, tr as native, ui as tr, ui_dyn, ui_fill};
 use lucent_core::providers::prayer_times;
-use lucent_core::storage::settings::{MAX_BAR_EXTRA, MAX_BAR_HEIGHT, MAX_TRAY_ICON_SIZE, MIN_BAR_HEIGHT, MIN_TRAY_ICON_SIZE, Settings, WorldClock};
+use lucent_core::storage::settings::{MAX_BAR_EXTRA, MAX_BAR_HEIGHT, MAX_TRAY_FLYOUT_SCALE, MAX_TRAY_ICON_SIZE, MIN_BAR_HEIGHT, MIN_TRAY_FLYOUT_SCALE, MIN_TRAY_ICON_SIZE, Settings, WorldClock};
 use lucent_render::{Gpu, Quad, Rgba};
 use windows::Win32::Foundation::RECT;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -199,6 +199,8 @@ enum Label {
     PerScreen,
     /// Hidden icons panel size (`tray_size_text`).
     TrayIconSize,
+    /// Hidden icons card scale (`tray_flyout_text`): 0 the follow-the-bar switch, 1 the size slider.
+    TrayFlyout(usize),
     /// The control takes the whole row.
     None,
 }
@@ -215,6 +217,7 @@ impl Label {
             Label::Screens => screens_text(lang, 0).to_string(),
             Label::PerScreen => screens_text(lang, 1).to_string(),
             Label::TrayIconSize => tray_size_text(lang, 0).to_string(),
+            Label::TrayFlyout(n) => tray_flyout_text(lang, n).to_string(),
             Label::None => String::new(),
         }
     }
@@ -239,6 +242,30 @@ fn tray_size_text(lang: Lang, which: usize) -> &'static str {
         Lang::Fa => ["اندازهٔ آیکون‌های مخفی", "کوچک", "متوسط", "بزرگ"],
         Lang::Pl => ["Rozmiar ukrytych ikon", "Mały", "Średni", "Duży"],
         _ => ["Hidden icons size", "Small", "Medium", "Large"],
+    };
+    t[which]
+}
+
+/// Hidden icons card scale: 0 the switch « follows the bar », 1 the size slider, 2 the switch's hint.
+fn tray_flyout_text(lang: Lang, which: usize) -> &'static str {
+    let t: [&str; 3] = match lang {
+        Lang::Fr => ["La carte des icônes cachées suit la taille de la barre", "Taille de la carte des icônes cachées", "Désactivé : la carte garde sa propre taille quand vous redimensionnez la barre"],
+        Lang::Es => ["El panel de iconos ocultos sigue el tamaño de la barra", "Tamaño del panel de iconos ocultos", "Desactivado: el panel mantiene su propio tamaño al cambiar el de la barra"],
+        Lang::De => ["Bereich versteckter Symbole folgt der Leistengröße", "Größe des Bereichs versteckter Symbole", "Aus: Der Bereich behält seine eigene Größe, wenn du die Leiste änderst"],
+        Lang::Tr => ["Gizli simgeler paneli çubuk boyutunu izler", "Gizli simgeler paneli boyutu", "Kapalı: çubuğu yeniden boyutlandırdığınızda panel kendi boyutunu korur"],
+        Lang::Ar => ["لوحة الأيقونات المخفية تتبع حجم الشريط", "حجم لوحة الأيقونات المخفية", "عند الإيقاف: تحتفظ اللوحة بحجمها عند تغيير حجم الشريط"],
+        Lang::Ja => ["隠れたアイコンのパネルをバーのサイズに合わせる", "隠れたアイコンのパネルのサイズ", "オフ: バーのサイズを変えてもパネルは独自のサイズを保ちます"],
+        Lang::Pt => ["O painel de ícones ocultos segue o tamanho da barra", "Tamanho do painel de ícones ocultos", "Desligado: o painel mantém o próprio tamanho quando você redimensiona a barra"],
+        Lang::It => ["Il pannello delle icone nascoste segue la dimensione della barra", "Dimensione del pannello icone nascoste", "Disattivato: il pannello mantiene la propria dimensione quando ridimensioni la barra"],
+        Lang::Ru => ["Окно скрытых иконок меняется вместе с панелью", "Размер окна скрытых иконок", "Выкл.: окно сохраняет свой размер при изменении размера панели"],
+        Lang::Uk => ["Вікно прихованих іконок змінюється разом із панеллю", "Розмір вікна прихованих іконок", "Вимк.: вікно зберігає свій розмір під час зміни розміру панелі"],
+        Lang::Ko => ["숨겨진 아이콘 창이 바 크기를 따름", "숨겨진 아이콘 창 크기", "끄면: 바 크기를 바꿔도 창은 자체 크기를 유지합니다"],
+        Lang::Zh => ["隐藏图标弹窗跟随任务栏大小", "隐藏图标弹窗大小", "关闭后，调整任务栏大小时弹窗保持自己的大小"],
+        Lang::Nl => ["Paneel verborgen pictogrammen volgt de balkgrootte", "Grootte paneel verborgen pictogrammen", "Uit: het paneel houdt zijn eigen grootte als je de balk aanpast"],
+        Lang::Fa => ["پنل آیکون‌های مخفی از اندازهٔ نوار پیروی می‌کند", "اندازهٔ پنل آیکون‌های مخفی", "خاموش: پنل هنگام تغییر اندازهٔ نوار، اندازهٔ خود را حفظ می‌کند"],
+        Lang::Pl => ["Panel ukrytych ikon dopasowuje się do rozmiaru paska", "Rozmiar panelu ukrytych ikon", "Wył.: panel zachowuje własny rozmiar przy zmianie rozmiaru paska"],
+        Lang::He => ["חלונית הסמלים המוסתרים עוקבת אחר גודל הסרגל", "גודל חלונית הסמלים המוסתרים", "כבוי: החלונית שומרת על גודלה כשמשנים את גודל הסרגל"],
+        _ => ["Hidden icons card follows the bar size", "Hidden icons card size", "Off: the card keeps its own size when you resize the bar"],
     };
     t[which]
 }
@@ -1454,6 +1481,13 @@ fn build() -> Table {
         ),
     );
     b.row(Label::None, None, Ctl::Custom(Custom::TraySize));
+    b.row(Label::TrayFlyout(0), None, toggle!(tray_flyout_follow_bar));
+    b.row(
+        Label::TrayFlyout(1),
+        None,
+        Ctl::Slider { get: |s| s.tray_flyout_scale, set: |s, v| s.tray_flyout_scale = v, min: MIN_TRAY_FLYOUT_SCALE, max: MAX_TRAY_FLYOUT_SCALE, step: 0.05, fmt: pct },
+    )
+    .show = |s| !s.tray_flyout_follow_bar;
     b.sec(K("settings.weather"), Some("settings.weatherDesc"));
     b.row(K("weather.searchCity"), None, Ctl::Custom(Custom::Weather));
     b.row(K("settings.cityLabel"), None, text!("Paris", providers.weather_city));
@@ -2470,6 +2504,9 @@ impl State {
         if matches!(row.label, Label::Key("sysmenu.bulge" | "settings.iconMagnify")) && crate::motion::reduced() {
             return Some((lucent_core::i18n::bi(lang, "En pause : les effets d'animation de Windows sont désactivés", "Paused: Windows' animation effects are off").to_string(), true));
         }
+        if matches!(row.label, Label::TrayFlyout(0)) {
+            return Some((tray_flyout_text(lang, 2).to_string(), false));
+        }
         if matches!(row.label, Label::Bi(_, "Glass notch over games")) {
             return Some((lucent_core::i18n::bi(lang, "Réduit un peu les images par seconde, et NVIDIA ne peut plus enregistrer le jeu", "Lowers the frame rate a little, and NVIDIA can no longer record the game").to_string(), false));
         }
@@ -3052,7 +3089,8 @@ impl State {
     fn tray_size_block(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, p: &mut Pending) {
         let t = ui.t().clone();
         let rtl = ui.rtl();
-        let dock_size = theme::size(&s.size);
+        // « Medium » is the card's own default, so it moves with the card's scale, not always with the bar.
+        let dock_size = crate::widgets::tray::flyout_size(&theme::size(&s.size), s);
         let min_px = MIN_TRAY_ICON_SIZE as f32;
         let max_px = MAX_TRAY_ICON_SIZE as f32;
         let cur_px = crate::widgets::tray::tray_icon_px(&dock_size, &s.tray_icon_size);
