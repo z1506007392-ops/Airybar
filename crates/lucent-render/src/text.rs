@@ -141,8 +141,11 @@ pub struct Text {
     /// One per layer (`GlassRenderer::render`): the strings under the menu, then its own.
     renderers: [TextRenderer; 2],
     viewport: Viewport,
-    /// Shaped buffers by string + style, with their measured `[width, line height]`.
-    buffers: Buffers<(Buffer, [f32; 2])>,
+    /// Shaped buffers by string + style, with their measured `[width, line height]` and how far down they are drawn
+    /// (`han_offset`).
+    buffers: Buffers<(Buffer, [f32; 2], f32)>,
+    /// `han_offset` by size and weight.
+    han_offsets: std::collections::HashMap<(u32, u16), f32>,
     /// A frame's strings are being shaped: the cache must not be cleared under them.
     preparing: bool,
     icon_family: Option<String>,
@@ -213,7 +216,7 @@ impl Text {
         let mut atlas = TextAtlas::with_color_mode(device, queue, cache, format, ColorMode::Web);
         let renderers = std::array::from_fn(|_| TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None));
         let viewport = Viewport::new(device, cache);
-        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: Buffers::default(), preparing: false, icon_family, family, han: han_family(locale), prepared: [false; 2] }
+        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: Buffers::default(), preparing: false, icon_family, family, han: han_family(locale), han_offsets: Default::default(), prepared: [false; 2] }
     }
 
     /// Whether menu glyphs can be drawn (an icon font is installed).
@@ -221,7 +224,7 @@ impl Text {
         self.icon_family.is_some()
     }
 
-    fn shaped(&mut self, text: &str, style: TextStyle) -> &(Buffer, [f32; 2]) {
+    fn shaped(&mut self, text: &str, style: TextStyle) -> &(Buffer, [f32; 2], f32) {
         let key = Key::of(text, style);
         if !self.buffers.contains_key(&key) {
             // Bounded: the dock shows a handful of strings; a language or DPI change starts over. Never while a
@@ -230,17 +233,19 @@ impl Text {
                 self.buffers.clear();
             }
             let line = (style.size * 1.3).ceil();
-            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, line));
             let (text, display) = match text.strip_prefix(DISPLAY) {
                 Some(t) => (t, true),
                 None => (text, false),
             };
+            let han = !style.icons && !display && has_han(text);
             let family = match (&self.icon_family, style.icons) {
                 (Some(name), true) => Family::Name(name),
-                _ if display => Family::Name(self.family),
-                _ if has_han(text) => Family::Name(self.han),
+                _ if han => Family::Name(self.han),
                 _ => Family::Name(self.family),
             };
+            // The line box stays the one of the size asked for: only the characters get smaller.
+            let size = if han { han_size(self.han, style.size) } else { style.size };
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
             // No hinting: outlines keep their shape instead of snapping to the pixel grid (the jagged, « pixelated »
             // look); with the subpixel positions glyphon already uses this is the smooth macOS-style rendering.
             let weight = if family == Family::Name(self.family) { family_weight(self.family, style.weight) } else { Weight(style.weight) };
@@ -255,9 +260,33 @@ impl Text {
                 buffer.set_size(Some(width + 1.0), Some(line));
                 buffer.shape_until_scroll(&mut self.fonts, false);
             }
-            self.buffers.insert(key.owned(), (buffer, [width, line]));
+            let dy = if han { self.han_offset(size, weight, line) } else { 0.0 };
+            self.buffers.insert(key.owned(), (buffer, [width, line], dy));
         }
         self.buffers.get(&key).expect("shaped above")
+    }
+
+    /// How far down Han text is drawn so the ink of its characters sits in the middle of the line box, where the icons
+    /// beside it are centred. The box is centred from the font's ascent and descent, which in Microsoft YaHei leave its
+    /// characters off the middle; a reference character's ink, the same for every string, is centred instead.
+    fn han_offset(&mut self, size: f32, weight: Weight, line: f32) -> f32 {
+        if let Some(&dy) = self.han_offsets.get(&(size.to_bits(), weight.0)) {
+            return dy;
+        }
+        let mut b = Buffer::new(&mut self.fonts, Metrics::new(size, line));
+        let attrs = Attrs::new().family(Family::Name(self.han)).weight(weight).cache_key_flags(glyphon::cosmic_text::CacheKeyFlags::DISABLE_HINTING);
+        b.set_size(None, None);
+        b.set_text(HAN_REFERENCE, &attrs, Shaping::Advanced, None);
+        b.shape_until_scroll(&mut self.fonts, false);
+        let ink = b.layout_runs().next().and_then(|run| {
+            let key = run.glyphs.first()?.physical((0.0, 0.0), 1.0).cache_key;
+            let image = self.swash.get_image_uncached(&mut self.fonts, key)?;
+            // `top`: px from the baseline up to the ink's top edge.
+            Some(run.line_y - image.placement.top as f32 + image.placement.height as f32 / 2.0)
+        });
+        let dy = ink.map_or(0.0, |mid| (line / 2.0 - mid).round());
+        self.han_offsets.insert((size.to_bits(), weight.0), dy);
+        dy
     }
 
     /// `[width, line height]` of `text`, px.
@@ -277,12 +306,12 @@ impl Text {
         let (under, top) = draws.split_at(over);
         for (n, layer) in [under, top].into_iter().enumerate() {
             let areas = layer.iter().filter_map(|d| {
-                let (buffer, _) = self.buffers.get(&Key::of(&d.text, d.style))?;
+                let (buffer, _, dy) = self.buffers.get(&Key::of(&d.text, d.style))?;
                 let c = d.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                 Some(TextArea {
                     buffer,
                     left: d.x,
-                    top: d.y,
+                    top: d.y + dy,
                     scale: 1.0,
                     bounds: TextBounds { left: d.clip[0].floor() as i32, top: d.clip[1].floor() as i32, right: d.clip[2].ceil() as i32, bottom: d.clip[3].ceil() as i32 },
                     default_color: Color::rgba(c[0], c[1], c[2], c[3]),
@@ -313,6 +342,16 @@ impl Text {
 /// over YaHei Bold for a semibold « 简体中文 » and set 简 (not in Yu Gothic) in YaHei: two fonts in one word.
 fn han_family(locale: &str) -> &'static str {
     if locale == "ja" { "Yu Gothic" } else { "Microsoft YaHei" }
+}
+
+/// A character whose ink spans the whole face of a Han character: `han_offset` centres Han text by it.
+const HAN_REFERENCE: &str = "国";
+
+/// Han characters fill their em square where Latin capitals fill about 0.7 of it, so at one size Chinese reads
+/// bigger than the Latin text and icons the layouts were drawn for, and crowds them. YaHei text is set a little
+/// smaller, never below 12 px (what stays legible). Yu Gothic, Japanese text's face, is already drawn smaller.
+fn han_size(face: &str, size: f32) -> f32 {
+    if face == "Microsoft YaHei" { (size * 0.92).max(size.min(12.0)) } else { size }
 }
 
 fn has_han(text: &str) -> bool {
@@ -359,6 +398,14 @@ mod tests {
             assert_eq!(looks.len(), 1, "{text}: {looks:?}");
         }
         assert!(!has_han("Welcome to Lucent") && !has_han("العربية") && !has_han("한국어"));
+    }
+
+    #[test]
+    fn han_text_is_set_a_little_smaller_but_stays_legible() {
+        assert_eq!(han_size("Microsoft YaHei", 25.0), 23.0);
+        assert_eq!(han_size("Microsoft YaHei", 12.5), 12.0);
+        assert_eq!(han_size("Microsoft YaHei", 11.0), 11.0);
+        assert_eq!(han_size("Yu Gothic", 25.0), 25.0);
     }
 }
 

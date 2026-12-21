@@ -2065,28 +2065,7 @@ impl SettingsPanel {
 
 /// `text` broken into lines at most `w` wide (weight 400).
 pub fn wrap_lines(ui: &mut Ui, text: &str, size: f32, w: f32) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        if let Some(last) = out.last_mut() {
-            let joined = format!("{last} {word}");
-            if ui.measure(&joined, size, 400) <= w {
-                *last = joined;
-                continue;
-            }
-        }
-        // A word wider than the line (Chinese and Japanese have no spaces) breaks between characters.
-        let mut cur = String::new();
-        for ch in word.chars() {
-            cur.push(ch);
-            if cur.chars().count() > 1 && ui.measure(&cur, size, 400) > w {
-                cur.pop();
-                out.push(std::mem::take(&mut cur));
-                cur.push(ch);
-            }
-        }
-        out.push(cur);
-    }
-    out
+    ui.wrap(text, size, 400, w)
 }
 
 /// Pill widths laid out on lines at most `w` wide: (offset, line) per pill, and the number of lines.
