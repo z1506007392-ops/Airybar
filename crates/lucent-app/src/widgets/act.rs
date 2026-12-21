@@ -29,10 +29,27 @@ pub enum ProfileOp {
     Rename(String, String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub enum PrayerPlace {
     Mosque { slug: String, name: String },
     City { name: String, lat: f64, lon: f64 },
+}
+
+impl PrayerPlace {
+    pub fn apply(self, prayer: &mut lucent_core::storage::settings::PrayerConfig) {
+        match self {
+            Self::Mosque { slug, name } => {
+                prayer.source = "mawaqit".into();
+                prayer.mosque_slug = slug;
+                prayer.mosque_name = name;
+            }
+            Self::City { name, lat, lon } => {
+                prayer.source = "city".into();
+                prayer.city = name;
+                (prayer.latitude, prayer.longitude) = (lat, lon);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -552,8 +569,8 @@ fn float_add(host: &HostRef, ext: &str, bytes: &[u8]) -> Result<(), String> {
 
 fn start_image(host: &HostRef, owner: isize, title: &str) -> Result<(), String> {
     let Some((ext, bytes)) = pick_bytes(owner, title)? else { return Ok(()) };
-    let old = lucent_core::storage::settings::Settings::load(host.db()).start_button_image_path;
-    let name = media::save(&ext, &bytes, old.as_deref())?;
+    // Other profiles and the undo history can still refer to the previous file.
+    let name = media::save(&ext, &bytes, None)?;
     edit_settings(host, |s| {
         s.start_button_windows_logo = false;
         s.start_button_image_path = Some(name);
@@ -984,8 +1001,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             slow("app-icon", move || {
                 let r = pick_bytes(owner, &title).and_then(|p| {
                     let Some((ext, bytes)) = p else { return Ok(()) };
-                    let old = host.settings().app_icons.get(&id).cloned();
-                    let name = media::save(&ext, &bytes, old.as_deref())?;
+                    let name = media::save(&ext, &bytes, None)?;
                     edit_settings(&host, |s| {
                         s.app_icons.insert(id, name);
                     });
@@ -1031,9 +1047,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::ShowPlayer(source) => slow("player", move || report("show player", apps_enum::show_player(&source))),
         Act::DarkMode(on) => slow("dark mode", move || report("dark mode", lucent_core::win32::color_mode::set_dark(on))),
         Act::AppIconReset(id) => {
-            if let Some(name) = host.settings().app_icons.get(&id).cloned() {
-                media::delete(&name);
-            }
             edit_settings(host, |s| {
                 s.app_icons.remove(&id);
             });
@@ -1091,18 +1104,8 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         }),
         Act::PrayerAlerts(keys) => edit_settings(host, |s| s.prayer.alerts = keys),
         Act::PrayerReminder(m) => edit_settings(host, |s| s.prayer.reminder_minutes = m),
-        Act::PrayerPlace(p) => edit_settings(host, |s| match p {
-            PrayerPlace::Mosque { slug, name } => {
-                s.prayer.source = "mawaqit".into();
-                s.prayer.mosque_slug = slug;
-                s.prayer.mosque_name = name;
-            }
-            PrayerPlace::City { name, lat, lon } => {
-                s.prayer.source = "city".into();
-                s.prayer.city = name;
-                (s.prayer.latitude, s.prayer.longitude) = (lat, lon);
-            }
-        }),
+        // Apply just the place on the event loop, against the live settings.
+        Act::PrayerPlace(p) => emit("prayer:place", value(&p)),
         Act::WifiDisconnect => {
             let poller = poller.clone();
             slow("wifi", move || {

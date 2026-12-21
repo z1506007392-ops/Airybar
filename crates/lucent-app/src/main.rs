@@ -1327,6 +1327,8 @@ struct App {
     start_list: Option<Vec<serde_json::Value>>,
     /// « Annuler la dernière action »: the bar as it was before each change, newest last (30 at most).
     history: Vec<Snapshot>,
+    /// Check replaced icons for remaining references only after undo ends.
+    retired_icons: HashSet<String>,
     /// Restoring a snapshot: the changes it makes are not recorded.
     undoing: bool,
     /// Pictures floating over every window, and the saved ones still to open once the main dock is up.
@@ -1513,7 +1515,7 @@ impl App {
         if self.undoing {
             return;
         }
-        let snap = Snapshot { settings: self.settings.clone(), layout: self.layout.clone(), start_list: self.start_list.clone(), pins: apps_enum::pins() };
+        let snap = Snapshot { settings: self.settings.clone(), layout: self.stored_shared_layout(), start_list: self.start_list.clone(), pins: apps_enum::pins() };
         let same = |a: &Snapshot| {
             serde_json::to_string(&a.settings).ok() == serde_json::to_string(&snap.settings).ok()
                 && a.layout == snap.layout
@@ -1540,7 +1542,7 @@ impl App {
         if snap.start_list != self.start_list {
             self.set_start_list(snap.start_list);
         }
-        if snap.layout != self.layout {
+        if snap.layout != self.stored_shared_layout() {
             self.edit_bar = 0;
             self.apply_layout(&snap.layout);
         }
@@ -1792,12 +1794,15 @@ impl App {
         }
     }
 
-    /// The layout edits apply to right now (`edit_bar`).
+    fn stored_shared_layout(&self) -> Vec<widgets::Item> {
+        widgets::layout(self.host.db().kv_get("layout").as_deref(), &[])
+    }
+
     /// The stored layout (modules turned off included) of the bar being edited.
     fn edit_stored_layout(&self) -> Vec<widgets::Item> {
         match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
             Some(b) => self.stored_layout_of(&b.monitor),
-            None => widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]),
+            None => self.stored_shared_layout(),
         }
     }
 
@@ -2426,11 +2431,11 @@ impl App {
                 return self.apply_for(event_loop, self.edit_bar, new);
             }
             Command::SetSpan(instance, span) => {
-                let items: Vec<widgets::Item> = self.edit_layout().iter().map(|it| if &it.instance == instance { widgets::Item { span: *span, ..it.clone() } } else { it.clone() }).collect();
+                let items: Vec<widgets::Item> = self.edit_stored_layout().iter().map(|it| if &it.instance == instance { widgets::Item { span: *span, ..it.clone() } } else { it.clone() }).collect();
                 return self.apply_layout(&items);
             }
             Command::MoveWidget(inst, anchor, after) => {
-                let mut items = self.edit_layout();
+                let mut items = self.edit_stored_layout();
                 let Some(from) = items.iter().position(|it| &it.instance == inst) else { return };
                 let moved = items.remove(from);
                 let Some(a) = items.iter().position(|it| &it.instance == anchor) else { return };
@@ -2443,7 +2448,7 @@ impl App {
             }
             Command::RemoveWidget(instance) => {
                 lucent_core::diagnostics::action("dock", "menu: remove widget");
-                let items: Vec<widgets::Item> = self.edit_layout().into_iter().filter(|it| &it.instance != instance).collect();
+                let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| &it.instance != instance).collect();
                 // The other docks lose it now; this one keeps its drop melting while the slot closes.
                 return self.apply_layout(&items);
             }
@@ -2959,7 +2964,7 @@ impl App {
         let pos = (r[0] as i32, r[1] as i32);
         // Let go in the top centre of a screen: it hangs as the dynamic notch (the media player too).
         let zone = pinned::in_notch_zone(pos, pinned::monitor_at(pos), bar.scale);
-        let items: Vec<widgets::Item> = self.edit_layout().into_iter().filter(|it| it.instance != item.instance).collect();
+        let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| it.instance != item.instance).collect();
         self.apply_layout(&items);
         if item.widget == "media" && !zone {
             let db = self.host.db();
@@ -2982,7 +2987,7 @@ impl App {
 
     /// A floating widget closed: it goes back to the end of the bar (its drop falls in).
     fn dock_widget_back(&mut self, item: widgets::Item) {
-        let mut items = self.edit_layout();
+        let mut items = self.edit_stored_layout();
         if !items.iter().any(|it| it.instance == item.instance) {
             // Where it was let go: in front of the widget under the card, else at the end.
             let before = self.bars.iter().find_map(|b| b.dock.drop_before());
@@ -3039,6 +3044,12 @@ impl App {
         if let Some(bar) = self.bars.get_mut(i) {
             bar.sync_hit(i, &self.watch);
             bar.redraw();
+        }
+    }
+
+    fn open_pending_widgets(&mut self, event_loop: &ActiveEventLoop) {
+        for saved in std::mem::take(&mut self.pinned_pending) {
+            self.open_pinned(event_loop, &saved);
         }
     }
 
@@ -3527,7 +3538,7 @@ impl App {
             settings::Do::Preset(name, save) => {
                 let previous = self.edit_bar;
                 self.edit_bar = self.settings_target;
-                let layout = self.edit_layout();
+                let layout = self.edit_stored_layout();
                 self.edit_bar = previous;
                 let result = presets::update(self.host.db(), &name, save.as_deref().map(|settings| (settings, layout.as_slice())));
                 if let Some(panel) = &mut self.settings_panel {
@@ -3603,6 +3614,14 @@ impl App {
         }
         let new = self.synced_look(new);
         let old = std::mem::replace(&mut self.settings, new.clone());
+        if old.start_button_image_path != new.start_button_image_path {
+            self.retired_icons.extend(old.start_button_image_path.iter().cloned());
+        }
+        for (id, name) in &old.app_icons {
+            if new.app_icons.get(id) != Some(name) {
+                self.retired_icons.insert(name.clone());
+            }
+        }
         if new.app_order != old.app_order {
             self.sync_tray_entries();
         }
@@ -3620,7 +3639,8 @@ impl App {
         if new.music_ambiance != old.music_ambiance {
             self.sync_ambient();
         }
-        if new.dynamic_notch != old.dynamic_notch {
+        // Imported panels must be open before sync_notch can write their list.
+        if new.dynamic_notch != old.dynamic_notch && self.pinned_pending.is_empty() {
             self.sync_notch(event_loop);
         }
         if new.notch_locked != old.notch_locked {
@@ -3990,7 +4010,7 @@ impl App {
         let before = self.edit_layout();
         let added: Vec<String> = items.iter().filter(|it| !before.iter().any(|o| o.instance == it.instance)).map(|it| it.instance.clone()).collect();
         // A module turned off in Settings that was just added (found by the gallery's search) is on again.
-        let stored = widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]);
+        let stored = self.edit_stored_layout();
         let on_again = |m: &String| items.iter().any(|it| it.widget == *m && !stored.iter().any(|o| o.instance == it.instance));
         if self.settings.disabled_modules.iter().any(on_again) {
             self.settings.disabled_modules.retain(|m| !on_again(m));
@@ -4437,6 +4457,14 @@ impl ApplicationHandler<UserEvent> for App {
                 self.watch.poke();
             }
             UserEvent::Watch(e) => self.on_watch(e, event_loop),
+            UserEvent::Data(topic, v) if topic == "prayer:place" => {
+                if let Ok(place) = serde_json::from_value::<widgets::act::PrayerPlace>(v) {
+                    let mut s = self.settings.clone();
+                    place.apply(&mut s.prayer);
+                    self.apply_settings(event_loop, s, true);
+                    self.save_settings();
+                }
+            }
             UserEvent::Data(topic, v) if topic == "settings" => {
                 // A widget changed a setting (Focus, prayer bells, the Start picture), already saved. Only the keys
                 // widgets write are taken: the rest may carry command-line overrides (--theme, --frost) or a Settings
@@ -4553,6 +4581,14 @@ impl ApplicationHandler<UserEvent> for App {
                         let shared_layout = widgets::layout(db.kv_get("layout").as_deref(), &new_settings.disabled_modules);
                         let start: Option<Vec<serde_json::Value>> = db.kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
                         apps_enum::load_pins(db);
+                        // Drop the old panels and their delayed drag saves before any
+                        // settings callback gets a chance to persist the old list.
+                        let (panels, island) = detached_widgets(db);
+                        self.pinned.clear();
+                        self.pinned_pending = panels;
+                        self.island = None;
+                        self.island_wake = None;
+                        self.island_item = island;
                         self.edit_bar = 0;
                         self.layout = shared_layout;
                         self.apply_settings(event_loop, new_settings, false);
@@ -4563,6 +4599,16 @@ impl ApplicationHandler<UserEvent> for App {
                             bar.force();
                         }
                         self.set_start_list(start);
+                        if !self.bars.is_empty() {
+                            self.open_pending_widgets(event_loop);
+                            if self.settings.dynamic_notch != self.pinned.iter().any(|p| p.notch) {
+                                self.sync_notch(event_loop);
+                            }
+                        }
+                        let media = self.bars.first().map(|b| b.dock.widgets.data.get("media:state").clone()).unwrap_or_default();
+                        self.island_data(event_loop, "media:state", media);
+                        self.update_lures();
+                        self.sync_demand();
                         for k in lucent_core::storage::profiles::NOTE_KEYS {
                             self.runner.send(Act::LoadNote(k.into()));
                         }
@@ -4584,7 +4630,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Data(topic, v) if topic == "widget:add" => {
                 // From the search: the picker's « + », at the end of the dock in the widget's default size.
                 let Some(d) = v.as_str().and_then(picker::def) else { return };
-                let mut items = self.edit_layout();
+                let mut items = self.edit_stored_layout();
                 let instance = format!("{}-{:x}", d.id, chrono::Utc::now().timestamp_millis());
                 let item = widgets::Item { instance, widget: d.id.into(), span: picker::span_of(picker::default_span(d)) };
                 if d.id == "apps" { items.insert(0, item) } else { items.push(item) }
@@ -4827,9 +4873,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // Saved floating pictures come back with the main dock's first frame (a playing track keeps the
                 // dock from ever settling).
                 if i == 0 && !self.pinned_pending.is_empty() {
-                    for saved in std::mem::take(&mut self.pinned_pending) {
-                        self.open_pinned(event_loop, &saved);
-                    }
+                    self.open_pending_widgets(event_loop);
                     // A notch from before the hub gets it once (removed later, it stays removed).
                     if self.host.db().kv_get(KV_NOTCH_HUB).is_none() {
                         if let Some(p) = self.pinned.iter_mut().find(|p| p.notch) {
@@ -5337,6 +5381,14 @@ fn set_autostart(on: bool) {
     }
 }
 
+/// Startup and portable imports restore the same window state.
+fn detached_widgets(db: &Db) -> (Vec<pinned::Saved>, Option<widgets::Item>) {
+    let db_pinned = db.kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default();
+    // Empty = closed (an unreadable layout would read as the default one, which has a media widget).
+    let db_island = db.kv_get(KV_ISLAND).filter(|j| !j.trim().is_empty()).and_then(|j| widgets::layout(Some(&j), &[]).into_iter().find(|it| it.widget == "media"));
+    (db_pinned, db_island)
+}
+
 fn main() {
     // The key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock. First of all: it may run as
     // administrator, where nothing below may touch the user's files.
@@ -5383,6 +5435,13 @@ fn main() {
         eprintln!("lucent-obsidian: already running");
         return;
     };
+    if let Err(err) = lucent_core::storage::db::migrate_profile() {
+        // Leave the destination incomplete so the next launch retries, instead
+        // of letting Db::open create a blank database over a failed migration.
+        lucent_core::win32::exit_log(&format!("lucent-obsidian: profile migration failed: {err}"));
+        eprintln!("lucent-obsidian: profile migration failed: {err}");
+        std::process::exit(1);
+    }
     // A start that never shows a bar must still leave a trace (#190: only the guardian's line was written).
     lucent_core::win32::exit_log(concat!("lucent-obsidian: started ", env!("CARGO_PKG_VERSION")));
     // WinGloss / WinGlass -> Lucent: copies the old data folder when %APPDATA%\lucent does not exist yet (Tauri parity,
@@ -5469,9 +5528,7 @@ fn main() {
     let runner = Runner::start(host.clone(), rt_handle.clone(), poller.clone());
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
     let automations = automations::Automations::load(host.db(), chrono::Utc::now().timestamp_millis());
-    let db_pinned = host.db().kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default();
-    // Empty = closed (an unreadable layout would read as the default one, which has a media widget).
-    let db_island = host.db().kv_get(KV_ISLAND).filter(|j| !j.trim().is_empty()).and_then(|j| widgets::layout(Some(&j), &[]).into_iter().find(|it| it.widget == "media"));
+    let (db_pinned, db_island) = detached_widgets(host.db());
     let db_floats = host.db().kv_get("floating_pictures").map(|j| floating::parse(&j)).unwrap_or_default();
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
@@ -5548,6 +5605,7 @@ fn main() {
         install: None,
         start_list: db_start_pins.clone(),
         history: Vec::new(),
+        retired_icons: HashSet::new(),
         undoing: false,
         floaters: Vec::new(),
         drag_hover: None,
@@ -5565,6 +5623,13 @@ fn main() {
     // Every way out of the loop gives the taskbar back (TaskbarGuard's Drop; idempotent after `quit`).
     genie::set_title_bar_hook(false);
     drop(app.bars.drain(..));
+    // The undo history expires with this session. If a write failed, or another
+    // profile still owns the icon, the database continues to protect it.
+    for name in &app.retired_icons {
+        if matches!(app.host.db().media_referenced(name), Ok(false)) {
+            media::delete(name);
+        }
+    }
     let error = app.error.take();
     let install = app.install.take();
     drop(app);
@@ -5637,6 +5702,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prayer_place_events_survive_an_unrelated_save() {
+        use widgets::act::PrayerPlace;
+        let mut settings = Settings::default();
+        settings.prayer.reminder_minutes = 15;
+        for place in [
+            PrayerPlace::Mosque { slug: "centre".into(), name: "Centre".into() },
+            PrayerPlace::City { name: "Paris".into(), lat: 48.85, lon: 2.35 },
+        ] {
+            let event = serde_json::to_value(&place).unwrap();
+            serde_json::from_value::<PrayerPlace>(event).unwrap().apply(&mut settings.prayer);
+            settings.theme = "cobalt".into();
+            settings = Settings::parse(&serde_json::to_string(&settings).unwrap()).0;
+            let p = &settings.prayer;
+            assert_eq!(p.reminder_minutes, 15);
+            match place {
+                PrayerPlace::Mosque { slug, name } => {
+                    assert_eq!(p.source, "mawaqit");
+                    assert_eq!((&p.mosque_slug, &p.mosque_name), (&slug, &name));
+                }
+                PrayerPlace::City { name, lat, lon } => {
+                    assert_eq!(p.source, "city");
+                    assert_eq!((&p.city, p.latitude, p.longitude), (&name, lat, lon));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_menu_closes_when_another_program_comes_to_the_front() {
         let own = |h: isize| h == 7;
         assert!(front_changed(1, 2, own));
@@ -5674,6 +5767,24 @@ mod tests {
         let mut bar = old.clone();
         copy_look(&mut bar, &own);
         assert_eq!(bar.window_gap, 8.0);
+    }
+
+    #[test]
+    fn disabled_widgets_survive_shared_and_per_screen_edits() {
+        let raw = r#"[{"instanceId":"w","widgetId":"weather","span":"2x1"},
+            {"instanceId":"c","widgetId":"clock","span":"1x1"},
+            {"instanceId":"v","widgetId":"volume","span":"1x1"}]"#;
+        let old = widgets::layout(Some(raw), &[]);
+        let mut own = old.clone();
+        let mut edited = old.clone();
+        edited.swap(1, 2);
+        edited[2].span = widgets::Span::Two;
+        follow_layout(&mut own, &old, &edited);
+        for items in [own, edited] {
+            let stored = widgets::layout_json(&items);
+            assert_eq!(widgets::layout(Some(&stored), &["weather".into()]).len(), 2);
+            assert_eq!(widgets::layout(Some(&stored), &[])[0], old[0]);
+        }
     }
 
     #[test]
