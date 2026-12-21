@@ -559,6 +559,11 @@ fn cover_frame(img: &image::RgbaImage, t: f32) -> (u32, u32, Vec<u8>) {
     (w, h, px)
 }
 
+/// The capture and card are in physical screen pixels, possibly on a negative-origin monitor.
+fn capture_covers(origin: [i32; 2], size: (u32, u32), r: RECT) -> bool {
+    r.left >= origin[0] && r.top >= origin[1] && r.right <= origin[0] + size.0 as i32 && r.bottom <= origin[1] + size.1 as i32
+}
+
 /// Mean luminance `(gamma, wcag_relative)` (0..1) of the pill area of a BGRA frame, every 4th pixel each way.
 /// `gamma` uses Rec.709 weights on sRGB bytes (matching `glass.wgsl` and `bright_diffusion`); `wcag_relative`
 /// linearises sRGB per WCAG 2.x for foreground dark-ink switching (`ink_target`).
@@ -897,20 +902,26 @@ impl Bar {
         }
         let pill = Self::rect_of(self.to_screen(self.dock.screen_pill()));
         let card = self.card_area;
+        let keep_tray = self.dock.widgets.tray_flyout() && self.card_captured();
         let renderer = &mut self.renderer;
-        let mut card_lum = None;
         let read = |f: &graphics::FrameBuffer| {
+            let size = (f.width, f.height);
+            let covered = card.filter(|&r| capture_covers(f.origin, size, r));
+            // A late bar-only capture would reset the tray's glass fade and flash the
+            // opaque fallback. Keep the last complete texture until another covers it.
+            if keep_tray && covered.is_none() {
+                return None;
+            }
             renderer.upload(f.width, f.height, &f.bgra);
             let lum = |r: RECT| {
                 let x = (r.left - f.origin[0]).clamp(0, f.width as i32) as u32;
                 let y = (r.top - f.origin[1]).clamp(0, f.height as i32) as u32;
                 pill_luminance(&f.bgra, f.width, [x, y, ((r.right - r.left).max(0) as u32).min(f.width - x), ((r.bottom - r.top).max(0) as u32).min(f.height - y)])
             };
-            card_lum = card.map(|r| lum(r).0);
-            (f.origin, (f.width, f.height), lum(pill))
+            Some((f.origin, size, lum(pill), covered.map(|r| lum(r).0)))
         };
         let got = if self.label == MAIN { dxgi_capture::with_latest(read) } else { dxgi_capture::with_extra(&self.label, read) };
-        if let Some((origin, size, (lum, rel_lum))) = got {
+        if let Some((origin, size, (lum, rel_lum), card_lum)) = got.flatten() {
             // Live glass is excluded from screenshots: this line is the proof a dock gets its capture.
             if cfg!(debug_assertions) && self.origin.is_none() {
                 eprintln!("lucent-obsidian: {} first frame {}x{}", self.label, size.0, size.1);
@@ -981,7 +992,7 @@ impl Bar {
     /// The last captured frame holds everything behind the open card.
     fn card_captured(&self) -> bool {
         let (Some(a), Some(o), true) = (self.card_area, self.origin, self.live()) else { return false };
-        a.left >= o[0] && a.top >= o[1] && a.right <= o[0] + self.frame_size.0 as i32 && a.bottom <= o[1] + self.frame_size.1 as i32
+        capture_covers(o, self.frame_size, a)
     }
 
     /// The capture follows where the capsule is heading (the wider of now / target, so a growing pill is covered).
@@ -5356,10 +5367,19 @@ fn kill_windows(hwnds: &[i64]) -> Result<(), String> {
     Ok(())
 }
 
+/// The standalone CI preview shares settings but must leave the installed copy's Run entry alone.
+fn is_preview_exe(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("lucent-obsidian-preview.exe"))
+}
+
 /// « Lancer au démarrage de la session »: HKCU Run value, set to this exe or removed.
 fn set_autostart(on: bool) {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegSetValueExW};
     use windows::core::w;
+    let Ok(exe) = std::env::current_exe() else { return };
+    if is_preview_exe(&exe) {
+        return;
+    }
     let mut key = HKEY::default();
     unsafe {
         // Opens it, or makes it: an account where no program ever asked to start has no Run key.
@@ -5367,11 +5387,9 @@ fn set_autostart(on: bool) {
             return;
         }
         if on {
-            if let Ok(exe) = std::env::current_exe() {
-                let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
-                let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
-                let _ = RegSetValueExW(key, w!("LucentObsidian"), None, REG_SZ, Some(bytes));
-            }
+            let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+            let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
+            let _ = RegSetValueExW(key, w!("LucentObsidian"), None, REG_SZ, Some(bytes));
         } else {
             let _ = RegDeleteValueW(key, w!("LucentObsidian"));
         }
@@ -5702,6 +5720,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_standalone_preview_skips_autostart_registration() {
+        use std::path::Path;
+        assert!(is_preview_exe(Path::new("downloads/lucent-obsidian-preview.exe")));
+        assert!(is_preview_exe(Path::new("Lucent-Obsidian-Preview.EXE")));
+        assert!(!is_preview_exe(Path::new("lucent-obsidian.exe")));
+        assert!(!is_preview_exe(Path::new("lucent-obsidian-preview.exe/lucent-obsidian.exe")));
+    }
+
+    #[test]
     fn prayer_place_events_survive_an_unrelated_save() {
         use widgets::act::PrayerPlace;
         let mut settings = Settings::default();
@@ -5794,6 +5821,16 @@ mod tests {
         let mut own = vec![b.clone(), a.clone()];
         follow_layout(&mut own, &[a.clone(), b.clone()], &[a.clone(), c.clone()]);
         assert_eq!(own, vec![a, c], "b removed, c added");
+    }
+
+    #[test]
+    fn a_late_bar_only_capture_does_not_cover_the_tray() {
+        let card = RECT { left: -320, top: 920, right: -206, bottom: 996 };
+        assert!(capture_covers([-500, 880], (500, 200), card));
+        assert!(capture_covers([-320, 920], (114, 76), card));
+        assert!(!capture_covers([-500, 956], (500, 124), card));
+        assert!(!capture_covers([-320, 920], (113, 76), card));
+        assert!(!capture_covers([-320, 920], (114, 75), card));
     }
 
     #[test]

@@ -16,8 +16,8 @@ use super::ui::{RED, Ui, glyph};
 use super::{Act, Cx, DockWidget, Need, Span};
 use crate::dock::{Button, Measure};
 use crate::ui::paint::Align;
-use crate::ui::theme::{Size, with_alpha};
-use lucent_core::storage::settings::{MAX_TRAY_FLYOUT_SCALE, MIN_TRAY_FLYOUT_SCALE, Settings};
+use crate::ui::theme::Size;
+use lucent_core::storage::settings::{MAX_TRAY_FLYOUT_SCALE, MAX_TRAY_ICON_SIZE, MIN_TRAY_FLYOUT_SCALE, MIN_TRAY_ICON_SIZE, Settings};
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     match id {
@@ -27,7 +27,8 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     }
 }
 
-const COLUMNS: usize = 5;
+const MAX_COLUMNS: usize = 5;
+const TRAY_PAD: f32 = 6.0;
 
 /// The size tokens the Hidden icons card is laid out with: the bar's own while it follows the bar (the default),
 /// otherwise the medium bar's tokens times `tray_flyout_scale`, so a taller or shorter bar leaves the card alone.
@@ -45,9 +46,7 @@ pub(crate) const TRAY_LARGE_PX: f32 = 28.0;
 
 /// Default drawn icon size (logical px) when `tray_icon_size == "medium"` (follows the dock bar).
 pub(crate) fn default_icon_px(size: &Size) -> f32 {
-    let c = (size.icon * 0.933).clamp(20.0, 44.0).round();
-    let u = (size.icon / 30.0).clamp(0.72, 1.4);
-    (c - 2.0 * (3.0 * u).round()).max(14.0)
+    (size.icon * 0.6).round().clamp(MIN_TRAY_ICON_SIZE as f32, MAX_TRAY_ICON_SIZE as f32)
 }
 
 /// Effective drawn icon size (logical px) for `size` and `pref` (`"small" | "medium" | "large" | "<14..=36>"`).
@@ -60,71 +59,53 @@ pub(crate) fn tray_icon_px(size: &Size, pref: &str) -> f32 {
             .parse::<f32>()
             .ok()
             .filter(|v| v.is_finite())
-            .map(|v| v.round().clamp(lucent_core::storage::settings::MIN_TRAY_ICON_SIZE as f32, lucent_core::storage::settings::MAX_TRAY_ICON_SIZE as f32))
+            .map(|v| v.round().clamp(MIN_TRAY_ICON_SIZE as f32, MAX_TRAY_ICON_SIZE as f32))
             .unwrap_or_else(|| default_icon_px(size)),
     }
 }
 
-/// The card follows the bar at "medium", or sizes cleanly around the chosen pixel size ("small" = 16 px,
-/// "large" = 28 px, or any custom 14..=36 px value from the Settings slider).
-fn cell_for(size: &Size, pref: &str) -> f32 {
-    if pref == "medium" || (!matches!(pref, "small" | "large") && pref.parse::<f32>().ok().filter(|v| v.is_finite()).is_none()) {
-        return (size.icon * 0.933).clamp(20.0, 44.0);
+/// Whole-pixel layout shared by measurement, painting and drag hit testing.
+struct TrayGrid {
+    columns: usize,
+    rows: usize,
+    icon: f32,
+    cell: f32,
+    gap: f32,
+    unit: f32,
+}
+
+impl TrayGrid {
+    fn new(size: &Size, pref: &str, count: usize) -> Self {
+        // Use the fewest rows, then balance the columns (eight icons fill two rows of four).
+        let rows = count.div_ceil(MAX_COLUMNS);
+        let columns = count.div_ceil(rows.max(1));
+        let icon = tray_icon_px(size, pref);
+        let unit = (icon / 18.0).clamp(0.8, 1.55);
+        let cell = icon + 2.0 * (3.0 * unit).round();
+        let gap = (2.0 * unit).round();
+        Self { columns, rows, icon, cell, gap, unit }
     }
-    let icon = tray_icon_px(size, pref);
-    let u = (icon / 22.0).clamp(0.72, 1.55);
-    let pad = (3.0 * u).round().max(2.0);
-    icon + 2.0 * pad
-}
 
-fn gap_for(size: &Size, pref: &str) -> f32 {
-    if pref == "medium" || (!matches!(pref, "small" | "large") && pref.parse::<f32>().ok().filter(|v| v.is_finite()).is_none()) {
-        return (size.icon * 0.25).clamp(4.0, 10.0);
+    fn extent(&self, n: usize) -> f32 {
+        n as f32 * self.cell + n.saturating_sub(1) as f32 * self.gap
     }
-    let icon = tray_icon_px(size, pref);
-    (icon * 0.34).round().clamp(4.0, 12.0)
-}
 
-/// Paddings and row heights of the card, as a multiplier on the medium preset (icon 30).
-fn unit_for(size: &Size, pref: &str) -> f32 {
-    if pref == "medium" || (!matches!(pref, "small" | "large") && pref.parse::<f32>().ok().filter(|v| v.is_finite()).is_none()) {
-        return (size.icon / 30.0).clamp(0.72, 1.4);
+    fn width(&self) -> f32 {
+        // Leave enough room for a short hover name or the loading / empty message.
+        if self.columns == 0 { 160.0 } else { (self.extent(self.columns) + 2.0 * TRAY_PAD).max(84.0) }
     }
-    (tray_icon_px(size, pref) / 22.0).clamp(0.72, 1.55)
-}
 
-fn grid_w_for(size: &Size, pref: &str) -> f32 {
-    COLUMNS as f32 * cell_for(size, pref) + (COLUMNS as f32 - 1.0) * gap_for(size, pref)
-}
+    fn header(&self) -> f32 {
+        (14.0 * self.unit).round().max(13.0)
+    }
 
-/// Whole-pixel grid metrics for the Hidden Icons flyout: `(cell_px, gap_px, pad_px, icon_px, unit)`.
-fn flyout_metrics(size: &Size, pref: &str) -> (f32, f32, f32, f32, f32) {
-    let cell_px = cell_for(size, pref).round();
-    let gap_px = gap_for(size, pref).round();
-    let u = unit_for(size, pref);
-    let pad_px = (3.0 * u).round().max(2.0);
-    let icon_px = (cell_px - 2.0 * pad_px).max(12.0);
-    (cell_px, gap_px, pad_px, icon_px, u)
-}
-
-#[cfg(test)]
-fn cell(size: &Size) -> f32 {
-    cell_for(size, "medium")
-}
-
-#[cfg(test)]
-fn gap(size: &Size) -> f32 {
-    gap_for(size, "medium")
-}
-
-#[cfg(test)]
-fn unit(size: &Size) -> f32 {
-    unit_for(size, "medium")
-}
-
-#[cfg(test)]
-fn grid_w(size: &Size) -> f32 {
-    grid_w_for(size, "medium")
+    fn rect(&self, r: [f32; 4], rtl: bool, i: usize) -> [f32; 4] {
+        let (col, row) = (i % self.columns, i / self.columns);
+        let col = if rtl { self.columns - 1 - col } else { col };
+        let x = (r[0] + (r[2] - self.extent(self.columns)) / 2.0).round();
+        let step = self.cell + self.gap;
+        [x + col as f32 * step, r[1].round() + self.header() + row as f32 * step, self.cell, self.cell]
+    }
 }
 
 /// The tile's width: the icon size + 10 px (`calc(var(--lb-icon) + 10px)`), the USB pill the same.
@@ -248,20 +229,6 @@ pub(crate) fn click_action(last: &mut Option<(String, std::time::Instant)>, icon
     Act::Tray(id, if again { Action::DoubleClick } else { Action::Click })
 }
 
-/// The card's header, above the grid.
-fn head_h(u: f32) -> f32 {
-    (30.0 * u).round().max(24.0)
-}
-
-/// The `i`th icon of the grid, for the card's content rect `r` (reading order: the first icon at the reading start).
-fn grid_cell(size: &Size, pref: &str, rtl: bool, r: [f32; 4], i: usize) -> [f32; 4] {
-    let (col, row) = (i % COLUMNS, i / COLUMNS);
-    let col = if rtl { COLUMNS - 1 - col } else { col };
-    let (cell, gap, _, _, u) = flyout_metrics(size, pref);
-    let x = (r[0] + (r[2] - (COLUMNS as f32 * (cell + gap) - gap)) / 2.0).round();
-    [x + col as f32 * (cell + gap), (r[1].round() + head_h(u)).round() + row as f32 * (cell + gap), cell, cell]
-}
-
 pub(crate) fn icons(data: &super::data::Data) -> impl Iterator<Item = &Value> {
     data.get("tray").as_array().into_iter().flatten().filter(|i| !flag(i, "isSelf"))
 }
@@ -269,12 +236,13 @@ pub(crate) fn icons(data: &super::data::Data) -> impl Iterator<Item = &Value> {
 /// The pointer is already unfolded into the same virtual space as the card.
 pub(crate) fn hit(widgets: &super::Widgets, size: &Size, pref: &str, rtl: bool, p: (f32, f32)) -> Option<String> {
     let f = widgets.flyout.as_ref()?;
-    if f.closing || f.alpha <= 0.5 || widgets.items.get(f.index)?.widget != "hidden-tray" || !super::ui::inside(f.rect, p) {
+    if f.closing || f.alpha <= 0.5 || !widgets.tray_flyout() || !super::ui::inside(f.rect, p) {
         return None;
     }
-    let mut r = f.rect;
-    r[1] += super::FLYOUT_PAD;
-    let (_, icon) = icons(&widgets.data).enumerate().find(|(i, _)| super::ui::inside(grid_cell(size, pref, rtl, r, *i), p))?;
+    let [x, y, w, h] = f.rect;
+    let r = [x + TRAY_PAD, y + TRAY_PAD, w - 2.0 * TRAY_PAD, h - 2.0 * TRAY_PAD];
+    let grid = TrayGrid::new(size, pref, icons(&widgets.data).count());
+    let (_, icon) = icons(&widgets.data).enumerate().find(|(i, _)| super::ui::inside(grid.rect(r, rtl, *i), p))?;
     let id = text(icon, "id");
     (!id.is_empty()).then(|| id.to_owned())
 }
@@ -334,11 +302,14 @@ impl DockWidget for Tray {
     fn flyout_width(&self, cx: &Cx) -> Option<f32> {
         let pref = cx.settings.tray_icon_size.as_str();
         let size = flyout_size(cx.size, cx.settings);
-        let u = unit_for(&size, pref);
-        let base = (grid_w_for(&size, pref) + 2.0 * 16.0 * u + 24.0 * u).round();
+        let base = TrayGrid::new(&size, pref, icons(cx.data).count()).width();
         // USB drives listed under the icons: their rows (name, bar, free space, Eject) need the USB card's width; a
         // small grid left them a few px and squeezed the text to nothing.
         Some(if drives(cx).is_empty() { base } else { base.max(300.0) })
+    }
+
+    fn flyout_padding(&self) -> f32 {
+        TRAY_PAD
     }
 
     fn opened(&mut self, _acts: &mut Vec<Act>) {
@@ -350,42 +321,31 @@ impl DockWidget for Tray {
         let (text_c, muted_c, hover_c) = (cx.theme.text, cx.theme.muted, cx.theme.card_hover);
         let tray = cx.data.get("tray");
         let icons: Vec<&Value> = icons(cx.data).collect();
-        let mut y = r[1].round();
-        let pref = cx.settings.tray_icon_size.as_str();
         let fsize = flyout_size(cx.size, cx.settings);
-        let (cell_px, gap_px, pad_px, icon_px, u) = flyout_metrics(&fsize, pref);
+        let grid = TrayGrid::new(&fsize, &cx.settings.tray_icon_size, icons.len());
+        let u = grid.unit;
+        let mut y = r[1];
         if icons.is_empty() {
-            ui.label(cx.t(if tray.is_null() { "tray.loading" } else { "tray.none" }), fsize.small, 400, r[0], r[2], (y + 10.0 * u).round(), Align::Center, muted_c);
-            y += (24.0 * u).round();
+            let h = (24.0 * u).round();
+            ui.label(cx.t(if tray.is_null() { "tray.loading" } else { "tray.none" }), fsize.small.min(h * 0.7), 400, r[0], r[2], y + h / 2.0, Align::Center, muted_c);
+            y += h;
+        } else {
+            y += grid.header() + grid.extent(grid.rows);
         }
-        // The header: the hovered app's name, nothing otherwise (the icons say what the card is). Inside the card, so never cut off.
-        // Keep a constant font size and whole-pixel vertical centre across hover states so the name never jitters 1 px.
-        let head = head_h(u);
-        let pill_h = (((head - 8.0) / 2.0).round() * 2.0).max(16.0);
-        let head_cy = (y + head / 2.0 - 2.0).round();
-        let hovered_name = icons.iter().enumerate().find_map(|(i, icon)| {
-            let b = grid_cell(&fsize, pref, cx.rtl, r, i);
-            ui.hovered(b).then(|| text(icon, "name").to_string())
-        });
-        if !icons.is_empty() {
-            if let Some(name) = hovered_name.filter(|n| !n.is_empty()) {
-                // Never taller than its pill: the pill follows the grid's unit, the bar's text size can be far larger
-                // (scale 2 with small icons drew 22 px text in a 16 px pill).
-                let size = fsize.small.min((pill_h * 0.7).round());
-                let w = (ui.measure(&name, size, 600) + 24.0).min(r[2]);
-                let x = (r[0] + (r[2] - w) / 2.0).round();
-                ui.quad(Quad::new(x, head_cy - pill_h / 2.0, w, pill_h, with_alpha(text_c, 0.08)).radius(pill_h / 2.0).border(1.0, with_alpha(text_c, 0.10)));
-                ui.label(&name, size, 600, x + 12.0, w - 24.0, head_cy, Align::Center, text_c);
-            }
-            y = (y + head).round();
-        }
+        let inset = (grid.cell - grid.icon) / 2.0;
         for (i, icon) in icons.iter().enumerate() {
-            let b = grid_cell(&fsize, pref, cx.rtl, r, i);
+            let b = grid.rect(r, cx.rtl, i);
             let id = text(icon, "id").to_string();
             if ui.hovered(b) {
-                ui.quad(Quad::new(b[0] - pad_px, b[1] - pad_px, b[2] + 2.0 * pad_px, b[3] + 2.0 * pad_px, hover_c).radius(8.0 * u));
+                // One line keeps the grid stationary when the pointer crosses a cell.
+                let name = text(icon, "name");
+                if !name.is_empty() {
+                    let size = fsize.small.clamp(10.0, grid.header() - 3.0);
+                    ui.label(name, size, 600, r[0], r[2], (r[1] + grid.header() / 2.0).round(), Align::Center, text_c);
+                }
+                ui.quad(Quad::new(b[0], b[1], b[2], b[3], hover_c).radius(6.0 * u));
             }
-            let inner = [b[0] + pad_px, b[1] + pad_px, icon_px, icon_px];
+            let inner = [b[0] + inset, b[1] + inset, grid.icon, grid.icon];
             draw_icon(ui, icon, inner);
             if ui.clicked(b) {
                 self.menu = None;
@@ -404,9 +364,6 @@ impl DockWidget for Tray {
                 // Middle click: quit the app (its windows closed, leftovers ended), like the menu's « Quitter ».
                 ui.act(Act::Tray(id, Action::Quit));
             }
-        }
-        if !icons.is_empty() {
-            y += icons.len().div_ceil(COLUMNS) as f32 * (cell_px + gap_px) - gap_px;
         }
         let usb = drives(cx);
         if !usb.is_empty() {
@@ -495,24 +452,39 @@ mod tests {
     use crate::ui::theme::size;
 
     #[test]
+    fn tray_grid_balances_rows_and_keeps_the_last_cell_inside_the_card() {
+        for (count, columns, rows) in [(0, 0, 0), (1, 1, 1), (5, 5, 1), (6, 3, 2), (8, 4, 2), (10, 5, 2), (11, 4, 3), (16, 4, 4)] {
+            let grid = TrayGrid::new(&size("medium"), "medium", count);
+            assert_eq!((grid.columns, grid.rows), (columns, rows));
+            if count == 0 {
+                assert!(grid.width() >= 160.0);
+                continue;
+            }
+            let w = grid.width() - 2.0 * TRAY_PAD;
+            let h = grid.header() + grid.extent(grid.rows);
+            for rtl in [false, true] {
+                let [x, y, cw, ch] = grid.rect([0.0, 0.0, w, h], rtl, count - 1);
+                assert!(x >= 0.0 && x + cw <= w);
+                assert_eq!(y + ch, h);
+            }
+        }
+    }
+
+    #[test]
     fn the_card_follows_the_bar_instead_of_fixed_pixels() {
-        let medium = size("medium");
-        assert!((cell(&medium) - 28.0).abs() < 0.5, "medium keeps the 28 px cell: {}", cell(&medium));
-        assert!((gap(&medium) - 7.5).abs() < 0.2, "medium gap: {}", gap(&medium));
-
-        let short = size("30");
-        assert!(cell(&short) < cell(&medium), "a shorter bar gives smaller cells");
-        assert!((cell(&short) - 20.0).abs() < 0.01, "a 30 px bar sits on the 20 px floor: {}", cell(&short));
-        assert!(grid_w(&short) < grid_w(&medium) - 40.0, "the whole card narrows: {} vs {}", grid_w(&short), grid_w(&medium));
-
-        let tall = size("large");
-        assert!(cell(&tall) > cell(&medium), "a taller bar gives bigger cells");
-        assert!(unit(&tall) > 1.0 && unit(&short) < 1.0, "paddings follow the bar too");
+        let grid = |id| TrayGrid::new(&size(id), "medium", 8);
+        let (short, medium, tall) = (grid("30"), grid("medium"), grid("large"));
+        assert_eq!((medium.icon, medium.cell, medium.gap), (18.0, 24.0, 2.0));
+        assert_eq!(short.icon, MIN_TRAY_ICON_SIZE as f32);
+        assert!(short.cell < medium.cell && medium.cell < tall.cell);
+        assert!(short.width() < medium.width() && medium.width() < tall.width());
+        assert!(tall.unit > 1.0 && short.unit < 1.0);
     }
 
     #[test]
     fn a_fixed_card_scale_ignores_the_bar_height() {
         let mut s = Settings::default();
+        let width = |size: &Size| TrayGrid::new(size, "medium", 8).width();
         let (short, medium, tall) = (size("30"), size("medium"), size("large"));
         // By default the card follows the bar.
         assert_eq!(flyout_size(&tall, &s), tall);
@@ -521,35 +493,29 @@ mod tests {
         // At 100 % the card is the medium bar's, whatever the bar.
         assert_eq!(flyout_size(&tall, &s), medium);
         assert_eq!(flyout_size(&short, &s), medium);
-        assert_eq!(grid_w_for(&flyout_size(&tall, &s), "medium"), grid_w_for(&medium, "medium"));
+        assert_eq!(width(&flyout_size(&tall, &s)), width(&medium));
         // The scale grows and shrinks the whole card, text included.
         s.tray_flyout_scale = 1.5;
         let big = flyout_size(&short, &s);
-        assert!(grid_w_for(&big, "medium") > grid_w_for(&medium, "medium"));
+        assert!(width(&big) > width(&medium));
         assert!((big.small - medium.small * 1.5).abs() < 0.01);
         s.tray_flyout_scale = 0.8;
-        assert!(grid_w_for(&flyout_size(&tall, &s), "medium") < grid_w_for(&medium, "medium"));
+        assert!(width(&flyout_size(&tall, &s)) < width(&medium));
     }
 
     #[test]
-    fn tray_icon_size_presets_scale_cells_gaps_and_card_width() {
-        let medium = size("medium");
-        let small_cell = cell_for(&medium, "small");
-        let med_cell = cell_for(&medium, "medium");
-        let large_cell = cell_for(&medium, "large");
-        assert!(small_cell < med_cell && med_cell < large_cell, "{small_cell} < {med_cell} < {large_cell}");
-        assert!(gap_for(&medium, "small") < gap_for(&medium, "medium"));
-        assert!(gap_for(&medium, "medium") < gap_for(&medium, "large"));
-        assert!(grid_w_for(&medium, "small") < grid_w_for(&medium, "medium"));
-        assert!(grid_w_for(&medium, "medium") < grid_w_for(&medium, "large"));
-        // At "small" on the medium preset, the drawn icon lands on the native 16 px Windows tray size.
-        assert_eq!(flyout_metrics(&medium, "small").3, 16.0);
-        // Custom continuous pixel values scale smoothly and keep exact pixel sizes.
-        assert_eq!(flyout_metrics(&medium, "14").3, 14.0);
-        assert_eq!(flyout_metrics(&medium, "20").3, 20.0);
-        assert_eq!(flyout_metrics(&medium, "32").3, 32.0);
-        assert!(cell_for(&medium, "20") > cell_for(&medium, "small") && cell_for(&medium, "20") < med_cell);
-        // Unknown values fall back cleanly to "medium".
-        assert_eq!(cell_for(&medium, "invalid"), med_cell);
+    fn tray_icon_size_presets_and_custom_pixels_fit_their_cells() {
+        let grid = |pref: &str| TrayGrid::new(&size("medium"), pref, 8);
+        let (small, medium, large) = (grid("small"), grid("medium"), grid("large"));
+        assert_eq!((small.icon, large.icon), (16.0, 28.0));
+        assert!(small.cell < medium.cell && medium.cell < large.cell);
+        assert!(small.gap <= medium.gap && medium.gap < large.gap);
+        assert!(small.width() < medium.width() && medium.width() < large.width());
+        for px in 14..=36 {
+            let custom = grid(&px.to_string());
+            assert_eq!(custom.icon, px as f32);
+            assert!(custom.icon < custom.cell);
+        }
+        assert_eq!(grid("invalid").width(), medium.width());
     }
 }

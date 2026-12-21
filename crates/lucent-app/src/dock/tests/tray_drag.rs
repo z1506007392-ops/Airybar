@@ -26,6 +26,103 @@ fn tray_dock(position: &str, lang: Lang) -> (Dock, (f32, f32), (f32, f32)) {
     (d, start, gap)
 }
 
+fn compact_tray(position: &str, scale: f32) -> Dock {
+    let mut d = dock(Lang::En);
+    d.apply_settings(Settings { position: position.into(), theme: "liquid-glass".into(), ..d.settings.clone() }, Lang::En);
+    d.set_layout(["apps", "hidden-tray"].map(|widget| Item { instance: widget.into(), widget: widget.into(), span: Span::Auto }).into());
+    d.set_window(1919.0 / scale, (d.window_height() * scale).round() / scale);
+    for _ in 0..3 { d.frame(1.0, &mut Fixed, scale); }
+    d
+}
+
+#[test]
+fn tray_fades_at_one_screen_rect_when_the_glass_background_changes() {
+    for position in ["bottom", "top"] {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let mut d = compact_tray(position, scale);
+            let h = d.window_height();
+            let icons: Vec<_> = (0..8).map(|i| serde_json::json!({"id":format!("item-{i}")})).collect();
+            d.widgets.data.apply("tray", serde_json::Value::Array(icons));
+            d.widgets.open_widget("hidden-tray");
+            let mut last_alpha = 0.0;
+            let mut initial = None;
+            for n in 0..32 {
+                // Alternate the bar ink and glass as bright and dark windows pass behind the tray.
+                d.glass_ink = (n % 2) as f32;
+                d.widgets.glass.shown = (n as f32 / 8.0).min(1.0);
+                d.widgets.glass.smoke = 0.58 + 0.1 * d.glass_ink;
+                let frame = d.frame(1.0 / 60.0, &mut Fixed, scale);
+                let (r, alpha) = frame.cards[0];
+                assert_eq!(r, *initial.get_or_insert(r), "{position} {scale} frame {n}");
+                assert_eq!(Some(r), d.widgets.flyout_rect());
+                assert_eq!(d.window_height(), h);
+                assert!(alpha >= last_alpha);
+                last_alpha = alpha;
+            }
+            assert_eq!(last_alpha, 1.0);
+            assert!(d.widgets.close());
+            for _ in 0..16 {
+                let frame = d.frame(1.0 / 60.0, &mut Fixed, scale);
+                if let Some((r, _)) = frame.cards.first() {
+                    assert_eq!(Some(*r), initial);
+                }
+                assert_eq!(d.window_height(), h);
+            }
+            assert!(d.widgets.flyout.is_none());
+        }
+    }
+}
+
+#[test]
+fn cold_tray_waits_for_the_list_but_a_slow_poll_can_still_show_loading() {
+    let mut d = compact_tray("bottom", 1.25);
+    let h = d.window_height();
+    d.widgets.open_widget("hidden-tray");
+    let frame = d.frame(0.016, &mut Fixed, 1.25);
+    assert!(frame.cards.is_empty() && d.widgets.flyout_rect().is_none());
+    assert!(d.widgets.needs().contains(&widgets::Need::Tray));
+    assert_eq!(d.window_height(), h);
+    d.widgets.data.apply("tray", serde_json::json!([{"id":"chat"}]));
+    let frame = d.frame(0.016, &mut Fixed, 1.25);
+    assert_eq!(frame.cards[0].0[2], 84.0);
+
+    let mut d = compact_tray("top", 1.0);
+    d.widgets.open_widget("hidden-tray");
+    d.widgets.flyout.as_mut().unwrap().opened_at -= std::time::Duration::from_secs(1);
+    d.frame(0.016, &mut Fixed, 1.0);
+    let frame = d.frame(0.016, &mut Fixed, 1.0);
+    assert!(frame.cards[0].1 > 0.0);
+    d.widgets.data.apply("tray", serde_json::json!([]));
+    d.widgets.data.apply("usb", serde_json::json!([{"letter":"D:", "label":"Drive"}]));
+    d.frame(0.016, &mut Fixed, 1.0);
+    assert!(d.window_height() > h, "a taller tray still gets more room");
+}
+
+#[test]
+fn eight_hidden_icons_fit_a_compact_card_and_the_last_one_still_responds() {
+    for lang in [Lang::En, Lang::Ar] {
+        let (mut d, _, _) = tray_dock("bottom", lang);
+        let mut icons = vec![serde_json::json!({"id":"self","isSelf":true})];
+        icons.extend((1..=8).map(|i| serde_json::json!({"id":format!("app-{i}"), "name":format!("App {i}"), "hasMenu":true})));
+        d.widgets.data.apply("tray", serde_json::Value::Array(icons));
+        for _ in 0..3 { d.frame(1.0, &mut Fixed, 1.0); }
+        let rect = d.widgets.flyout.as_ref().unwrap().rect;
+        let [x, y, w, h] = rect;
+        assert_eq!((w, h), (114.0, 76.0));
+        let last = (if d.rtl() { x + 18.0 } else { x + w - 18.0 }, y + h - 18.0);
+        d.pointer_move(last);
+        let frame = d.frame(1.0, &mut Fixed, 1.0);
+        assert!(frame.texts.iter().any(|t| t.text == "App 8"));
+        assert_eq!(d.widgets.flyout.as_ref().unwrap().rect, rect);
+        click(&mut d, Button::Left, last);
+        let frame = d.frame(1.0, &mut Fixed, 1.0);
+        assert!(matches!(frame.acts.as_slice(), [Act::Tray(id, TrayAction::Click)] if id == "app-8"));
+        d.widgets.data.apply("usb", serde_json::json!([{"letter":"D:", "label":"Drive"}]));
+        d.frame(1.0, &mut Fixed, 1.0);
+        assert_eq!(d.widgets.flyout.as_ref().unwrap().rect[2], 300.0);
+    }
+}
+
 #[test]
 fn tray_drag_inserts_between_apps_on_each_edge_in_both_reading_directions() {
     for lang in [Lang::En, Lang::Ar] {
