@@ -5,3 +5,6 @@ target/
 *.key
 .env
 sweep.timestamp
+
+# Build output when .cargo/config.toml's Windows target-dir is read on another OS
+/C:/
