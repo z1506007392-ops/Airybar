@@ -74,8 +74,8 @@ struct Volume {
 
 impl DockWidget for Volume {
     fn width(&mut self, _cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
-        // `fit="icon"`: 4 px 7 px around the glyph and the StableValue « 100% ».
-        if span == Span::One { 7.0 + 17.0 + 8.0 + text_w(m, "100%", size.small, 600) + 7.0 + 2.0 } else { span_width(size, span) }
+        // `fit="icon"`: 6 px around the glyph, a 4 px gap and the StableValue « 100% », so the tile stays near square.
+        if span == Span::One { 6.0 + 17.0 + 4.0 + text_w(m, "100%", size.small, 600) + 6.0 } else { span_width(size, span) }
     }
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -108,9 +108,12 @@ impl DockWidget for Volume {
             return;
         }
         if span == Span::One {
-            ui.glyph(g, 17.0, ui.at(r, 7.0, 17.0) + 8.5, cy, gc);
-            let w = r[2] - 32.0 - 7.0;
-            ui.label_ltr(&label, cx.size.small, 600, ui.at(r, 32.0, w), w, cy, Align::End, cx.theme.text);
+            // Glyph and number side by side, 4 px apart, centred together: a short « 22% » leaves its
+            // spare room on both sides instead of opening a hole between speaker and number.
+            let lw = text_w(ui.m, &label, cx.size.small, 600);
+            let start = ((r[2] - (17.0 + 4.0 + lw)) / 2.0).max(4.0);
+            ui.glyph(g, 17.0, ui.at(r, start, 17.0) + 8.5, cy, gc);
+            ui.label_ltr(&label, cx.size.small, 600, ui.at(r, start + 21.0, lw + 1.0), lw + 1.0, cy, Align::Start, cx.theme.text);
             return;
         }
         let pad = 10.0;
