@@ -102,6 +102,9 @@ const LAYOUT_RATE: f32 = 20.0;
 const LABEL_RATE: f32 = 25.0;
 const MENU_FONT: f32 = 13.0;
 const MENU_ICON: f32 = 15.0;
+/// An app menu's header: its icon (10 px from the edge) and where its name starts, after an 8 px gap.
+const TITLE_ICON: f32 = 18.0;
+const TITLE_LABEL_X: f32 = 10.0 + TITLE_ICON + 8.0;
 /// How long the app label shows the volume after a wheel notch on the icon (s).
 const VOL_SHOWN: f32 = 1.4;
 
@@ -2634,13 +2637,15 @@ impl Dock {
         if let Some(title) = &menu.title {
             let r = menu.title_rect;
             let cy = r[1] + r[3] / 2.0;
-            let size = 18.0;
+            let size = TITLE_ICON;
             let ix = if rtl { r[0] + r[2] - 10.0 - size } else { r[0] + 10.0 };
             match self.icons.peek(&title.icon_key) {
                 Some(layer) => p.quad(Quad::new(ix, cy - size / 2.0, size, size, [0.0; 4]).icon(layer)),
                 None => p.quad(Quad::new(ix, cy - size / 2.0, size, size, t.track).radius(4.0)),
             }
-            let lx = menu::LABEL_X - menu::ROW_INSET;
+            // The name starts after the icon and a gap. It used the rows' label column, which starts 2 px inside
+            // this bigger icon: Chinese and Japanese names, with no side bearing, were drawn over it.
+            let lx = TITLE_LABEL_X;
             let (x, align) = if rtl { (r[0] + 10.0, crate::ui::paint::Align::End) } else { (r[0] + lx, crate::ui::paint::Align::Start) };
             p.label(m, &title.label, MENU_FONT + 1.0, 600, x, r[2] - lx - 10.0, cy, align, t.text);
         }
@@ -3449,9 +3454,18 @@ impl Dock {
             }
         }
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
-        let label_w = entries.iter().map(|e| m.measure(&e.label, style)[0] / s).fold(0.0, f32::max);
         let title = app.map(|a| menu::Title { label: a.name.clone(), icon_key: a.icon_key.clone() });
+        // The header may be wider than any row: the panel sizes itself to the wider of the two.
+        let head_w = title.as_ref().map_or(0.0, |t| Self::title_w(t, m, s));
+        let label_w = entries.iter().map(|e| m.measure(&e.label, style)[0] / s).fold(head_w, f32::max);
         self.menu = Some(Menu::placed(target, entries, label_w, at, self.window, self.rtl(), self.top(), title));
+    }
+
+    /// The label width that leaves room for an app menu's header: its icon, its name (drawn one px larger, semibold)
+    /// and the end margin, less what `Menu::placed` adds around the labels.
+    fn title_w(title: &menu::Title, m: &mut dyn Measure, s: f32) -> f32 {
+        let name = m.measure(&title.label, TextStyle { size: (MENU_FONT + 1.0) * s, weight: 600, icons: false })[0] / s;
+        name + TITLE_LABEL_X + 10.0 - (2.0 * menu::ROW_INSET + menu::LABEL_X + 8.0)
     }
 
     /// Shift pressed or released over the bar: the next right click on an icon opens the app's extended menu.
@@ -3471,7 +3485,7 @@ impl Dock {
         let entries = menu::shell_entries(self.lang, app.windows.len(), has_target, on_disk, app.pinned_path.is_some());
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
         // The header may be wider than any row: the panel sizes itself to the wider of the two.
-        let head_w = m.measure(&title.label, TextStyle { size: MENU_FONT * s + 4.0, weight: 600, icons: false })[0] / s + menu::LABEL_X;
+        let head_w = Self::title_w(&title, m, s);
         let label_w = entries.iter().map(|e| m.measure(&e.label, style)[0] / s).fold(head_w, f32::max);
         self.close_preview();
         self.menu = Some(Menu::placed(target, entries, label_w, at, self.window, self.rtl(), self.top(), Some(title)));
