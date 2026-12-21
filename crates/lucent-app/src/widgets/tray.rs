@@ -17,6 +17,7 @@ use super::{Act, Cx, DockWidget, Need, Span};
 use crate::dock::{Button, Measure};
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, with_alpha};
+use lucent_core::storage::settings::{MAX_TRAY_FLYOUT_SCALE, MIN_TRAY_FLYOUT_SCALE, Settings};
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     match id {
@@ -27,6 +28,17 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
 }
 
 const COLUMNS: usize = 5;
+
+/// The size tokens the Hidden icons card is laid out with: the bar's own while it follows the bar (the default),
+/// otherwise the medium bar's tokens times `tray_flyout_scale`, so a taller or shorter bar leaves the card alone.
+pub(crate) fn flyout_size(bar: &Size, settings: &Settings) -> Size {
+    if settings.tray_flyout_follow_bar {
+        return *bar;
+    }
+    let k = settings.tray_flyout_scale.clamp(MIN_TRAY_FLYOUT_SCALE, MAX_TRAY_FLYOUT_SCALE) as f32;
+    let m = crate::ui::theme::size("medium");
+    Size { height: m.height * k, padding: m.padding * k, pad_x: m.pad_x * k, gap: m.gap * k, icon: m.icon * k, font: m.font * k, small: m.small * k, extra: 0.0 }
+}
 
 pub(crate) const TRAY_SMALL_PX: f32 = 16.0;
 pub(crate) const TRAY_LARGE_PX: f32 = 28.0;
@@ -309,8 +321,9 @@ impl DockWidget for Tray {
 
     fn flyout_width(&self, cx: &Cx) -> Option<f32> {
         let pref = cx.settings.tray_icon_size.as_str();
-        let u = unit_for(&cx.size, pref);
-        Some((grid_w_for(&cx.size, pref) + 2.0 * 16.0 * u + 24.0 * u).round())
+        let size = flyout_size(cx.size, cx.settings);
+        let u = unit_for(&size, pref);
+        Some((grid_w_for(&size, pref) + 2.0 * 16.0 * u + 24.0 * u).round())
     }
 
     fn opened(&mut self, _acts: &mut Vec<Act>) {
@@ -324,9 +337,10 @@ impl DockWidget for Tray {
         let icons: Vec<&Value> = icons(cx.data).collect();
         let mut y = r[1].round();
         let pref = cx.settings.tray_icon_size.as_str();
-        let (cell_px, gap_px, pad_px, icon_px, u) = flyout_metrics(&cx.size, pref);
+        let fsize = flyout_size(cx.size, cx.settings);
+        let (cell_px, gap_px, pad_px, icon_px, u) = flyout_metrics(&fsize, pref);
         if icons.is_empty() {
-            ui.label(cx.t(if tray.is_null() { "tray.loading" } else { "tray.none" }), cx.size.small, 400, r[0], r[2], (y + 10.0 * u).round(), Align::Center, muted_c);
+            ui.label(cx.t(if tray.is_null() { "tray.loading" } else { "tray.none" }), fsize.small, 400, r[0], r[2], (y + 10.0 * u).round(), Align::Center, muted_c);
             y += (24.0 * u).round();
         }
         // The header: the hovered app's name, nothing otherwise (the icons say what the card is). Inside the card, so never cut off.
@@ -335,12 +349,12 @@ impl DockWidget for Tray {
         let pill_h = (((head - 8.0) / 2.0).round() * 2.0).max(16.0);
         let head_cy = (y + head / 2.0 - 2.0).round();
         let hovered_name = icons.iter().enumerate().find_map(|(i, icon)| {
-            let b = grid_cell(&cx.size, pref, cx.rtl, r, i);
+            let b = grid_cell(&fsize, pref, cx.rtl, r, i);
             ui.hovered(b).then(|| text(icon, "name").to_string())
         });
         if !icons.is_empty() {
             if let Some(name) = hovered_name.filter(|n| !n.is_empty()) {
-                let size = cx.size.small;
+                let size = fsize.small;
                 let w = (ui.measure(&name, size, 600) + 24.0).min(r[2]);
                 let x = (r[0] + (r[2] - w) / 2.0).round();
                 ui.quad(Quad::new(x, head_cy - pill_h / 2.0, w, pill_h, with_alpha(text_c, 0.08)).radius(pill_h / 2.0).border(1.0, with_alpha(text_c, 0.10)));
@@ -349,7 +363,7 @@ impl DockWidget for Tray {
             y = (y + head).round();
         }
         for (i, icon) in icons.iter().enumerate() {
-            let b = grid_cell(&cx.size, pref, cx.rtl, r, i);
+            let b = grid_cell(&fsize, pref, cx.rtl, r, i);
             let id = text(icon, "id").to_string();
             if ui.hovered(b) {
                 ui.quad(Quad::new(b[0] - pad_px, b[1] - pad_px, b[2] + 2.0 * pad_px, b[3] + 2.0 * pad_px, hover_c).radius(8.0 * u));
@@ -474,6 +488,27 @@ mod tests {
         let tall = size("large");
         assert!(cell(&tall) > cell(&medium), "a taller bar gives bigger cells");
         assert!(unit(&tall) > 1.0 && unit(&short) < 1.0, "paddings follow the bar too");
+    }
+
+    #[test]
+    fn a_fixed_card_scale_ignores_the_bar_height() {
+        let mut s = Settings::default();
+        let (short, medium, tall) = (size("30"), size("medium"), size("large"));
+        // By default the card follows the bar.
+        assert_eq!(flyout_size(&tall, &s), tall);
+        s.tray_flyout_follow_bar = false;
+        s.tray_flyout_scale = 1.0;
+        // At 100 % the card is the medium bar's, whatever the bar.
+        assert_eq!(flyout_size(&tall, &s), medium);
+        assert_eq!(flyout_size(&short, &s), medium);
+        assert_eq!(grid_w_for(&flyout_size(&tall, &s), "medium"), grid_w_for(&medium, "medium"));
+        // The scale grows and shrinks the whole card, text included.
+        s.tray_flyout_scale = 1.5;
+        let big = flyout_size(&short, &s);
+        assert!(grid_w_for(&big, "medium") > grid_w_for(&medium, "medium"));
+        assert!((big.small - medium.small * 1.5).abs() < 0.01);
+        s.tray_flyout_scale = 0.8;
+        assert!(grid_w_for(&flyout_size(&tall, &s), "medium") < grid_w_for(&medium, "medium"));
     }
 
     #[test]

@@ -230,6 +230,9 @@ pub const MAX_BAR_EXTRA: f64 = 48.0;
 /// Hidden Icons panel icon size range (logical px) for the continuous slider.
 pub const MIN_TRAY_ICON_SIZE: f64 = 14.0;
 pub const MAX_TRAY_ICON_SIZE: f64 = 36.0;
+/// Hidden Icons card scale range when it does not follow the bar (1 = the card of the medium bar).
+pub const MIN_TRAY_FLYOUT_SCALE: f64 = 0.6;
+pub const MAX_TRAY_FLYOUT_SCALE: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DockAnchor {
@@ -398,6 +401,11 @@ pub struct Settings {
     pub tray_pinned: Vec<String>,
     /// Hidden icons panel size: "small" (16 px) | "medium" (default) | "large" (28 px) | "<14..=36>".
     pub tray_icon_size: String,
+    /// The Hidden icons card grows and shrinks with the bar (on by default). Off: it keeps `tray_flyout_scale`
+    /// whatever the bar's height.
+    pub tray_flyout_follow_bar: bool,
+    /// The Hidden icons card's own scale when it does not follow the bar: 1 = the medium bar's card (0.6 ..= 2).
+    pub tray_flyout_scale: f64,
     /// Alt+Space opens Lucent search (off by default: it is Windows' window menu and PowerToys Run's shortcut).
     pub search_hotkey: bool,
     /// "float": windows go under the dock (full-height work area); "reserve": the dock's band is taken off the
@@ -558,6 +566,8 @@ impl Default for Settings {
             admin_keys: false,
             tray_pinned: Vec::new(),
             tray_icon_size: "medium".into(),
+            tray_flyout_follow_bar: true,
+            tray_flyout_scale: 1.0,
             win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)
             search_hotkey: false,
             window_overlap: "float".into(),
@@ -695,6 +705,8 @@ impl Settings {
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
+        settings.tray_flyout_scale =
+            if settings.tray_flyout_scale.is_finite() { settings.tray_flyout_scale.clamp(MIN_TRAY_FLYOUT_SCALE, MAX_TRAY_FLYOUT_SCALE) } else { 1.0 };
         settings.minimized_opacity = if settings.minimized_opacity.is_finite() { settings.minimized_opacity.clamp(0.2, 1.0) } else { DEFAULT_MINIMIZED_OPACITY };
         settings.cap_custom_css();
         settings.floating_dock_anchor = settings.floating_dock_anchor.filter(|p| p.x.is_finite() && p.y.is_finite()).map(|p| DockAnchor { x: p.x.clamp(0.0, 1.0), y: p.y.clamp(0.0, 1.0) });
@@ -1118,6 +1130,18 @@ mod tests {
         assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"integrated"}"#).0.gpu_preference, "integrated");
         assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"discrete"}"#).0.gpu_preference, "discrete");
         assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"bogus"}"#).0.gpu_preference, "auto");
+    }
+
+    #[test]
+    fn tray_flyout_scale_follows_the_bar_by_default_and_stays_in_range() {
+        let d = Settings::default();
+        assert!(d.tray_flyout_follow_bar);
+        assert_eq!(d.tray_flyout_scale, 1.0);
+        let s = Settings::parse(r#"{"schema":11,"trayFlyoutFollowBar":false,"trayFlyoutScale":1.25}"#).0;
+        assert!(!s.tray_flyout_follow_bar);
+        assert_eq!(s.tray_flyout_scale, 1.25);
+        assert_eq!(Settings::parse(r#"{"schema":11,"trayFlyoutScale":9}"#).0.tray_flyout_scale, super::MAX_TRAY_FLYOUT_SCALE);
+        assert_eq!(Settings::parse(r#"{"schema":11,"trayFlyoutScale":0.1}"#).0.tray_flyout_scale, super::MIN_TRAY_FLYOUT_SCALE);
     }
 
     #[test]
