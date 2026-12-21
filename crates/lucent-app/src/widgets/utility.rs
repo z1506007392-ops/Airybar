@@ -501,7 +501,7 @@ impl DockWidget for Notes {
         let inner = [area[0] + 8.0, area[1] + 6.0, area[2] - 16.0, area[3] - 12.0];
         let max_scroll = (lines.len() as f32 * lh - inner[3]).max(0.0);
         let rtl = cx.rtl;
-        let off_in = |ui: &mut Ui, l: &str, i: usize| if i == 0 { 0.0 } else { ui.measure(&l[..super::caret::byte(l, i)], size, 400) };
+        let off_in = |ui: &mut Ui, l: &str, i: usize| ui.prefix_width(l, super::caret::byte(l, i), size, 400);
         // Pointer: a press places the caret, holding it down drags the selection's end.
         let press = ui.input.press.filter(|&(x, y, b)| ui.enabled && b == crate::dock::Button::Left && super::ui::inside(inner, (x, y)));
         let drag = press.is_none() && ui.enabled && ui.input.down && ui.input.press_at.is_some_and(|(x, y, b)| b == crate::dock::Button::Left && super::ui::inside(inner, (x, y)));

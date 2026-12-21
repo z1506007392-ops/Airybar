@@ -233,11 +233,10 @@ impl Text {
                 self.buffers.clear();
             }
             let line = (style.size * 1.3).ceil();
-            let (text, display) = match text.strip_prefix(DISPLAY) {
-                Some(t) => (t, true),
-                None => (text, false),
-            };
-            let han = !style.icons && !display && has_han(text);
+            let text = text.strip_prefix(DISPLAY).unwrap_or(text);
+            // The display marker no longer picks another face (both are Inter), so it must not turn off the Han
+            // face either: Chinese lyrics in the island fell back to another font at full size, off the middle.
+            let han = !style.icons && has_han(text);
             let family = match (&self.icon_family, style.icons) {
                 (Some(name), true) => Family::Name(name),
                 _ if han => Family::Name(self.han),
@@ -354,7 +353,8 @@ fn han_size(face: &str, size: f32) -> f32 {
     if face == "Microsoft YaHei" { (size * 0.92).max(size.min(12.0)) } else { size }
 }
 
-fn has_han(text: &str) -> bool {
+/// Whether `text` is drawn in the Han face (any CJK ideograph sends the whole string there).
+pub fn has_han(text: &str) -> bool {
     text.chars().any(|c| matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F))
 }
 
