@@ -358,6 +358,10 @@ pub trait DockWidget {
     fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
         None
     }
+    /// Inset between the card edge and its content.
+    fn flyout_padding(&self) -> f32 {
+        FLYOUT_PAD
+    }
     /// Paint the flyout content in `r` (`[x, top, w, max height]`); returns the height used.
     fn flyout(&mut self, _ui: &mut Ui, _r: [f32; 4]) -> f32 {
         0.0
@@ -786,6 +790,7 @@ impl Widgets {
             self.flyout = None;
             return;
         };
+        let pad = if options { FLYOUT_PAD } else { self.inst[i].flyout_padding() };
         let anchor = self.tiles[i];
         // Laid out where it was last frame (input hits what the user sees), then moved to its new place.
         // A left bar is laid out as a top strip (ui/fold.rs): its flyouts open "below" it too.
@@ -803,7 +808,7 @@ impl Widgets {
         let used = {
             let mut sink = Vec::new();
             let acts = if input_ok { &mut out.acts } else { &mut sink };
-            let content = [origin[0] + FLYOUT_PAD, origin[1] + FLYOUT_PAD, w - 2.0 * FLYOUT_PAD, FLYOUT_MAX_H - 2.0 * FLYOUT_PAD];
+            let content = [origin[0] + pad, origin[1] + pad, w - 2.0 * pad, FLYOUT_MAX_H - 2.0 * pad];
             let inst = &mut self.inst[i];
             let input = &mut self.input;
             let want = &mut self.want_icons;
@@ -827,7 +832,7 @@ impl Widgets {
             }
             h
         };
-        let h = (used + 2.0 * FLYOUT_PAD).min(FLYOUT_MAX_H);
+        let h = (used + 2.0 * pad).min(FLYOUT_MAX_H);
         let placed = place_flyout(anchor, w, h, window.0, below);
         let rise = (1.0 - alpha) * if below { -6.0 } else { 6.0 };
         // The card: its own place, or on its way there from the neighbour's card (ease-out cubic, size morphs too).

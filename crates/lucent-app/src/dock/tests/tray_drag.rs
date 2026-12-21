@@ -27,6 +27,31 @@ fn tray_dock(position: &str, lang: Lang) -> (Dock, (f32, f32), (f32, f32)) {
 }
 
 #[test]
+fn eight_hidden_icons_fit_a_compact_card_and_the_last_one_still_responds() {
+    for lang in [Lang::En, Lang::Ar] {
+        let (mut d, _, _) = tray_dock("bottom", lang);
+        let mut icons = vec![serde_json::json!({"id":"self","isSelf":true})];
+        icons.extend((1..=8).map(|i| serde_json::json!({"id":format!("app-{i}"), "name":format!("App {i}"), "hasMenu":true})));
+        d.widgets.data.apply("tray", serde_json::Value::Array(icons));
+        for _ in 0..3 { d.frame(1.0, &mut Fixed, 1.0); }
+        let rect = d.widgets.flyout.as_ref().unwrap().rect;
+        let [x, y, w, h] = rect;
+        assert_eq!((w, h), (114.0, 76.0));
+        let last = (if d.rtl() { x + 18.0 } else { x + w - 18.0 }, y + h - 18.0);
+        d.pointer_move(last);
+        let frame = d.frame(1.0, &mut Fixed, 1.0);
+        assert!(frame.texts.iter().any(|t| t.text == "App 8"));
+        assert_eq!(d.widgets.flyout.as_ref().unwrap().rect, rect);
+        click(&mut d, Button::Left, last);
+        let frame = d.frame(1.0, &mut Fixed, 1.0);
+        assert!(matches!(frame.acts.as_slice(), [Act::Tray(id, TrayAction::Click)] if id == "app-8"));
+        d.widgets.data.apply("usb", serde_json::json!([{"letter":"D:", "label":"Drive"}]));
+        d.frame(1.0, &mut Fixed, 1.0);
+        assert_eq!(d.widgets.flyout.as_ref().unwrap().rect[2], 300.0);
+    }
+}
+
+#[test]
 fn tray_drag_inserts_between_apps_on_each_edge_in_both_reading_directions() {
     for lang in [Lang::En, Lang::Ar] {
         for position in ["bottom", "top", "left", "right"] {

@@ -37,6 +37,11 @@ jobs:
           ./scripts/build-release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
       - uses: actions/upload-artifact@v4
         with:
+          name: portable
+          path: C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: installer
           path: C:/BuildCache/lucent-optimized/dist/bundle/nsis/*
           if-no-files-found: error
