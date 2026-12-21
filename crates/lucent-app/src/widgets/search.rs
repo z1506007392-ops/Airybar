@@ -41,17 +41,19 @@ impl Cmd {
 }
 
 const ACTIONS: &[(Cmd, &str, char, &[&str])] = &[
-    (Cmd::Power(PowerAction::Lock), "sysmenu.lock", '\u{E72E}', &["lock", "verrouiller", "bloquear", "sperren", "kilitle", "blocca", "vergrendelen"]),
-    (Cmd::Power(PowerAction::Sleep), "sysmenu.sleep", glyph::MOON, &["sleep", "veille", "suspend", "suspendre", "energiesparen", "uyku", "slaapstand"]),
-    (Cmd::Power(PowerAction::Restart), "sysmenu.restart", glyph::REFRESH, &["restart", "reboot", "redémarrer", "reiniciar", "neu starten", "riavvia", "opnieuw opstarten", "herstarten"]),
-    (Cmd::Power(PowerAction::Shutdown), "sysmenu.shutdown", glyph::POWER, &["shutdown", "shut down", "power off", "éteindre", "arrêter", "apagar", "herunterfahren", "spegni", "afsluiten", "uitschakelen"]),
-    (Cmd::NewDesktop, "palette.newDesktop", glyph::DESKTOPS, &["new desktop", "nouveau bureau", "virtual desktop", "bureau virtuel", "nuevo escritorio", "nieuw bureaublad"]),
+    (Cmd::Power(PowerAction::Lock), "sysmenu.lock", '\u{E72E}', &["lock", "verrouiller", "bloquear", "sperren", "kilitle", "blocca", "vergrendelen", "锁定", "锁屏"]),
+    (Cmd::Power(PowerAction::Sleep), "sysmenu.sleep", glyph::MOON, &["sleep", "veille", "suspend", "suspendre", "energiesparen", "uyku", "slaapstand", "睡眠"]),
+    (Cmd::Power(PowerAction::Restart), "sysmenu.restart", glyph::REFRESH, &["restart", "reboot", "redémarrer", "reiniciar", "neu starten", "riavvia", "opnieuw opstarten", "herstarten", "重启", "重新启动"]),
+    (Cmd::Power(PowerAction::Shutdown), "sysmenu.shutdown", glyph::POWER, &["shutdown", "shut down", "power off", "éteindre", "arrêter", "apagar", "herunterfahren", "spegni", "afsluiten", "uitschakelen", "关机", "关闭电脑"]),
+    (Cmd::NewDesktop, "palette.newDesktop", glyph::DESKTOPS, &["new desktop", "nouveau bureau", "virtual desktop", "bureau virtuel", "nuevo escritorio", "nieuw bureaublad", "新建桌面", "虚拟桌面"]),
 ];
 
-/// A command word matches from 3 letters on, either way round (« redém » and « redémarrer maintenant »).
+/// A command word matches from 3 letters on, either way round (« redém » and « redémarrer maintenant »); from 2 in
+/// Chinese, where « 关机 » or « 重启 » is the whole word.
 fn matches_word(q: &str, words: &[&str]) -> bool {
     let q = fold(q);
-    q.chars().count() >= 3 && words.iter().any(|w| {
+    let min = if lucent_render::has_han(&q) { 2 } else { 3 };
+    q.chars().count() >= min && words.iter().any(|w| {
         let f = fold(w);
         f.starts_with(&q) || q.starts_with(&f)
     })
@@ -816,6 +818,7 @@ mod tests {
         assert!(!looks_like_url("hello world") && !looks_like_url("notepad") && !looks_like_url("a..b"));
         assert!(matches_word("redém", ACTIONS[2].3) && matches_word("shutdown now", ACTIONS[3].3));
         assert!(!matches_word("re", ACTIONS[2].3));
+        assert!(matches_word("关机", ACTIONS[3].3) && matches_word("重启", ACTIONS[2].3) && !matches_word("关", ACTIONS[3].3));
         assert_eq!(encode("a b&é"), "a%20b%26%C3%A9");
     }
 
