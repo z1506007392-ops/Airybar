@@ -397,8 +397,6 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         let cursor = crate::overlay::cursor().map(|(x, y)| POINT { x, y });
         // An app window in front: a desktop-only dock slides away (the edge still brings it back).
         let app_in_front = desktop_only && !desktop_in_front(fg.as_ref());
-        // Genie lock: the dock stays put while a window pours into it or back out (its icon is the target).
-        let genie = lucent_core::win32::genie::busy();
         let mut fast = false;
         // « Mode jeu »: a game in front steps every dock back, on every screen, even in a window.
         let (gaming, game_fast) = resolve_gaming(was_gaming, game_mode, fg.as_ref(), &mut un_game_since, now);
@@ -528,7 +526,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             let hides = auto_hide || app_in_front;
             // A menu, card or drag left open with the pointer away, no button down and another app in front.
             let margin = (AUTO_HIDE_MARGIN * d.scale).round() as i32;
-            let left_open = (hides || full) && d.hold && !genie && !buttons_down() && fg.as_ref().is_none_or(|f| !f.own_process) && cursor.is_some_and(|c| !near_any(c, &d.rects, margin));
+            let left_open = (hides || full) && d.hold && !buttons_down() && fg.as_ref().is_none_or(|f| !f.own_process) && cursor.is_some_and(|c| !near_any(c, &d.rects, margin));
             if st.stale.step(left_open, now) && !send(Event::ReleaseHolds(i)) {
                 return;
             }
@@ -545,7 +543,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             let sample = AutoHideSample {
                 away: !d.rects.is_empty() && !near_any(c, &d.rects, margin) && !in_edge_gap(c, &d.rects, d.monitor, edge),
                 at_edge: d.touches_reveal_edge(c, edge),
-                hold: d.hold || genie,
+                hold: d.hold,
             };
             if let Some(effect) = st.auto.step(true, sample, now) {
                 if !send(Event::AutoHide(i, effect)) {

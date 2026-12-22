@@ -1,6 +1,6 @@
 //! lucent-obsidian: the Lucent dock without a WebView. Step 2a: Start button, pinned + running apps, hover
 //! magnification, click / drag / context menu, native text, right-to-left mirroring. Step 2b: a dock on every monitor,
-//! fullscreen hide and auto-hide, window preview cards, the GPU genie, single instance, the emergency hotkey and
+//! fullscreen hide and auto-hide, window preview cards, single instance, the emergency hotkey and
 //! (opt-in) the Windows taskbar hidden with crash-proof restore.
 //!
 //! Event-driven (`ControlFlow::Wait`); a dock draws a frame only when
@@ -12,12 +12,11 @@
 //! core's push events and a demand-driven poller; a frame whose scene is identical to the last one is not presented.
 //!
 //! Usage: `lucent-obsidian [--monitor <index>] [--keep-taskbar] [--frost <0..1>] [--theme <id>] [--lang <code>]
-//! [--snapshot] [--test-pill] [--cpu-genie]`
+//! [--snapshot] [--test-pill]`
 //! (`--monitor 0` = only the primary, then the others left to right; without it, one dock per monitor when
 //! « Dock sur tous les écrans » is on; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
-//! `--snapshot` = « Visible dans les captures »; `--test-pill` = a flat orange capsule and no capture;
-//! `--cpu-genie` = the layered-window genie instead of the GPU one). Everything else comes from Lucent's own
-//! settings in `%APPDATA%\lucent\lucent.db`.
+//! `--snapshot` = « Visible dans les captures »; `--test-pill` = a flat orange capsule and no capture).
+//! Everything else comes from Lucent's own settings in `%APPDATA%\lucent\lucent.db`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /// Signals RivaTuner Statistics Server (RTSS) not to hook this process or draw its OSD overlay
@@ -32,7 +31,6 @@ mod event_toasts;
 mod diag;
 mod dock;
 mod floating;
-mod genie_gpu;
 mod motion;
 mod a11y;
 mod hover;
@@ -77,10 +75,10 @@ use lucent_core::storage::db::Db;
 use lucent_core::storage::media;
 use lucent_core::storage::settings::Settings;
 use lucent_core::win32::apps_enum::{self, AppEntry};
-use lucent_core::win32::dock::{AutoHideEffect, DockEdge, MonitorRect, monitor_rect_of, set_overlays_hidden};
+use lucent_core::win32::dock::{AutoHideEffect, DockEdge, MonitorRect};
 use lucent_core::win32::taskbar::TaskbarMode;
 use lucent_core::win32::file_drag::{self, Dropped};
-use lucent_core::win32::{admin_keys, genie, jump_list, sentinel, set_last_external_foreground, win_key, window_previews};
+use lucent_core::win32::{admin_keys, jump_list, sentinel, set_last_external_foreground, win_key, window_previews};
 use lucent_render::{GlassDraw, GlassRenderer, Gpu, Look, bright_diffusion, frost_preset};
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -203,7 +201,6 @@ struct Options {
     lang: Option<String>,
     snapshot: bool,
     test_pill: bool,
-    cpu_genie: bool,
     /// Live check of the toast overlay: four sample toasts once the dock shows.
     demo_toasts: bool,
     /// Live check of the widget picker: open it once the dock shows.
@@ -237,7 +234,6 @@ fn parse_args() -> Result<Options, String> {
             "--lang" => o.lang = Some(value("--lang")?),
             "--snapshot" => o.snapshot = true,
             "--test-pill" => o.test_pill = true,
-            "--cpu-genie" => o.cpu_genie = true,
             "--demo-toasts" => o.demo_toasts = true,
             "--open-picker" => o.open_picker = true,
             "--setup-wizard" => o.setup_wizard = true,
@@ -556,17 +552,15 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Side effects off the UI thread (launching waits on the shell, closing posts, pins hit SQLite). `icon`: the dock
-/// icon's screen rect for an activation, which then runs the genie (None: Windows' own animation).
-fn run(cmd: Command, icon: Option<[i32; 4]>, wake: Sender<()>) {
+/// Side effects off the UI thread (launching waits on the shell, closing posts, pins hit SQLite).
+fn run(cmd: Command, wake: Sender<()>) {
     let _ = std::thread::Builder::new().name("lucent-action".into()).spawn(move || {
         let result = match &cmd {
             Command::Launch(target) => apps_enum::launch(target),
             Command::LaunchDirect(target) => apps_enum::launch_direct(target),
             Command::NewWindow(target) => apps_enum::launch_new_window(target),
             Command::RunAsAdmin(target) => apps_enum::launch_elevated(target),
-            // Its own switch decides (no icon when off), as for the title-bar button: not Windows' « Animation effects ».
-            Command::Activate(hwnd) => genie::activate_window(*hwnd, icon),
+            Command::Activate(hwnd) => apps_enum::toggle_window(*hwnd),
             Command::Focus(hwnd) => window_previews::focus(*hwnd),
             Command::Close(hwnds) => hwnds.iter().map(|&h| apps_enum::close_window(h)).collect(),
             Command::Kill(hwnds) => kill_windows(hwnds),
@@ -954,7 +948,7 @@ impl Bar {
         self.dirty = true;
     }
 
-    /// Draw one frame; true once everything has settled (the genie icon rects may be measured). Widget side
+    /// Draw one frame; true once everything has settled (true lets the caller show what waits for the bar). Widget side
     /// effects of the frame go to `acts`.
     fn draw(&mut self, index: usize, watch: &watch::Watch, acts: &mut Vec<Act>, load_icons: &mut Vec<String>, load_pictures: &mut Vec<(String, String)>) -> bool {
         if !self.shown || self.frame_size == (0, 0) {
@@ -1043,12 +1037,8 @@ impl Bar {
         };
         // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
         let scene = SceneKey { glass, over: frame.over, content: content_hash(&frame.quads, &frame.texts), cards: cards.clone() };
-        // A genie owns the graphics device while a window pours into (or out of) the bar. Its own redraws are held
-        // back meanwhile: measured on the RTX 5070, the bar's 16-49 ms frames cost the genie eight of its
-        // forty-five frames (33-67 ms gaps), and holding them put every frame back on 16.7 ms.
-        let genie = lucent_core::win32::genie::holds_dock();
         let changed = self.dirty || self.last_scene.as_ref() != Some(&scene);
-        if changed && !genie {
+        if changed {
             self.dirty = false;
             self.last_scene = Some(scene);
             self.window.pre_present_notify();
@@ -1060,10 +1050,10 @@ impl Bar {
                     eprintln!("lucent-obsidian: {} frame not presented", self.label);
                 }
             }
-            // LUCENT_PERF=1: a dock frame that took long enough to compete with a genie on the same device.
+            // LUCENT_PERF=1: a slow dock frame.
             let took = started.elapsed().as_secs_f32() * 1e3;
             if took > 4.0 {
-                lucent_core::perf::log(&format!("dock {} render {took:.1}ms genie={}", self.label, lucent_core::win32::genie::busy()));
+                lucent_core::perf::log(&format!("dock {} render {took:.1}ms", self.label));
             }
         }
         acts.extend(frame.acts);
@@ -1106,14 +1096,14 @@ impl Bar {
             let next = now + Duration::from_millis(60);
             self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
         }
-        if changed && (genie || self.dirty) {
+        if changed && self.dirty {
             // A busy device or an occluded swapchain can reject the only startup
             // frame. Retry even when no animation or new capture is pending.
             self.dirty = true;
             let retry = now + Duration::from_millis(120);
             self.wake_at = Some(self.wake_at.map_or(retry, |w| w.min(retry)));
         }
-        if moving && !genie && !self.dirty {
+        if moving && !self.dirty {
             self.redraw();
         } else {
             // Settled: the next animation starts with a fresh dt instead of the idle gap.
@@ -1132,13 +1122,6 @@ impl Bar {
                 eprintln!("lucent-obsidian: live previews: {e}");
             }
         }
-    }
-
-    /// Screen rect of the icon of the app owning `hwnd` (the genie's target), `[left, top, right, bottom]`.
-    fn icon_of(&self, hwnd: i64) -> Option<[i32; 4]> {
-        let (_, r) = self.dock.window_icons().into_iter().find(|(h, _)| *h == hwnd)?;
-        let r = Self::rect_of(self.to_screen(r));
-        Some([r.left, r.top, r.right, r.bottom])
     }
 }
 
@@ -1166,9 +1149,6 @@ struct App {
     watch: watch::Watch,
     taskbar: Option<shell::TaskbarGuard>,
     capture_started: bool,
-    genie_installed: bool,
-    /// Last window -> icon map sent to the genie.
-    icon_rects: Vec<(isize, RECT)>,
     media_due: Option<Instant>,
     /// Animated widget pictures: frames, the one shown, when the next is due.
     anims: HashMap<String, (Vec<(Vec<Vec<u8>>, Duration)>, usize, Instant)>,
@@ -1746,10 +1726,6 @@ impl App {
             }
             lucent_core::win32::os::set_eco_setting(true);
         }
-        if !self.genie_installed && !self.options.cpu_genie && !gpu.is_software {
-            self.genie_installed = true;
-            genie_gpu::install(&gpu);
-        }
         let size = window.inner_size();
         let renderer = GlassRenderer::new(&gpu, surface, size.width, size.height, self.lang.code())?;
         let shared = Arc::new(Shared::default());
@@ -1870,11 +1846,8 @@ impl App {
             self.sync_watch();
             // No desktop capture until the watcher allows the first show.
             graphics::set_paused(true);
-            set_overlays_hidden(false);
         }
         self.sync_bands();
-        self.icon_rects.clear();
-        self.sync_icon_rects();
         self.sync_keys();
         self.bars_failed = 0;
         Ok(())
@@ -1967,11 +1940,9 @@ impl App {
         self.switch_to(pick);
     }
 
-    /// A minimized window comes back out of its dock icon, like a click on it.
     fn switch_to(&self, hwnd: Option<i64>) {
         let Some(hwnd) = hwnd else { return };
-        let icon = self.bars.first().filter(|_| self.settings.macos_window_animation).and_then(|b| b.icon_of(hwnd));
-        switcher::switch_to(hwnd, icon);
+        switcher::switch_to(hwnd);
     }
 
     fn switcher_event(&mut self, event: WindowEvent) {
@@ -2178,27 +2149,6 @@ impl App {
         t.set_bands(bands);
     }
 
-    /// The genie's targets: every listed window -> its app icon on the dock of the window's monitor (else the primary
-    /// dock). Sent only when it changed.
-    fn sync_icon_rects(&mut self) {
-        let mut map: HashMap<i64, (usize, RECT)> = HashMap::new();
-        for (bi, bar) in self.bars.iter().enumerate() {
-            for (hwnd, r) in bar.dock.window_icons() {
-                let rect = Bar::rect_of(bar.to_screen(r));
-                let here = bi == 0 || monitor_rect_of(HWND(hwnd as isize as *mut core::ffi::c_void)) == Some(bar.monitor_rect);
-                if here {
-                    map.insert(hwnd, (bi, rect));
-                }
-            }
-        }
-        let mut rects: Vec<(isize, RECT)> = map.into_iter().map(|(h, (_, r))| (h as isize, r)).collect();
-        rects.sort_by_key(|(h, _)| *h);
-        if rects != self.icon_rects {
-            self.icon_rects = rects.clone();
-            genie::set_icon_rects(rects);
-        }
-    }
-
     fn quit(&mut self, event_loop: &ActiveEventLoop, why: &str) {
         // Every way out leaves a line: a dock that « closes by itself » is read from here.
         let err = self.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
@@ -2213,9 +2163,7 @@ impl App {
         self.picker = None;
         self.settings_panel = None;
         self.wizard = None;
-        genie::set_title_bar_hook(false);
         self.bars.clear();
-        set_overlays_hidden(false);
         lucent_core::win32::dock::set_gaming(false);
         // The taskbar and the work areas come back before anything else can go wrong.
         self.taskbar = None;
@@ -2247,7 +2195,6 @@ impl App {
         if matches!(cmd, Command::Pin { .. } | Command::Unpin(_) | Command::SaveOrder(_) | Command::PinStart { .. } | Command::UnpinStart(_) | Command::ResetAppIcon(_)) {
             self.remember();
         }
-        let mut icon = None;
         match &cmd {
             Command::Quit => {
                 return self.quit(event_loop, concat!("main.rs:", line!()));
@@ -2336,12 +2283,8 @@ impl App {
                 list.retain(|p| p.get("path").and_then(|v| v.as_str()) != Some(target));
                 return self.set_start_list(Some(list));
             }
-            Command::Activate(hwnd) => {
+            Command::Activate(_) => {
                 note_foreground(unsafe { GetCurrentProcessId() });
-                // « Animation de fenêtre » off: Windows' own minimize / restore (no icon, no genie).
-                if self.settings.macos_window_animation {
-                    icon = self.bars[i].icon_of(*hwnd);
-                }
             }
             Command::PreviewAction(target, action) => {
                 let bar = &self.bars[i];
@@ -2365,7 +2308,7 @@ impl App {
             }
             _ => {}
         }
-        run(cmd, icon, self.wake.clone());
+        run(cmd, self.wake.clone());
         // « Épingler au dock et au menu Démarrer »: the Start pin follows the dock pin.
         if let Some(next) = self.bars.get_mut(i).and_then(|b| b.dock.pending_cmd.take()) {
             self.command(i, Some(next), event_loop);
@@ -2410,8 +2353,6 @@ impl App {
                 } else if !bar.auto_hidden {
                     bar.show();
                 }
-                // The title-bar genie is refused behind a fullscreen app.
-                set_overlays_hidden(self.bars.iter().any(|b| b.full));
                 // Silent over a fullscreen app (the WebView's overlay was too).
                 if i == 0 && full {
                     self.toasts.dismiss_all();
@@ -2532,8 +2473,6 @@ impl App {
                 if moved {
                     self.sync_watch();
                     self.sync_bands();
-                    self.icon_rects.clear();
-                    self.sync_icon_rects();
                 }
                 if self.notch_over != overlay::notch_over_game() {
                     self.notch_over = !self.notch_over;
@@ -3364,10 +3303,9 @@ impl App {
             let menus: Vec<usize> = (0..self.bars.len()).filter(|&i| self.bars[i].dock.widgets.menu_open()).collect();
             let data = self.bars.first_mut().map(|b| std::mem::take(&mut b.dock.widgets.data));
             if gpu_changed {
-                // The docks are rebuilt on the processor just picked: the old devices and the genie overlay on them go
-                // first, so the new ones are built on the chosen adapter.
+                // The docks are rebuilt on the processor just picked: the old devices go first, so the new ones are
+                // built on the chosen adapter.
                 self.gpus.clear();
-                self.genie_installed = false;
             }
             self.bars.clear();
             if let Err(e) = self.sync_bars(event_loop) {
@@ -3454,10 +3392,6 @@ impl App {
         }
         if new.search_hotkey != old.search_hotkey {
             lucent_core::win32::sentinel::set_search_hotkey(new.search_hotkey);
-        }
-        if (&new.window_animation_style, &new.window_animation_speed, new.macos_window_animation) != (&old.window_animation_style, &old.window_animation_speed, old.macos_window_animation) {
-            genie::set_style(&new.window_animation_style, &new.window_animation_speed);
-            genie::set_title_bar_hook(new.macos_window_animation);
         }
         // Only while this run manages the taskbar (`--hide-taskbar`): given back, then taken in the new mode.
         if new.taskbar_mode != old.taskbar_mode && self.options.hide_taskbar {
@@ -4325,7 +4259,6 @@ impl ApplicationHandler<UserEvent> for App {
                         self.options.open_settings = None;
                         self.open_settings(event_loop, Some(tab));
                     }
-                    self.sync_icon_rects();
                     if i == 0 {
                         self.prepare_switcher(event_loop);
                     }
@@ -4409,13 +4342,6 @@ impl ApplicationHandler<UserEvent> for App {
                         }
                         let modifier = (button == Button::Left).then(|| modified_app_click(bar.scale as f32)).flatten();
                         bar.dock.pointer_down(button, p, modifier);
-                        // A click that will minimize starts the genie snapshot on the press (< 8 ms to the first frame).
-                        if self.settings.macos_window_animation {
-                            if let Some(hwnd) = bar.dock.pressed_window() {
-                                note_foreground(unsafe { GetCurrentProcessId() });
-                                genie::genie_prepare(hwnd);
-                            }
-                        }
                     }
                     ElementState::Released => {
                         let s = bar.scale as f32;
@@ -4815,7 +4741,12 @@ fn main() {
         }
     };
     apps_enum::load_pins(&db);
+    // Once after an older version: its minimize animations turned Windows' own off on the window they played on.
+    let old_animations = db.kv_get("settings").is_some_and(|j| j.contains("\"macosWindowAnimation\""));
     let mut settings = Settings::load(&db);
+    if old_animations && settings.save(&db).is_ok() {
+        apps_enum::restore_window_transitions();
+    }
     lucent_core::win32::desktop_icons::set_double_click_enabled(settings.desktop_double_click_icons);
     if let Some(theme) = &options.theme {
         settings.theme = theme.clone();
@@ -4831,8 +4762,6 @@ fn main() {
     let media = settings.start_button_image_path.as_deref().and_then(start_media);
     // Live glass needs Windows 10 2004+ (WDA_EXCLUDEFROMCAPTURE); older builds keep the frosted fallback.
     let body = if options.test_pill { Body::Pure } else { probe.body(dxgi_capture::live_supported()) };
-    genie::set_style(&settings.window_animation_style, &settings.window_animation_speed);
-    genie::set_title_bar_hook(settings.macos_window_animation);
 
     // Taskbar: unless `--keep-taskbar`, armed now (crash leftovers repaired, guardian up), applied once the dock shows.
     let taskbar = if options.hide_taskbar { shell::TaskbarGuard::arm(&settings.taskbar_mode) } else { None };
@@ -4927,8 +4856,6 @@ fn main() {
         watch,
         taskbar,
         capture_started: false,
-        genie_installed: false,
-        icon_rects: Vec::new(),
         media_due,
         error: None,
         layout,
@@ -4970,7 +4897,6 @@ fn main() {
         Err(e) => lucent_core::win32::exit_log(&format!("lucent-obsidian: run loop failed: {e}")),
     }
     // Every way out of the loop gives the taskbar back (TaskbarGuard's Drop; idempotent after `quit`).
-    genie::set_title_bar_hook(false);
     drop(app.bars.drain(..));
     // The undo history expires with this session. If a write failed, or another
     // profile still owns the icon, the database continues to protect it.

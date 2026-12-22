@@ -1,5 +1,5 @@
 //! Win32 modules with no UI-toolkit dependency, plus the helpers every module uses: everything both docks share,
-//! including the taskbar engine (`taskbar`, `appbar`, `sentinel`, `guardian`), the dock rules (`dock`), the genie and
+//! including the taskbar engine (`taskbar`, `appbar`, `sentinel`, `guardian`), the dock rules (`dock`) and
 //! the window previews. Tauri-only glue (window manager, tray, webview hooks) stays in src-tauri, which re-exports these.
 
 pub mod app_search;
@@ -17,8 +17,6 @@ pub mod desktop_icons;
 pub mod desktops;
 pub mod dock;
 pub mod dpapi;
-pub mod genie;
-pub mod genie_funnel;
 pub mod guardian;
 pub mod media_smtc;
 pub mod hidpp;

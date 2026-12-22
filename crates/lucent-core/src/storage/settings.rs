@@ -114,12 +114,6 @@ pub struct Settings {
     /// « Verre liquide sur tous les écrans »: extra docks get their own live capture (one more desktop
     /// duplication and thread per extra screen, so more CPU / RAM). Off by default: they paint the theme surface.
     pub glass_all_monitors: bool,
-    /// macOS genie on dock minimize / restore; off = Windows' own window animation.
-    pub macos_window_animation: bool,
-    /// Motion used while `macos_window_animation` is on: "genie" | "pop" | "glide" | "windows" | "none" (old "warp" = genie).
-    pub window_animation_style: String,
-    /// Genie length preset: "fast" (190 ms) | "normal" (260 ms) | "smooth" (340 ms).
-    pub window_animation_speed: String,
     /// Dock glass tint swatch: "clear" | "azure" | "violet" | "mint" | "smoke" | "rose" | "amber" | "ocean".
     pub glass_tint: String,
     /// The first-launch Setup Wizard was finished (false only for a fresh install).
@@ -310,9 +304,6 @@ impl Default for Settings {
             auto_hide_dock: true,
             dock_all_monitors: true,
             glass_all_monitors: false,
-            macos_window_animation: true,
-            window_animation_style: "genie".into(),
-            window_animation_speed: "normal".into(),
             glass_tint: "clear".into(),
             has_completed_setup: false,
             simulation: false,
@@ -888,7 +879,7 @@ mod tests {
         assert!(!Settings::default().has_completed_setup);
         let (s, changed) = Settings::parse(r#"{"schema":6,"theme":"midnight"}"#);
         assert!(changed && s.has_completed_setup, "an existing install skips the wizard");
-        assert_eq!((s.window_animation_style.as_str(), s.glass_tint.as_str()), ("genie", "clear"));
+        assert_eq!(s.glass_tint, "clear");
         let (s, _) = Settings::parse(r#"{"schema":7,"hasCompletedSetup":false}"#);
         assert!(!s.has_completed_setup, "a wizard left unfinished comes back");
     }

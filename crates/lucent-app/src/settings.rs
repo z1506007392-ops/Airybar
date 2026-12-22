@@ -809,19 +809,6 @@ fn build() -> Table {
     b.row(K("settings.hideFullscreen"), Some("settings.hideFullscreenHint"), toggle!(hide_on_fullscreen));
     b.row(K("settings.hideMaximized"), None, toggle!(hide_on_maximized));
     b.row(K("settings.keepOtherScreens"), Some("settings.keepOtherScreensHint"), toggle!(keep_other_screens)).show = |s| s.dock_all_monitors && (s.hide_on_fullscreen || s.game_mode);
-    b.row(K("settings.macosWindowAnimation"), Some("settings.macosWindowAnimationHint"), toggle!(macos_window_animation));
-    b.row(
-        K("settings.windowAnimationStyle"),
-        None,
-        seg(&["genie", "pop", "glide", "windows", "none"], |s| s.window_animation_style.clone(), |s, v| s.window_animation_style = v.into(), |l, v| dk(l, &format!("anim.{v}"), v)),
-    )
-    .show = |s| s.macos_window_animation;
-    b.row(
-        K("settings.animSpeed"),
-        Some("settings.animSpeedHint"),
-        seg(&["fast", "normal", "smooth"], |s| s.window_animation_speed.clone(), |s, v| s.window_animation_speed = v.into(), |l, v| dk(l, &format!("anim.speed.{v}"), v)),
-    )
-    .show = |s| s.macos_window_animation;
 
     b.sec(K("settings.taskbar"), Some("settings.taskbarDesc"));
     b.row(K("settings.appPreviewControls"), Some("settings.appPreviewControlsHint"), toggle!(app_preview_controls));

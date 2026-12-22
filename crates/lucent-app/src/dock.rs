@@ -1032,18 +1032,14 @@ impl Dock {
         self.melt.is_some() || self.pull.is_some() || self.lure.is_some()
     }
 
-    /// The app icon's resting rect (no magnification, no slide), CSS px in the window: the genie's target.
+    /// The app icon's resting rect (no magnification, no slide), CSS px in the window.
+    #[cfg(test)]
     pub fn icon_rect(&self, app_id: &str) -> Option<[f32; 4]> {
         let pill = self.rest_pill(self.pill_w);
         let cx = pill[0] + pill[2] / 2.0 + self.pos.get(&Key::App(app_id.to_string())).copied()?;
         let cy = pill[1] + pill[3] / 2.0;
         let s = self.size.icon;
         self.to_window([cx - s / 2.0, cy - s / 2.0, s, s])
-    }
-
-    /// Every listed window with its app's icon rect (`icon_rect`).
-    pub fn window_icons(&self) -> Vec<(i64, [f32; 4])> {
-        self.apps.iter().filter_map(|a| Some((a, self.icon_rect(&a.id)?))).flat_map(|(a, r)| a.windows.iter().map(move |w| (w.hwnd, r))).collect()
     }
 
     pub fn on_shelf(&self, p: (f32, f32)) -> bool {
@@ -1120,7 +1116,8 @@ impl Dock {
         app.windows.first().map(|w| w.hwnd)
     }
 
-    /// The window a left press on an app icon would activate (its genie snapshot can start on the press).
+    /// The window a left press on an app icon would activate at its release.
+    #[cfg(test)]
     pub fn pressed_window(&self) -> Option<i64> {
         let Some(Press { key: Some(Key::App(id)), button: Button::Left, app_click: None, .. }) = &self.press else { return None };
         match self.click_target(id)? {
@@ -2843,7 +2840,7 @@ impl Dock {
                 return Some(Command::Close(vec![item.hwnd]));
             }
             self.close_preview();
-            // A minimized window comes back out of its icon (genie); a shown one is brought to the front.
+            // A minimized window is restored; a shown one is brought to the front.
             return Some(if item.minimized { Command::Activate(item.hwnd) } else { Command::Focus(item.hwnd) });
         }
         if let Some(menu) = &self.menu {
@@ -4300,7 +4297,7 @@ mod tests {
         d.set_hidden(true);
         while d.frame(1.0 / 60.0, &mut Fixed, 1.0).moving {}
         assert!(d.pill()[1] >= d.window_height() - 0.5, "fully below the window");
-        // The capture and the genie target keep the resting place.
+        // The capture and the icon rects keep the resting place.
         assert_eq!(d.target_pill()[1], rest[1]);
         assert!(d.icon_rect("b").is_some_and(|r| r[1] > rest[1] && r[1] < rest[1] + rest[3]));
         d.set_hidden(false);
