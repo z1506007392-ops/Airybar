@@ -78,8 +78,6 @@ pub const CATALOG: &[Def] = &[
     Def { id: "search", name: "Search", desc: "Search and launch installed apps, or open a URL", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "launcher start find" },
     Def { id: "world-clocks", name: "World Clocks", desc: "NYC, LDN, TYO analog + digital", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "time zones clocks" },
     Def { id: "weather", name: "Weather", desc: "Conditions, hourly and 7-day forecast (Open-Meteo)", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "forecast temperature météo prévisions" },
-    Def { id: "games", name: "Gaming Hub", desc: "Every game on this PC (Steam, Epic, Riot, Battle.net…), one click to play, and game mode", category: "Apps", sizes: &["1x1", "2x1"], keywords: "games jeux gaming hub steam epic riot valorant manette mode jeu" },
-    Def { id: "launcher", name: "Games", desc: "Opens your games page in one click", category: "Apps", sizes: &["1x1", "2x1"], keywords: "jeux games launcher lanceur gaming" },
     Def { id: "recent", name: "Recently Opened", desc: "Your latest files and folders, one click to reopen", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "recent files fichiers récents documents" },
     Def { id: "sun", name: "Sunrise & Sunset", desc: "From your weather location, computed on this PC", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "sun soleil lever coucher daylight jour" },
     Def { id: "folders", name: "Quick Folders", desc: "Downloads, Screenshots, Recent, Recycle Bin", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "explorer files downloads" },

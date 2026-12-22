@@ -1154,9 +1154,8 @@ struct App {
     /// A game is in front (« Mode jeu »): nothing polled, the process in efficiency mode; the next
     /// working-set trim is due at this instant.
     gaming: Option<Instant>,
-    /// The games (process ids) memory was already freed for, and when it last was.
+    /// The games (process ids) memory was already freed for.
     boosted: std::collections::HashSet<u32>,
-    boosted_at: Option<Instant>,
     mods: ModifiersState,
     /// The toast overlay; when its next timer runs out.
     toasts: toast::Toasts,
@@ -2153,7 +2152,6 @@ impl App {
                 }
                 return self.open_settings(event_loop, None);
             }
-            Command::Launch(t) if t == widgets::act::GAMES_APP => return self.open_settings(event_loop, Some(settings::Tab::Gaming)),
             Command::Undo => return self.undo(event_loop),
             Command::TrayOrder { order, compact } => {
                 let mut next = self.settings.clone();
@@ -2422,8 +2420,8 @@ impl App {
                 self.set_gaming(on);
                 let mut pid = 0;
                 unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
-                // Once per game, and not again for one just started from the launcher.
-                if on && self.boosted.insert(pid) && self.boosted_at.is_none_or(|t| t.elapsed() > Duration::from_secs(180)) {
+                // Once per game.
+                if on && self.boosted.insert(pid) {
                     self.runner.send(Act::GameBoost);
                 }
             }
@@ -3138,7 +3136,7 @@ impl App {
             let db = self.host.db();
             let new = Settings::load(db);
             let items = widgets::layout(db.kv_get("layout").as_deref(), &[]);
-            let start: Option<Vec<serde_json::Value>> = db.kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
+            let start: Option<Vec<serde_json::Value>> = stored_start_pins(db);
             apps_enum::load_pins(db);
             self.apply_settings(event_loop, new, false);
             self.edit_bar = 0;
@@ -3511,7 +3509,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, _) if topic == "admin:update" => self.set_admin_keys(true, true),
-            UserEvent::Data(topic, _) if topic == "open:games" => self.open_settings(event_loop, Some(settings::Tab::Gaming)),
             UserEvent::Data(topic, v) if topic == "open:setup" => {
                 if let Some(id) = v.as_str() {
                     let row = settings::setup_row(id);
@@ -3519,7 +3516,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, v) if topic == "game:boosted" => {
-                self.boosted_at = Some(Instant::now());
                 // Never over the game: a new topmost window throws an exclusive fullscreen game back to the desktop.
                 if self.gaming.is_none() {
                     let size = widgets::format::gb(self.lang, v.as_f64().unwrap_or(0.0) / (1u64 << 30) as f64);
@@ -3555,7 +3551,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.screen_settings = db.kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
                         let new_settings = Settings::load(db);
                         let shared_layout = widgets::layout(db.kv_get("layout").as_deref(), &new_settings.disabled_modules);
-                        let start: Option<Vec<serde_json::Value>> = db.kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
+                        let start: Option<Vec<serde_json::Value>> = stored_start_pins(db);
                         apps_enum::load_pins(db);
                         self.edit_bar = 0;
                         self.layout = shared_layout;
@@ -3717,8 +3713,6 @@ impl ApplicationHandler<UserEvent> for App {
                 for a in acts {
                     // These change the dock's own app list: they run like its context-menu commands.
                     let cmd = match a {
-                        // « Jeux » lives in the Start menu: the dock has its widget.
-                        Act::Pin(target, name) if target == widgets::act::GAMES_APP => Command::PinStart { icon_key: target.clone(), target, name },
                         Act::Pin(target, name) => Command::Pin { icon_key: target.clone(), target, name },
                         Act::PinStart(target, name) => Command::PinStart { icon_key: target.clone(), target, name },
                         Act::UnpinStart(target) => Command::UnpinStart(target),
@@ -4134,6 +4128,13 @@ fn set_autostart(on: bool) {
     }
 }
 
+/// Lucent's own Start pins, without the « Games » page an older version could pin there.
+fn stored_start_pins(db: &Db) -> Option<Vec<serde_json::Value>> {
+    let mut pins: Vec<serde_json::Value> = serde_json::from_str(&db.kv_get("start_pins")?).ok()?;
+    pins.retain(|p| p.get("path").and_then(|v| v.as_str()) != Some(widgets::OLD_GAMES_PAGE));
+    Some(pins)
+}
+
 fn main() {
     // The key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock. First of all: it may run as
     // administrator, where nothing below may touch the user's files.
@@ -4276,7 +4277,7 @@ fn main() {
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
     // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
     lucent_core::storage::secrets::prune(host.db());
-    let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
+    let db_start_pins: Option<Vec<serde_json::Value>> = stored_start_pins(host.db());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let body = if options.test_pill { body } else { shared_body(&settings, &screen_settings, dxgi_capture::live_supported()) };
     let mut app = App {
@@ -4325,7 +4326,6 @@ fn main() {
         demand: Vec::new(),
         gaming: None,
         boosted: Default::default(),
-        boosted_at: None,
         mods: ModifiersState::default(),
         toasts: toast::Toasts::default(),
         toast_due: None,

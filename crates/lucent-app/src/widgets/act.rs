@@ -10,7 +10,6 @@ use lucent_core::host::HostRef;
 use lucent_core::providers::api_poller;
 use lucent_core::storage::{media, secrets, shelf};
 use lucent_core::win32::file_drag::Dropped;
-use lucent_core::win32::games;
 use lucent_core::win32::media_smtc::{self, MediaCommand};
 use lucent_core::win32::power::{self, PowerAction};
 use lucent_core::win32::{app_search, apps_enum, audio, bluetooth, brightness, clipboard, desktops, microphone, notifications, recent, telemetry, tray_icons, usb, wifi, working_set};
@@ -91,17 +90,7 @@ pub enum Act {
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
     DarkMode(bool),
-    /// The launcher: an app of the index added (path, name), Windows' Open dialog for a program or shortcut (owner,
-    /// title), an added app taken out.
-    GameAdd(String, String),
-    GamePick(isize, String),
-    /// A game (target, arguments) taken out, the games taken out shown again, and their count (`games:hidden`).
-    GameRemove(String, String),
-    GameRestore,
-    GameHidden,
-    /// A game starts: memory is freed for it first (`game:boosted`), then it opens.
-    PlayGame(String, String),
-    /// The same for a game started elsewhere.
+    /// A game came to the front: memory is freed for it (`game:boosted`).
     GameBoost,
     /// Dock app « Changer l'icône… » (owner window, app id, dialog title) / « Icône d'origine » (app id).
     AppIcon(isize, String, String),
@@ -203,7 +192,6 @@ fn poll_of(need: Need) -> Option<(&'static str, Option<Duration>)> {
         Need::TrayPinned => ("tray", Some(s(15))),
         Need::Notifications => ("notifications", Some(s(4))),
         Need::Recent => ("recent", Some(s(30))),
-        Need::Games => ("games", Some(s(120))),
         Need::KeyboardLayouts => ("keyboards", None),
         Need::Wifi => ("wifi", Some(s(8))),
         Need::Bluetooth => ("bluetooth", Some(s(8))),
@@ -229,7 +217,6 @@ fn fetch(need: Need, host: &HostRef) -> Value {
         Need::Tray | Need::TrayPinned => value(&tray_icons::list()),
         Need::Notifications => value(&notifications::list()),
         Need::Recent => value(&recent::list(12)),
-        Need::Games => value(&games::launcher(host.db())),
         Need::KeyboardLayouts => value(&telemetry::keyboard_layouts()),
         // The list is read while someone looks at it: a fresh scan at most every 20 s (results land a few seconds later).
         Need::Wifi => wifi::list(wifi::scan_due()).map(|l| value(&l)).unwrap_or_else(|e| serde_json::json!({ "error": e })),
@@ -384,34 +371,6 @@ fn slow(name: &str, f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(format!("lucent-act-{name}")).spawn(f);
 }
 
-/// « Jeux »: Lucent's own entry among the apps (Start menu, search, folders), which opens the launcher. It is also the
-/// key of its icon.
-pub const GAMES_APP: &str = "settings:gaming";
-
-fn games_app(host: &HostRef) -> app_search::AppHit {
-    let name = lucent_core::i18n::ui(lucent_core::i18n::Lang::parse(&host.settings().language), "widget.launcher.name");
-    app_search::AppHit { name: name.into(), path: GAMES_APP.into(), kind: app_search::AppKind::App, folder: None }
-}
-
-/// The apps, « Jeux » at its place.
-fn all_apps(host: &HostRef) -> Vec<app_search::AppHit> {
-    let (mut all, own) = (app_search::all(), games_app(host));
-    let key = app_search::sort_key(&own.name);
-    let at = all.partition_point(|a| app_search::sort_key(&a.name) < key);
-    all.insert(at, own);
-    all
-}
-
-/// The query is the start of a word for it.
-fn means_games(q: &str, name: &str) -> bool {
-    let q = app_search::fold(q.trim());
-    q.chars().count() >= 2 && [name, "jeux", "games", "gaming", "launcher"].iter().any(|w| app_search::fold(w).starts_with(&q))
-}
-
-fn boost(host: &HostRef) {
-    host.emit("game:boosted", serde_json::json!(working_set::trim_all_working_sets()));
-}
-
 /// Where failures go: the runner's host, set once it starts.
 static FAILURES: OnceLock<HostRef> = OnceLock::new();
 
@@ -502,16 +461,6 @@ fn shelf_answer(host: &HostRef, r: Result<Value, String>, done: Option<&str>) {
     }
 }
 
-fn open_game(target: &str, args: &str) -> Result<(), String> {
-    if !args.is_empty() {
-        apps_enum::shell_open(target, Some(args))
-    } else if target.contains("://") {
-        apps_enum::shell_open(target, None)
-    } else {
-        apps_enum::launch(target)
-    }
-}
-
 fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
     let emit = |topic: &str, v: Value| host.emit(topic, v);
     match act {
@@ -584,10 +533,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 (value(&app_search::complete_path(&q)), Value::Array(Vec::new()))
             } else {
                 let mut hits = app_search::search(&q);
-                let own = games_app(host);
-                if means_games(&q, &own.name) {
-                    hits.insert(0, own);
-                }
                 let mut files = lucent_core::win32::file_search::search(&q, 5);
                 // « ouvre spotify stp »: what the sentence is about, after what matches it whole.
                 if let Some((what, _)) = super::say::subject(&q) {
@@ -702,7 +647,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             report("notifications", notifications::clear());
             poller.now(Need::Notifications);
         }
-        Act::Launch(t) if t == GAMES_APP => emit("open:games", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
         Act::BatterySaver(on) => slow("saver", move || report("battery saver", lucent_core::win32::power::set_battery_saver(on))),
         Act::Open(t) => slow("open", move || report("open", apps_enum::shell_open(&t, None))),
@@ -731,7 +675,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Power(a) => slow("power", move || report("power", power::run(a))),
         Act::AllApps => {
             let host = host.clone();
-            slow("apps", move || host.emit("apps:all", value(&all_apps(&host))))
+            slow("apps", move || host.emit("apps:all", value(&app_search::all())))
         }
         Act::Uninstall(target, name) => uninstall(target, name),
         Act::LoadProfiles => {
@@ -770,39 +714,9 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 report("app icon", r)
             });
         }
-        Act::GameAdd(path, name) => {
-            report("launcher", games::add(host.db(), &path, Some(&name)));
-            poller.now(Need::Games);
-        }
-        Act::GamePick(owner, title) => {
-            let (host, poller) = (host.clone(), poller.clone());
-            slow("game-pick", move || {
-                let r = crate::overlay::pick_program(owner, &title).and_then(|p| p.map_or(Ok(()), |p| games::add(host.db(), &p.to_string_lossy(), None)));
-                report("launcher", r);
-                poller.now(Need::Games);
-            })
-        }
-        Act::GameRemove(launch, args) => {
-            report("launcher", games::remove(host.db(), &launch, &args));
-            emit("games:hidden", value(&games::hidden_count(host.db())));
-            poller.now(Need::Games);
-        }
-        Act::GameRestore => {
-            report("launcher", games::restore(host.db()));
-            emit("games:hidden", value(&0));
-            poller.now(Need::Games);
-        }
-        Act::GameHidden => emit("games:hidden", value(&games::hidden_count(host.db()))),
         Act::GameBoost => {
             let host = host.clone();
-            slow("boost", move || boost(&host))
-        }
-        Act::PlayGame(target, args) => {
-            let host = host.clone();
-            slow("play", move || {
-                boost(&host);
-                report("launch game", open_game(&target, &args));
-            })
+            slow("boost", move || host.emit("game:boosted", serde_json::json!(working_set::trim_all_working_sets())))
         }
         Act::DarkMode(on) => slow("dark mode", move || report("dark mode", lucent_core::win32::color_mode::set_dark(on))),
         Act::AppIconReset(id) => {

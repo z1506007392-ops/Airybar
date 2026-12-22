@@ -64,7 +64,7 @@ fn parse(raw: &str) -> Config {
     let picture = v.get("picture").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
     let apps = v.get("apps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter()
         .map(|a| App { name: text(a, "name").into(), path: text(a, "path").into() })
-        .filter(|a| !a.path.is_empty())
+        .filter(|a| !a.path.is_empty() && a.path != super::OLD_GAMES_PAGE)
         .take(MAX_APPS)
         .collect();
     let ratio = v.get("ratio").and_then(Value::as_f64).map_or(1.0, |r| r as f32).clamp(MIN_RATIO, MAX_RATIO);

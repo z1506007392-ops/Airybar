@@ -13,8 +13,6 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         return None;
     }
     Some(match what {
-        "launcher" => "启动器",
-        "floating picture" => "悬浮图片",
         "wifi" => "Wi-Fi",
         "wifi page" => "Wi-Fi 页面",
         "volume" => "调整音量",
@@ -43,9 +41,7 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "microphone" => "麦克风",
         "media" => "媒体控制",
         "launch" => "启动应用",
-        "launch game" => "启动游戏",
         "keyboard layout" => "切换键盘布局",
-        "image frame" => "图片相框",
         "hotspot" => "热点",
         "folder picture" => "文件夹图片",
         "event" => "添加日程",

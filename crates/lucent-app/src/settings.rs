@@ -28,7 +28,7 @@ use crate::widgets::data::{list, num, text};
 use crate::widgets::format;
 use crate::widgets::caret::Caret;
 use crate::widgets::ui::{KeyIn, Ui, glyph, inside};
-use crate::widgets::{Act, Data, Item, Need};
+use crate::widgets::{Act, Data, Item};
 
 const W: f32 = 1000.0;
 const H: f32 = 680.0;
@@ -245,7 +245,6 @@ enum Custom {
     Modules,
     Recipes,
     Weather,
-    Launcher,
     /// « All bars · Screen 1 · Screen 2 »: which bar Appearance edits.
     Screens,
     /// Continuous pixel slider for Hidden Icons size (opens the live flyout on the dock).
@@ -287,15 +286,6 @@ struct Sec {
 struct Table {
     rows: Vec<Row>,
     secs: Vec<Sec>,
-}
-
-/// The Gaming page's first sub-tab: games and apps to start. Its other sections make the second one.
-const LAUNCHER_KEY: &str = "settings.launcher";
-const GAME_COLS: usize = 6;
-const GAME_H: f32 = 98.0;
-
-fn is_launcher(sec: &Sec) -> bool {
-    matches!(sec.title, Label::Key(LAUNCHER_KEY))
 }
 
 fn table() -> &'static Table {
@@ -981,8 +971,6 @@ fn build() -> Table {
     // ------------------------------------------------ Widgets
     // ------------------------------------------------ Gaming
     b.tab = Tab::Gaming;
-    b.sec(K(LAUNCHER_KEY), None);
-    b.row(Label::None, None, Ctl::Custom(Custom::Launcher));
     b.sec(K("settings.gamePerformance"), None);
     b.row(K("settings.gameMode"), None, toggle!(game_mode));
     b.row(K("settings.ecoMode"), Some("settings.ecoModeHint"), toggle!(eco_mode));
@@ -1217,7 +1205,6 @@ enum Focus {
     Field(usize, u8),
     Place(Custom),
     Modules,
-    Launcher,
 }
 
 /// A city found by the place search.
@@ -1258,10 +1245,6 @@ struct State {
     place: String,
     place_due: Option<Instant>,
     modules: String,
-    /// Gaming: the « Launcher » sub-tab shows; the app looked for there, and the last one asked.
-    launcher: bool,
-    app: String,
-    app_asked: String,
     preset_name: String,
     presets: crate::presets::Presets,
     preset_error: bool,
@@ -1315,9 +1298,6 @@ impl SettingsPanel {
             place: String::new(),
             place_due: None,
             modules: String::new(),
-            launcher: true,
-            app: String::new(),
-            app_asked: String::new(),
             presets: Default::default(),
             preset_name: String::new(),
             preset_error: false,
@@ -1357,7 +1337,6 @@ impl SettingsPanel {
     pub fn show_tab(&mut self, tab: Option<Tab>) {
         if let Some(t) = tab {
             self.st.tab = t;
-            self.st.launcher = true;
         }
         crate::overlay::set_focusable(self.panel.hwnd, true);
         self.panel.redraw();
@@ -1556,7 +1535,6 @@ impl State {
 
     fn go(&mut self, i: usize) {
         self.tab = table().rows[i].tab;
-        self.launcher = is_launcher(&table().secs[table().rows[i].sec]);
         self.jump = Some(i);
         self.query.clear();
         self.focus = None;
@@ -1657,7 +1635,6 @@ impl State {
                     Focus::Search => &mut self.query,
                     Focus::Preset => &mut self.preset_name,
                     Focus::Place(_) => &mut self.place,
-                    Focus::Launcher => &mut self.app,
                     _ => &mut self.modules,
                 };
                 match k {
@@ -1901,12 +1878,6 @@ impl State {
                 let n = picker::search(&self.modules, None, c.lang, &[]).len();
                 FIELD_H + 10.0 + n.div_ceil(2) as f32 * 42.0
             }
-            Custom::Launcher => {
-                let n = c.data.get("games").as_array().map_or(0, Vec::len);
-                let found = self.apps_found(c).len() as f32;
-                FIELD_H + 12.0 + if found > 0.0 { found * 36.0 + 8.0 } else { 0.0 } + (n.div_ceil(GAME_COLS) as f32 * GAME_H).max(48.0)
-                    + if c.data.get("games:hidden").as_u64().unwrap_or(0) > 0 { PILL_H + 10.0 } else { 0.0 }
-            }
             Custom::Recipes => FIELD_H + 12.0 + self.presets.len() as f32 * 38.0 + if self.preset_error { 24.0 } else { 0.0 } + RECIPES.len() as f32 * 62.0 + if self.confirm.is_some() { 74.0 } else { 0.0 },
             Custom::Screens => if s.bars_per_screen && self.screens > 1 { PILL_H } else { 0.0 },
             Custom::TraySize => 28.0,
@@ -1971,26 +1942,14 @@ impl State {
         if ui.icon_button(close, glyph::CLOSE, 13.0, t.muted, None) {
             p.close = true;
         }
-        let mut area = [pane[0], r[1] + 72.0, pw, r[3] - 72.0 - 8.0];
-        if self.tab == Tab::Gaming {
-            let tabs = [(tr(lang, LAUNCHER_KEY).to_string(), None, self.launcher), (lucent_core::i18n::bi(lang, "Performances", "Performance").to_string(), None, !self.launcher)];
-            let bar = [area[0], area[1], pw, PILL_H];
-            self.hot.push(bar);
-            if let Some(k) = pills(ui, bar, &tabs, false) {
-                self.launcher = k == 0;
-                self.shown_tab = None;
-                ui.moving = true;
-            }
-            area[1] += PILL_H + 10.0;
-            area[3] -= PILL_H + 10.0;
-        }
+        let area = [pane[0], r[1] + 72.0, pw, r[3] - 72.0 - 8.0];
         // Room for the scroll thumb at the reading end.
         let cw = pw - 10.0;
         let tb = table();
         // Sizes first: the cards are drawn behind their rows.
         let mut blocks: Vec<(String, Vec<String>, Vec<(usize, Geo)>)> = Vec::new();
         let tab = self.tab;
-        for (si, sec) in tb.secs.iter().enumerate().filter(|(_, x)| x.tab == tab && (tab != Tab::Gaming || is_launcher(x) == self.launcher)).collect::<Vec<_>>() {
+        for (si, sec) in tb.secs.iter().enumerate().filter(|(_, x)| x.tab == tab).collect::<Vec<_>>() {
             let desc = self.sec_desc(sec, s, lang).map(|d| self.wrap_text(ui, &d, 12.0, cw - 2.0 * INSET)).unwrap_or_default();
             let mut rows = Vec::new();
             let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s)).map(|(i, _)| i).collect();
@@ -2004,10 +1963,6 @@ impl State {
         let id = ui.id(PANE);
         if self.shown_tab != Some(self.tab) {
             self.shown_tab = Some(self.tab);
-            if self.tab == Tab::Gaming {
-                p.acts.push(Act::Poke(Need::Games));
-                p.acts.push(Act::GameHidden);
-            }
             ui.input.scroll.remove(&id);
         }
         let card_x = ui.at(area, 0.0, cw);
@@ -2244,99 +2199,6 @@ impl State {
         }
     }
 
-    /// Installed apps for the launcher's « add » field.
-    fn apps_found<'d>(&self, c: &Ctx<'d>) -> Vec<&'d serde_json::Value> {
-        let r = c.data.get("search");
-        if self.app.trim().is_empty() || text(r, "query") != self.app {
-            return Vec::new();
-        }
-        r.get("hits").and_then(serde_json::Value::as_array).into_iter().flatten().filter(|h| !text(h, "path").is_empty()).take(5).collect()
-    }
-
-    /// Gaming › Launcher: an app to add (by name, or its .exe / shortcut), then every game found and app added, one
-    /// click to start.
-    fn launcher_block(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, c: &Ctx, p: &mut Pending) {
-        let t = ui.t().clone();
-        let browse = lucent_core::i18n::bi(c.lang, "Choisir un .exe ou un raccourci…", "Choose an .exe or a shortcut…");
-        let bw = pill_w(ui, browse, false);
-        if pills(ui, [ui.at(r, r[2] - bw, bw), r[1] + (FIELD_H - PILL_H) / 2.0, bw + 1.0, PILL_H], &[(browse.into(), None, true)], false).is_some() {
-            p.acts.push(Act::GamePick(self.hwnd, browse.trim_end_matches('…').into()));
-        }
-        let fw = r[2] - bw - 12.0;
-        let f = [ui.at(r, 0.0, fw), r[1], fw, FIELD_H];
-        let focused = self.focus == Some(Focus::Launcher);
-        ui.text_field(f, &self.app, lucent_core::i18n::bi(c.lang, "Ajouter une app installée", "Add an installed app"), focused.then_some(&mut self.caret), 12.5);
-        if ui.clicked(f) {
-            self.focus_on(Focus::Launcher, String::new(), s, p);
-        }
-        if self.app != self.app_asked {
-            self.app_asked = self.app.clone();
-            if !self.app.trim().is_empty() {
-                p.acts.push(Act::Search(self.app.clone()));
-            }
-        }
-        let mut y = r[1] + FIELD_H + 12.0;
-        let found = self.apps_found(c);
-        for h in &found {
-            let row = [r[0], y, r[2], 34.0];
-            let hit = ui.row(row);
-            ui.app_icon(text(h, "path"), [ui.at(row, 8.0, 22.0), y + 6.0, 22.0, 22.0]);
-            ui.label(text(h, "name"), 12.5, 500, ui.at(row, 40.0, row[2] - 76.0), row[2] - 76.0, y + 17.0, Align::Start, t.text);
-            ui.glyph(glyph::ADD, 12.0, ui.at(row, row[2] - 28.0, 20.0) + 10.0, y + 17.0, t.muted);
-            if hit {
-                p.acts.push(Act::GameAdd(text(h, "path").into(), text(h, "name").into()));
-                self.app.clear();
-            }
-            y += 36.0;
-        }
-        if !found.is_empty() {
-            y += 8.0;
-        }
-        if focused {
-            self.zone = Some([r[0], r[1], r[2], y - r[1]]);
-        }
-        let data = c.data.get("games");
-        let games = data.as_array().map_or(&[][..], Vec::as_slice);
-        if games.is_empty() {
-            let line = if data.is_null() {
-                lucent_core::i18n::bi(c.lang, "Recherche des jeux…", "Looking for games…")
-            } else {
-                lucent_core::i18n::bi(c.lang, "Aucun jeu trouvé. Ajoute une app ci-dessus.", "No games found. Add an app above.")
-            };
-            ui.label(line, 12.0, 400, r[0], r[2], y + 24.0, Align::Center, t.muted);
-        }
-        let w = r[2] / GAME_COLS as f32;
-        for (i, g) in games.iter().enumerate() {
-            let b = [ui.at(r, (i % GAME_COLS) as f32 * w, w) + 2.0, y + (i / GAME_COLS) as f32 * GAME_H, w - 4.0, GAME_H - 4.0];
-            let launch = text(g, "launch");
-            // Taken out of the launcher, never uninstalled.
-            let x = [ui.at(b, b[2] - 24.0, 22.0), b[1] + 2.0, 22.0, 22.0];
-            let hit = ui.row(b);
-            if ui.icon_button(x, glyph::CLOSE, 9.0, t.muted, None) {
-                p.acts.push(Act::GameRemove(launch.into(), text(g, "args").into()));
-            } else if hit {
-                p.acts.push(Act::PlayGame(launch.into(), text(g, "args").into()));
-            }
-            let icon = [b[0] + (b[2] - 48.0) / 2.0, b[1] + 10.0, 48.0, 48.0];
-            match text(g, "icon") {
-                "" => ui.glyph(glyph::GAME, 24.0, icon[0] + 24.0, icon[1] + 24.0, t.muted),
-                key => ui.app_icon(key, icon),
-            }
-            ui.label(text(g, "name"), 11.5, 500, b[0] + 4.0, b[2] - 8.0, b[1] + 76.0, Align::Center, t.text);
-        }
-        if let Some(n) = c.data.get("games:hidden").as_u64().filter(|n| *n > 0) {
-            let y = y + (games.len().div_ceil(GAME_COLS) as f32 * GAME_H).max(48.0) + 10.0;
-            let label = if n == 1 {
-                lucent_core::i18n::bi(c.lang, "Réafficher le jeu enlevé", "Show the removed game again").to_string()
-            } else {
-                lucent_core::i18n::bi(c.lang, "Réafficher les {n} jeux enlevés", "Show the {n} removed games again").replace("{n}", &n.to_string())
-            };
-            if pills(ui, [r[0], y, r[2], PILL_H], &[(label, None, false)], false).is_some() {
-                p.acts.push(Act::GameRestore);
-            }
-        }
-    }
-
     /// Settings › Widgets › Hidden icons size: − / slider / + in logical px; opens the real flyout on the dock.
     fn tray_size_block(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, p: &mut Pending) {
         let t = ui.t().clone();
@@ -2429,7 +2291,6 @@ impl State {
                     }
                 }
             }
-            Custom::Launcher => self.launcher_block(ui, r, s, c, p),
             Custom::TraySize => self.tray_size_block(ui, r, s, p),
             Custom::Screens => {
                 if !s.bars_per_screen || self.screens < 2 {

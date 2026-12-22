@@ -12,7 +12,6 @@
 pub mod act;
 pub mod answer;
 pub mod say;
-pub mod games;
 pub mod caret;
 pub mod data;
 pub mod format;
@@ -165,6 +164,9 @@ const DEFAULT_LAYOUT: &[(&str, &str, &str)] = &[
     ("clock-default", "clock", "1x1"),
 ];
 
+/// The Start entry of the games page older versions had: dropped from saved pins and folders.
+pub const OLD_GAMES_PAGE: &str = "settings:gaming";
+
 /// Widgets whose only size is `auto`.
 const AUTO_ONLY: &[&str] = &["apps", "hidden-tray", "usb", "folder"];
 
@@ -195,7 +197,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
     ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"),
-    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"), ("notifications", "1x1"), ("wifi", "1x1"),
+    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("notifications", "1x1"), ("wifi", "1x1"),
 ];
 
 /// The stored layout (`kv.layout`, JSON) as `sanitizeLayout` reads it: unknown widgets and repeated instances
@@ -297,8 +299,6 @@ pub enum Need {
     Batteries,
     /// Sunrise / sunset from the weather location.
     Sun,
-    /// The games installed on this PC (Gaming Hub).
-    Games,
 }
 
 /// What a widget sees while it paints.
@@ -421,7 +421,6 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
         .or_else(|| calendar::make(id))
         .or_else(|| day::make(id))
         .or_else(|| activity::make(id))
-        .or_else(|| games::make(id))
         .or_else(|| workspace::make(id))
         .or_else(|| folder::make(id))
 }
@@ -981,7 +980,7 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 39, "the widgets this build ships");
+        assert_eq!(KNOWN.len(), 37, "the widgets this build ships");
     }
 
     #[test]
