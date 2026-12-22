@@ -1,7 +1,7 @@
 //! Portable layout and configuration export/import (`schema_version = 1`).
 //!
 //! Serializes all dock settings, per-monitor settings and widget layouts, pinned taskbar/Start apps,
-//! Start folders/ordering, pinned widgets, and island state into a single versioned JSON bundle.
+//! Start folders/ordering, pinned widgets into a single versioned JSON bundle.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,10 +37,6 @@ pub struct PortableBundle {
     pub start_order: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_widgets: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub island_widget: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub island_pos: Option<Value>,
 }
 
 /// Summary returned after an atomic import completes.
@@ -92,8 +88,6 @@ pub fn export_bundle(db: &Db) -> Result<PortableBundle, String> {
         // Explicit empty states clear an older setup. Omitted fields in partial
         // bundles from older versions still leave their destination unchanged.
         pinned_widgets: Some(parse_kv_json(db, "pinned_widgets")?.unwrap_or_else(|| Value::Array(Vec::new()))),
-        island_widget: Some(db.kv_get("island_widget").unwrap_or_default()),
-        island_pos: parse_kv_json(db, "island_pos")?,
     })
 }
 
@@ -226,12 +220,6 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     if let Some(v) = &clean.pinned_widgets {
         owned_kv.push(("pinned_widgets".into(), serde_json::to_string(v).map_err(|e| e.to_string())?));
     }
-    if let Some(v) = &clean.island_widget {
-        owned_kv.push(("island_widget".into(), v.clone()));
-    }
-    if let Some(v) = &clean.island_pos {
-        owned_kv.push(("island_pos".into(), serde_json::to_string(v).map_err(|e| e.to_string())?));
-    }
 
     let kv_refs: Vec<(&str, String)> = owned_kv.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     let mut notes = Vec::new();
@@ -316,18 +304,12 @@ mod tests {
         let src = Db::open_file(Path::new(":memory:")).unwrap();
         let dst = Db::open_file(Path::new(":memory:")).unwrap();
         dst.kv_set("pinned_widgets", r#"[{"x":12}]"#).unwrap();
-        dst.kv_set("island_widget", "old").unwrap();
         let empty = export_bundle(&src).unwrap();
         src.kv_set("pinned_widgets", r#"[{"x":34}]"#).unwrap();
-        src.kv_set("island_widget", "new").unwrap();
-        src.kv_set("island_pos", r#"{"x":3,"y":4}"#).unwrap();
         import_bundle(&dst, &export_bundle(&src).unwrap(), None).unwrap();
         assert_eq!(dst.kv_get("pinned_widgets"), src.kv_get("pinned_widgets"));
-        assert_eq!(dst.kv_get("island_widget"), src.kv_get("island_widget"));
-        assert_eq!(dst.kv_get("island_pos"), src.kv_get("island_pos"));
         import_bundle(&dst, &empty, None).unwrap();
         assert_eq!(dst.kv_get("pinned_widgets").as_deref(), Some("[]"));
-        assert_eq!(dst.kv_get("island_widget").as_deref(), Some(""));
     }
 
     #[test]

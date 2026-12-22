@@ -44,21 +44,12 @@ pub struct Def {
     pub keywords: &'static str,
 }
 
-pub const CATEGORIES: [&str; 9] = ["Apps", "AI", "Media", "Productivity", "Revenue", "Social", "Developer", "System", "Utilities"];
+pub const CATEGORIES: [&str; 5] = ["Apps", "Media", "Productivity", "System", "Utilities"];
 
 /// Generated from src/widgets/WidgetRegistry.ts (the parity test below re-reads it).
 pub const CATALOG: &[Def] = &[
     Def { id: "apps", name: "Pinned & Running Apps", desc: "Taskbar pins and open windows with focus dots", category: "Apps", sizes: &["auto"], keywords: "taskbar windows launcher pinned" },
-    Def { id: "ai-chat", name: "AI Chat", desc: "Talk to Claude or Antigravity with your own sign-in, and switch AI mid-conversation", category: "AI", sizes: &["1x1", "2x1"], keywords: "chat conversation assistant ask question claude antigravity gemini discuter ia" },
-    Def { id: "claude", name: "Claude", desc: "Session, weekly and Opus usage limits", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "anthropic limits usage opus" },
-    Def { id: "chatgpt", name: "ChatGPT", desc: "5-hour and weekly Codex/ChatGPT limits", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "openai codex gpt usage" },
-    Def { id: "gemini", name: "Gemini", desc: "Pro and Flash quota with reset timers", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "google quota flash pro" },
-    Def { id: "antigravity", name: "Antigravity", desc: "Gemini and Claude/GPT 5-hour and weekly quota from the agy CLI", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "google agy agent ide quota" },
-    Def { id: "grok", name: "Grok", desc: "xAI prepaid credits against your budget", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "xai credits" },
-    Def { id: "deepseek", name: "DeepSeek", desc: "API balance against your budget", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "balance credits" },
-    Def { id: "glm", name: "GLM", desc: "Z.ai coding plan 5-hour & MCP quota", category: "AI", sizes: &["1x1", "2x1", "3x1"], keywords: "zhipu z.ai quota" },
     Def { id: "media-frame", name: "Image Frame", desc: "Your GIF, WebP or picture in a glass frame, like an AIO cooler screen", category: "Media", sizes: &["auto"], keywords: "gif image photo webp aio cadre picture loop" },
-    Def { id: "media", name: "Now Playing", desc: "Album art and playback controls for any app", category: "Media", sizes: &["1x1", "2x1", "3x1"], keywords: "music spotify smtc player" },
     Def { id: "screen-time", name: "Screen Time", desc: "Foreground time today with hourly bars", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "usage focus apps domains" },
     Def { id: "calendar", name: "Calendar", desc: "Next event and live countdown from ICS feeds", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "agenda ics meetings google outlook" },
     Def { id: "pomodoro", name: "Pomodoro", desc: "25-minute focus rounds with breaks", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "focus timer" },
@@ -67,18 +58,6 @@ pub const CATALOG: &[Def] = &[
     Def { id: "notifications", name: "Notifications", desc: "Windows' notification center: read, open or clear what apps sent you", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "notification center centre action alerts messages cloche bell toast" },
     Def { id: "clipboard", name: "Clipboard", desc: "Recent texts and images; click one to paste it again", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "copy paste history presse-papiers copier coller historique" },
     Def { id: "notes", name: "Quick Notes", desc: "Popover scratchpad saved as you type", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "scratchpad memo" },
-    Def { id: "stripe", name: "Stripe", desc: "30-day revenue, goal ring and sparkline", category: "Revenue", sizes: &["1x1", "2x1", "3x1"], keywords: "payments mrr sales" },
-    Def { id: "polar", name: "Polar", desc: "30-day revenue from Polar metrics", category: "Revenue", sizes: &["1x1", "2x1", "3x1"], keywords: "payments sales" },
-    Def { id: "dodo", name: "Dodo Payments", desc: "30-day succeeded payments", category: "Revenue", sizes: &["1x1", "2x1", "3x1"], keywords: "payments sales" },
-    Def { id: "datafast", name: "DataFast", desc: "Attributed revenue from analytics", category: "Revenue", sizes: &["1x1", "2x1", "3x1"], keywords: "analytics revenue" },
-    Def { id: "gmail", name: "Gmail", desc: "Unread count and today's new mail", category: "Social", sizes: &["1x1", "2x1"], keywords: "email inbox" },
-    Def { id: "x", name: "X", desc: "Live follower counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "twitter followers" },
-    Def { id: "youtube", name: "YouTube", desc: "Live subscriber counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "subscribers channel" },
-    Def { id: "instagram", name: "Instagram", desc: "Live follower counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "followers ig" },
-    Def { id: "tiktok", name: "TikTok", desc: "Live follower counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "followers tiktok" },
-    Def { id: "github", name: "GitHub", desc: "52-week contribution heatmap + notifications", category: "Developer", sizes: &["1x1", "2x1", "3x1"], keywords: "contributions commits notifications" },
-    Def { id: "leetcode", name: "LeetCode", desc: "Problems solved and daily streak", category: "Developer", sizes: &["1x1", "2x1"], keywords: "algorithms streak" },
-    Def { id: "api-counter", name: "API Counter", desc: "Any JSON endpoint metric", category: "Developer", sizes: &["1x1", "2x1"], keywords: "webhook metric json" },
     Def { id: "quick-toggles", name: "Quick Toggles", desc: "Wi-Fi, Bluetooth, Hotspot and Focus", category: "System", sizes: &["2x1", "3x1"], keywords: "wifi bluetooth hotspot dnd radio" },
     Def { id: "wifi", name: "Wi-Fi", desc: "The network in use, its signal, and the network list", category: "System", sizes: &["1x1", "2x1"], keywords: "wifi wi-fi wlan réseau network internet signal" },
     Def { id: "cpu", name: "CPU", desc: "Processor load sparkline", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "processor load" },
@@ -101,7 +80,6 @@ pub const CATALOG: &[Def] = &[
     Def { id: "search", name: "Search", desc: "Search and launch installed apps, or open a URL", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "launcher start find" },
     Def { id: "world-clocks", name: "World Clocks", desc: "NYC, LDN, TYO analog + digital", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "time zones clocks" },
     Def { id: "weather", name: "Weather", desc: "Conditions, hourly and 7-day forecast (Open-Meteo)", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "forecast temperature météo prévisions" },
-    Def { id: "prayer", name: "Prayer Times", desc: "Next prayer, countdown and adhan alerts (Mawaqit or city)", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "prière salat adhan mawaqit mosquée mosque islam aladhan" },
     Def { id: "games", name: "Gaming Hub", desc: "Every game on this PC (Steam, Epic, Riot, Battle.net…), one click to play, and game mode", category: "Apps", sizes: &["1x1", "2x1"], keywords: "games jeux gaming hub steam epic riot valorant manette mode jeu" },
     Def { id: "launcher", name: "Games", desc: "Opens your games page in one click", category: "Apps", sizes: &["1x1", "2x1"], keywords: "jeux games launcher lanceur gaming" },
     Def { id: "recent", name: "Recently Opened", desc: "Your latest files and folders, one click to reopen", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "recent files fichiers récents documents" },
@@ -110,7 +88,6 @@ pub const CATALOG: &[Def] = &[
     Def { id: "stopwatch", name: "Stopwatch", desc: "Start, pause and reset", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "timer lap" },
     Def { id: "desktops", name: "Virtual Desktops", desc: "Task View desktops: click a dot to switch, wheel to move, add one", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "bureaux virtuels task view workspaces espaces desktop" },
     Def { id: "folder", name: "App Folder", desc: "Group apps in one tile, with your own picture or GIF", category: "Productivity", sizes: &["auto"], keywords: "dossier folder apps group gif image" },
-    Def { id: "links", name: "Lucent links", desc: "The Lucent Discord server and GitHub page, one click away", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "discord github website site lien links lucent support community communauté" },
     Def { id: "desk-widgets", name: "Desktop widgets", desc: "Large weather, calendar, clock and photo cards on your desktop, under every app", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "desktop bureau widgets cartes cards météo calendrier photo" },
     Def { id: "shelf", name: "File Shelf", desc: "Drop files on it to keep them at hand, copy them out to paste anywhere", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "étagère drop glisser files fichiers yoink dropover" },
 ];
@@ -573,13 +550,11 @@ fn rgb(r: u8, g: u8, b: u8) -> Rgba {
 
 /// The sidebar icons (`assets/picker/<id>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
 /// icon-array key. Revenue and Developer have no picture yet: they keep their `cat_tile`.
-const ICONS: [(&str, &[u8]); 9] = [
+const ICONS: [(&str, &[u8]); 7] = [
     ("picker:all", include_bytes!("../assets/picker/all.png")),
     ("picker:apps", include_bytes!("../assets/picker/apps.png")),
-    ("picker:ai", include_bytes!("../assets/picker/ai.png")),
     ("picker:media", include_bytes!("../assets/picker/media.png")),
     ("picker:productivity", include_bytes!("../assets/picker/productivity.png")),
-    ("picker:social", include_bytes!("../assets/picker/social.png")),
     ("picker:system", include_bytes!("../assets/picker/system.png")),
     ("picker:utilities", include_bytes!("../assets/picker/utilities.png")),
     ("picker:dock", include_bytes!("../assets/picker/dock.png")),
@@ -596,10 +571,8 @@ fn cat_icon(row: Option<Option<&str>>) -> Option<&'static str> {
         None => "picker:dock",
         Some(None) => "picker:all",
         Some(Some("Apps")) => "picker:apps",
-        Some(Some("AI")) => "picker:ai",
         Some(Some("Media")) => "picker:media",
         Some(Some("Productivity")) => "picker:productivity",
-        Some(Some("Social")) => "picker:social",
         Some(Some("System")) => "picker:system",
         Some(Some("Utilities")) => "picker:utilities",
         _ => return None,
@@ -611,12 +584,8 @@ fn cat_tile(c: Option<&str>) -> (Rgba, char) {
     match c {
         None => (rgb(0x0A, 0x84, 0xFF), glyph::LAYERS),
         Some("Apps") => (rgb(0x64, 0xA8, 0xF0), glyph::DESKTOPS),
-        Some("AI") => (rgb(0xAF, 0x52, 0xDE), glyph::BOLT),
         Some("Media") => (rgb(0xFF, 0x37, 0x5F), glyph::MUSIC),
         Some("Productivity") => (rgb(0xFF, 0x9F, 0x0A), glyph::CHECK),
-        Some("Revenue") => (rgb(0x30, 0xB0, 0x50), glyph::PULSE),
-        Some("Social") => (rgb(0x5E, 0x5C, 0xE6), glyph::BELL),
-        Some("Developer") => (rgb(0x63, 0x66, 0x70), glyph::CODE),
         Some("System") => (rgb(0x8E, 0x8E, 0x93), glyph::SETTINGS),
         _ => (rgb(0xFF, 0x6B, 0x22), glyph::TIMER),
     }
@@ -643,14 +612,14 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 65);
+        assert_eq!(CATALOG.len(), 42);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
             assert!(d.sizes.contains(&default_span(d)), "{} default size not offered", d.id);
         }
         assert_eq!(crate::widgets::KNOWN.len(), CATALOG.len());
-        // Every sidebar picture key has its PNG; only Revenue and Developer fall back to a glyph tile.
+        // Every sidebar picture key has its PNG.
         let rows = [None, Some(None)].into_iter().chain(CATEGORIES.iter().map(|c| Some(Some(*c))));
         let pictured: Vec<_> = rows.filter_map(cat_icon).collect();
         assert_eq!(pictured.len(), ICONS.len());
@@ -659,7 +628,7 @@ mod tests {
 
     #[test]
     fn every_widget_and_category_is_translated() {
-        let langs = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "ko", "zh", "nl", "fa", "uk", "pl", "he"].map(|c| Lang::parse(c));
+        let langs = [Lang::En, Lang::Zh];
         for l in langs {
             for d in CATALOG.iter().filter(|d| d.id != "folder") {
                 for k in [format!("widget.{}.name", d.id), format!("widget.{}.desc", d.id), format!("category.{}", d.category)] {
@@ -672,14 +641,13 @@ mod tests {
     #[test]
     fn search_folds_accents_takes_typos_and_synonyms() {
         let none: Vec<String> = Vec::new();
-        assert!(search("meteo", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
-        assert!(search("MÉTÉO", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
-        assert!(search("usage opus", None, Lang::En, &none).iter().all(|d| d.id == "claude"));
-        assert!(search("", Some("AI"), Lang::En, &none).iter().all(|d| d.category == "AI"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 65);
+        assert!(search("meteo", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("MÉTÉO", None, Lang::En, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("天气", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("", Some("System"), Lang::En, &none).iter().all(|d| d.category == "System"));
+        assert_eq!(search("", None, Lang::En, &none).len(), 42);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));
-        assert!(search("musique", None, Lang::En, &none).iter().any(|d| d.id == "media"));
     }
 }

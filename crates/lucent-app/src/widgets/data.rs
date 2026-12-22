@@ -18,7 +18,7 @@ pub struct Data {
 
 impl Data {
     /// A core event or a poll result. False when it changed nothing (no redraw needed).
-    pub fn apply(&mut self, topic: &str, mut v: Value) -> bool {
+    pub fn apply(&mut self, topic: &str, v: Value) -> bool {
         match topic {
             "telemetry:sample" => {
                 if self.telemetry.len() == HISTORY {
@@ -31,15 +31,6 @@ impl Data {
             "provider:update" => {
                 let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_string) else { return false };
                 self.put(format!("provider:{id}"), v)
-            }
-            "media:state" => {
-                // An unchanged cover is left out of the event (`coverKept`): keep the one we have.
-                if v.get("coverKept").and_then(Value::as_bool) == Some(true) {
-                    if let Some(old) = self.values.get("media:state").and_then(|o| o.get("thumbnail")).cloned() {
-                        v["thumbnail"] = old;
-                    }
-                }
-                self.put(topic.to_string(), v)
             }
             _ => self.put(topic.to_string(), v),
         }
@@ -94,13 +85,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn events_replace_and_media_keeps_its_cover() {
+    fn events_replace_and_providers_are_kept_by_id() {
         let mut d = Data::default();
         assert!(d.apply("audio:state", json!({"volume": 30})));
         assert!(!d.apply("audio:state", json!({"volume": 30})), "same payload: no redraw");
-        d.apply("media:state", json!({"title": "a", "thumbnail": "data:x", "coverKept": false}));
-        d.apply("media:state", json!({"title": "b", "thumbnail": null, "coverKept": true}));
-        assert_eq!(text(d.get("media:state"), "thumbnail"), "data:x");
         d.apply("provider:update", json!({"id": "weather", "status": "ok", "data": {"temp": 4}}));
         assert_eq!(d.provider("weather")["data"]["temp"], 4);
         for i in 0..70 {

@@ -5,8 +5,6 @@
 //! the Tauri crate re-exports them under the same names. Events leave through [`events::EventSink`].
 
 pub mod appearance;
-pub mod automations;
-pub mod diagnostics;
 pub mod events;
 pub mod graphics;
 pub mod host;
@@ -16,5 +14,4 @@ pub mod perf;
 pub mod providers;
 pub mod search;
 pub mod storage;
-pub mod updater;
 pub mod win32;

@@ -100,7 +100,7 @@ fn cold_tray_waits_for_the_list_but_a_slow_poll_can_still_show_loading() {
 
 #[test]
 fn eight_hidden_icons_fit_a_compact_card_and_the_last_one_still_responds() {
-    for lang in [Lang::En, Lang::Ar] {
+    for lang in [Lang::En, Lang::Zh] {
         let (mut d, _, _) = tray_dock("bottom", lang);
         let mut icons = vec![serde_json::json!({"id":"self","isSelf":true})];
         icons.extend((1..=8).map(|i| serde_json::json!({"id":format!("app-{i}"), "name":format!("App {i}"), "hasMenu":true})));
@@ -124,8 +124,8 @@ fn eight_hidden_icons_fit_a_compact_card_and_the_last_one_still_responds() {
 }
 
 #[test]
-fn tray_drag_inserts_between_apps_on_each_edge_in_both_reading_directions() {
-    for lang in [Lang::En, Lang::Ar] {
+fn tray_drag_inserts_between_apps_on_each_edge_in_both_languages() {
+    for lang in [Lang::En, Lang::Zh] {
         for position in ["bottom", "top", "left", "right"] {
             let (mut d, start, gap) = tray_dock(position, lang);
             d.pointer_down(Button::Left, start, None);
@@ -149,9 +149,8 @@ fn tray_drag_inserts_between_apps_on_each_edge_in_both_reading_directions() {
 #[test]
 fn tray_drag_cancel_hint_stays_visible_at_window_edges_and_clears_on_escape() {
     for position in ["bottom", "top", "left", "right"] {
-        let (mut d, start, gap) = tray_dock(position, Lang::De);
-        let cancel = i18n::ui(Lang::De, "tray.dropCancel");
-        assert_eq!(cancel, "Loslassen zum Abbrechen");
+        let (mut d, start, gap) = tray_dock(position, Lang::Zh);
+        let cancel = i18n::ui(Lang::Zh, "tray.dropCancel");
         d.pointer_down(Button::Left, start, None);
         assert!(!d.tray_dragging());
         d.pointer_move(gap);
@@ -162,7 +161,7 @@ fn tray_drag_cancel_hint_stays_visible_at_window_edges_and_clears_on_escape() {
             let frame = d.frame(1.0, &mut Fixed, scale);
             assert!(d.pin_marker().is_none());
             assert!(!frame.texts.iter().any(|t| t.text == "Esc"));
-            for label in [cancel, i18n::ui(Lang::De, "tray.dragToPin"), &widgets::ui::glyph::CLOSE.to_string()] {
+            for label in [cancel, i18n::ui(Lang::Zh, "tray.dragToPin"), &widgets::ui::glyph::CLOSE.to_string()] {
                 let t = frame.texts.iter().find(|t| t.text == label).expect("cancel cue");
                 let [w, h] = Fixed.measure(&t.text, t.style);
                 assert!(t.x >= 0.0 && t.x + w <= d.screen.0 * scale, "{position} {label}");

@@ -1552,11 +1552,10 @@ impl StartMenu {
         // The options: two columns of rows like the Tauri menu, a glassy switch (or a chevron) at the end of each.
         let ethernet = cx.data.sample().is_some_and(|s| text(s, "networkType") == "ethernet");
         let st = &cx.settings;
-        let opts: [(char, &str, Opt); 8] = [
+        let opts: [(char, &str, Opt); 7] = [
             (if ethernet { glyph::ETHERNET } else { glyph::WIFI }, if ethernet { "sysmenu.ethernet" } else { "sysmenu.wifi" }, if ethernet { Opt::Link("ms-settings:network-ethernet") } else { Opt::Radio(0) }),
             (glyph::BLUETOOTH, "sysmenu.bluetooth", Opt::Radio(1)),
             (glyph::SUN, "sysmenu.clear", Opt::Flag("clear", st.clear_mode)),
-            (glyph::MUSIC, "sysmenu.ambiance", Opt::Flag("ambiance", st.music_ambiance)),
             (glyph::BELL_OFF, "sysmenu.dnd", Opt::Flag("dnd", st.do_not_disturb)),
             ('', "sysmenu.bulge", Opt::Flag("bulge", st.glass_bulge)),
             ('', "sysmenu.captureVisible", Opt::Flag("capture", st.capture_visible)),
@@ -1639,15 +1638,6 @@ impl StartMenu {
             ui.act(Act::LucentSettings);
             ui.close_flyout = true;
         }
-        // Discord: the Lucent server (every wallpaper from the video).
-        let d = [ui.at(r, r[2] - 3.0 * QUICK - 8.0, QUICK), cy - QUICK / 2.0, QUICK, QUICK];
-        if ui.icon_button(d, ' ', 1.0, cx.theme.text, None) {
-            ui.act(Act::Open(crate::settings::DISCORD_URL.into()));
-            ui.close_flyout = true;
-        }
-        let k = 18.0;
-        ui.app_icon(crate::settings::DISCORD_ICON, [d[0] + (d[2] - k) / 2.0, d[1] + (d[3] - k) / 2.0, k, k]);
-        let s = d;
         // The active profile (or « Profils »): opens the profiles row above the options.
         let label = cx.data.get("profiles").get("active").and_then(Value::as_str).map(str::to_string);
         let label = label.unwrap_or_else(|| super::folder::s(cx.lang, "Profils", "Profiles").to_string());
@@ -1661,17 +1651,6 @@ impl StartMenu {
             self.profile_bar = None;
             self.profile_renaming = None;
             ui.act(Act::LoadProfiles);
-        }
-        // An update found by the background check: a small green « Install and restart » before the profile pill.
-        if matches!(text(cx.data.get("update"), "state"), "available" | "failed") {
-            let end = if cx.rtl { pb[0] + pb[2] + 6.0 } else { pb[0] - 6.0 };
-            let label = tr(cx.lang, Text::UpdateInstall);
-            let (ub, go) = ui.pill_button(end, cy, label, 11.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, [0.2, 0.78, 0.35, 0.9]));
-            if go {
-                ui.act(Act::UpdateNow);
-                ui.close_flyout = true;
-            }
         }
         y + h - top
     }

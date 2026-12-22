@@ -54,10 +54,8 @@ const GROUPS: &[&str] = &[
     "usb cle disque eject ejecter drive stick peripherique device externe external stockage storage",
     "meteo weather temps temperature pluie soleil sun rain ville city climat prevision forecast lever coucher sunrise sunset",
     "calendrier agenda evenement reunion meeting calendar rendezvous event planning ics outlook google jour",
-    "ia ai claude chatgpt gemini quota usage limite limit openai anthropic deepseek grok glm token credit",
     "cpu processeur ram memoire gpu performance systeme system monitor moniteur carte graphique vram coeur core charge load utilisation ressource resource",
     "pressepapiers presse papiers clipboard copier coller copy paste historique history copie",
-    "priere prayer mawaqit salat adhan mosquee mosque islam iqama fajr maghrib",
     "volume audio sound hautparleur speaker micro microphone casque headphone sortie output mixeur mixer bruit",
     "image gif photo banniere banner cadre frame picture fond wallpaper discord webp png",
     "arrondi coin rayon radius corner rond round courbe",
@@ -72,11 +70,7 @@ const GROUPS: &[&str] = &[
     "recherche chercher trouver search find rechercher",
     "tache todo liste list note memo checklist rappel",
     "compte account connexion login signin identifiant cle key api token mot passe password",
-    "argent revenu revenue money vente sale stripe paiement payment abonnement subscription budget euro dollar prix price",
-    "social youtube instagram tiktok twitter github abonne follower vue view gmail mail email leetcode",
-    "mise jour update version nouveau new telecharger download",
     "raccourci clavier keyboard shortcut hotkey touche key",
-    "automatisation automation regle rule auto seuil threshold",
 ];
 
 /// Word -> every word sharing a group with it (« cle » is both a USB stick and an API key).

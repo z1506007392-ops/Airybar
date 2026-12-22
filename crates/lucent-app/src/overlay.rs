@@ -676,7 +676,7 @@ pub fn start_float_keeper() {
 }
 
 /// Lucent's windows that float over apps (player, pinned cards and notch, toasts); the docks hide by themselves.
-const FLOAT_CLASSES: &[&str] = &["LucentObsidianIsland", "LucentObsidianPinned", "LucentObsidianToast"];
+const FLOAT_CLASSES: &[&str] = &["LucentObsidianPinned", "LucentObsidianToast"];
 
 /// The screen of the game or fullscreen app in front (the rule the docks hide by), if any; true = a game.
 pub fn game_screen() -> Option<(RECT, bool)> {

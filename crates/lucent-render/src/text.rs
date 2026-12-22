@@ -15,7 +15,7 @@ use glyphon::{Attrs, Buffer, Cache, Color, ColorMode, Family, FontSystem, Metric
 /// Font files read from `%WINDIR%\Fonts` when present.
 const FONT_FILES: [&str; 15] = [
     "segoeui.ttf",
-    // Display face for the lyrics line (variable weight), close to Liner's SF Pro / Inter.
+    // Variable-weight display face.
     "SegUIVar.ttf",
     "seguisb.ttf",
     "segoeuib.ttf",
@@ -235,7 +235,7 @@ impl Text {
             let line = (style.size * 1.3).ceil();
             let text = text.strip_prefix(DISPLAY).unwrap_or(text);
             // The display marker no longer picks another face (both are Inter), so it must not turn off the Han
-            // face either: Chinese lyrics in the island fell back to another font at full size, off the middle.
+            // face either: Chinese text fell back to another font at full size, off the middle.
             let han = !style.icons && has_han(text);
             let family = match (&self.icon_family, style.icons) {
                 (Some(name), true) => Family::Name(name),

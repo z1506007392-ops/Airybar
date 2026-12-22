@@ -1,7 +1,7 @@
 //! SettingsModal: Lucent's settings in a glass Panel of its own, opened from the dock menu, the Start menu
 //! (« Paramètres Lucent ») or `--open-settings`. A sidebar (smart search over every setting, in the current language
 //! and English, then the ten tabs) beside a scrolled pane of sections. Every change is saved at once and reaches every
-//! dock live (main.rs `apply_settings`): theme, size, language with its right-to-left flip, glass, modules.
+//! dock live (main.rs `apply_settings`): theme, size, language, glass, modules.
 //!
 //! Text fields commit on Enter, Tab or a click elsewhere; Escape drops the edit first, a second Escape closes. Keys
 //! go straight to the DPAPI store (`Act::Secret`) and are never shown back.
@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 
 use lucent_core::graphics;
 use lucent_core::i18n::{Lang, Text, tr as native, ui as tr, ui_dyn, ui_fill};
-use lucent_core::providers::prayer_times;
 use lucent_core::storage::settings::{MAX_BAR_EXTRA, MAX_BAR_HEIGHT, MAX_TRAY_FLYOUT_SCALE, MAX_TRAY_ICON_SIZE, MIN_BAR_HEIGHT, MIN_TRAY_FLYOUT_SCALE, MIN_TRAY_ICON_SIZE, Settings, WorldClock};
 use lucent_render::{Gpu, Quad, Rgba};
 use windows::Win32::Foundation::RECT;
@@ -46,63 +45,39 @@ const PANE: u64 = 10;
 const RESULTS: u64 = 11;
 /// A search jump outlines its row this long.
 const FLASH: Duration = Duration::from_millis(1400);
-/// City / mosque search starts this long after the last key.
+/// City search starts this long after the last key.
 const DEBOUNCE: Duration = Duration::from_millis(300);
-
-pub const SUPPORT_URL: &str = "https://ko-fi.com/ayoubyone";
-pub const ISSUES_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/issues/new";
-pub const DISCORD_URL: &str = "https://discord.gg/y2U57CQ5CC";
-pub const GITHUB_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian";
-/// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
-pub const DISCORD_ICON: &str = "settings:discord";
-const CREDITS_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/blob/main/CREDITS.md";
-const THANKS_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian#thanks";
-/// GitHub users who reported bugs (the README's « Thanks » list).
-const BUG_REPORTERS: &[&str] = &["antocaffa", "Danat3", "danielc1304", "DejaVuDarren", "dxrksin", "F1nty-tech", "gethetheh", "IMMENSE-BUILDER", "Itsdawid14", "knmaomao", "Mete682", "mitoisgrowing", "ppholl", "SifouByte", "tideter", "TotallyNotSeif", "worldwide22", "xoteqh", "zoyadzaka"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
     General,
     Appearance,
-    /// Everything that follows the music (bulge, ambiance, lyrics, transport, volume).
-    Music,
     /// Game mode and the performance switches that matter while playing.
     Gaming,
     Widgets,
     Modules,
     Calendar,
-    /// Every AI of the chat widget in one place: sign-ins, free keys, local models (Ollama).
-    AiChat,
-    Accounts,
-    Integrations,
-    Automations,
     Advanced,
     About,
 }
 
-/// The sidebar (`NAV` in SettingsModal.tsx), the report tab replaced by About (version, updates, report, credits).
-const NAV: [(&str, &[Tab]); 5] = [
+/// The sidebar (`NAV` in SettingsModal.tsx), the report tab replaced by About (the version).
+const NAV: [(&str, &[Tab]); 4] = [
     ("settings.group.general", &[Tab::General]),
-    ("settings.group.appearance", &[Tab::Appearance, Tab::Music, Tab::Gaming]),
+    ("settings.group.appearance", &[Tab::Appearance, Tab::Gaming]),
     ("settings.group.widgets", &[Tab::Widgets, Tab::Modules, Tab::Calendar]),
-    ("settings.group.integrations", &[Tab::AiChat, Tab::Accounts, Tab::Integrations]),
-    ("settings.group.system", &[Tab::Automations, Tab::Advanced, Tab::About]),
+    ("settings.group.system", &[Tab::Advanced, Tab::About]),
 ];
 
 /// The tab's icon (`assets/settings/<tab>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
 /// its icon-array key.
-const NAV_ICONS: [(Tab, &str, &[u8]); 13] = [
+const NAV_ICONS: [(Tab, &str, &[u8]); 8] = [
     (Tab::General, "settings:general", include_bytes!("../assets/settings/general.png")),
     (Tab::Appearance, "settings:appearance", include_bytes!("../assets/settings/appearance.png")),
-    (Tab::Music, "settings:music", include_bytes!("../assets/settings/music.png")),
     (Tab::Gaming, "settings:gaming", include_bytes!("../assets/settings/gaming.png")),
     (Tab::Widgets, "settings:widgets", include_bytes!("../assets/settings/widgets.png")),
     (Tab::Modules, "settings:modules", include_bytes!("../assets/settings/modules.png")),
     (Tab::Calendar, "settings:calendar", include_bytes!("../assets/settings/calendar.png")),
-    (Tab::AiChat, "settings:ai-chat", include_bytes!("../assets/settings/ai-chat.png")),
-    (Tab::Accounts, "settings:accounts", include_bytes!("../assets/settings/accounts.png")),
-    (Tab::Integrations, "settings:integrations", include_bytes!("../assets/settings/integrations.png")),
-    (Tab::Automations, "settings:automations", include_bytes!("../assets/settings/automations.png")),
     (Tab::Advanced, "settings:advanced", include_bytes!("../assets/settings/advanced.png")),
     (Tab::About, "settings:about", include_bytes!("../assets/settings/about.png")),
 ];
@@ -113,9 +88,6 @@ fn nav_key(tab: Tab) -> &'static str {
 
 /// The PNG behind a `settings:<tab>` icon key (decoded on the icon thread).
 pub fn nav_png(key: &str) -> Option<&'static [u8]> {
-    if key == DISCORD_ICON {
-        return Some(include_bytes!("../assets/settings/discord.png"));
-    }
     NAV_ICONS.iter().find(|i| i.1 == key).map(|i| i.2)
 }
 
@@ -124,15 +96,10 @@ fn nav_tint(tab: Tab) -> [f32; 4] {
     let (r, g, b) = match tab {
         Tab::General => (0x8E, 0x8E, 0x93),
         Tab::Appearance => (0x2C, 0x2C, 0x2E),
-        Tab::Music => (0xFA, 0x2D, 0x48),
         Tab::Gaming => (0x30, 0xB4, 0x50),
         Tab::Widgets => (0x0A, 0x84, 0xFF),
         Tab::Modules => (0xAF, 0x52, 0xDE),
         Tab::Calendar => (0xFF, 0x45, 0x3A),
-        Tab::AiChat => (0x1E, 0x9B, 0xD7),
-        Tab::Accounts => (0xFF, 0x9F, 0x0A),
-        Tab::Integrations => (0x30, 0xB0, 0x50),
-        Tab::Automations => (0xFF, 0x6B, 0x22),
         Tab::Advanced => (0x63, 0x66, 0x70),
         Tab::About => (0x5E, 0x9C, 0xF0),
     };
@@ -145,15 +112,10 @@ impl Tab {
         Some(match id {
             "general" => Tab::General,
             "appearance" => Tab::Appearance,
-            "music" | "musique" => Tab::Music,
             "gaming" | "jeu" => Tab::Gaming,
             "widgets" => Tab::Widgets,
             "modules" => Tab::Modules,
             "calendar" => Tab::Calendar,
-            "ai-chat" | "chat" => Tab::AiChat,
-            "accounts" => Tab::Accounts,
-            "integrations" => Tab::Integrations,
-            "automations" => Tab::Automations,
             "advanced" => Tab::Advanced,
             "about" | "report" => Tab::About,
             _ => return None,
@@ -164,17 +126,12 @@ impl Tab {
 pub fn tab_label(lang: Lang, tab: Tab) -> &'static str {
     let key = match tab {
         Tab::About => return native(lang, Text::About),
-        Tab::Music => return lucent_core::i18n::bi(lang, "Musique", "Music"),
         Tab::Gaming => return lucent_core::i18n::bi(lang, "Mode gaming", "Gaming"),
         Tab::General => "settings.tab.general",
         Tab::Appearance => "settings.tab.appearance",
         Tab::Widgets => "settings.tab.widgets",
         Tab::Modules => "settings.tab.modules",
         Tab::Calendar => "settings.tab.calendar",
-        Tab::AiChat => "settings.tab.aiChat",
-        Tab::Accounts => "settings.tab.accounts",
-        Tab::Integrations => "settings.tab.integrations",
-        Tab::Automations => "settings.tab.automations",
         Tab::Advanced => "settings.tab.advanced",
     };
     tr(lang, key)
@@ -192,8 +149,6 @@ enum Label {
     Raw(&'static str),
     /// « Clock {n} ».
     Clock(usize),
-    /// The Discord row (its own table, `discord_label`).
-    Discord,
     /// The per-screen bars section and its switch (`screens_text`).
     Screens,
     PerScreen,
@@ -213,7 +168,6 @@ impl Label {
             Label::Bi(fr, en) => lucent_core::i18n::bi(lang, fr, en).to_string(),
             Label::Raw(s) => s.to_string(),
             Label::Clock(n) => ui_fill(lang, "settings.clockN", &[("n", &(n + 1).to_string())]),
-            Label::Discord => discord_label(lang).to_string(),
             Label::Screens => screens_text(lang, 0).to_string(),
             Label::PerScreen => screens_text(lang, 1).to_string(),
             Label::TrayIconSize => tray_size_text(lang, 0).to_string(),
@@ -226,21 +180,7 @@ impl Label {
 /// Hidden icons panel size: 0 label, 1 small, 2 medium, 3 large.
 fn tray_size_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 4] = match lang {
-        Lang::Fr => ["Taille des icônes cachées", "Petit", "Moyen", "Grand"],
-        Lang::Es => ["Tamaño de iconos ocultos", "Pequeño", "Mediano", "Grande"],
-        Lang::De => ["Größe versteckter Symbole", "Klein", "Mittel", "Groß"],
-        Lang::Tr => ["Gizli simge boyutu", "Küçük", "Orta", "Büyük"],
-        Lang::Ar => ["حجم الأيقونات المخفية", "صغير", "متوسط", "كبير"],
-        Lang::Ja => ["隠れたアイコンのサイズ", "小", "中", "大"],
-        Lang::Pt => ["Tamanho dos ícones ocultos", "Pequeno", "Médio", "Grande"],
-        Lang::It => ["Dimensione icone nascoste", "Piccolo", "Medio", "Grande"],
-        Lang::Ru => ["Размер скрытых иконок", "Маленький", "Средний", "Большой"],
-        Lang::Uk => ["Розмір прихованих іконок", "Малий", "Середній", "Великий"],
-        Lang::Ko => ["숨겨진 아이콘 크기", "작게", "보통", "크게"],
         Lang::Zh => ["隐藏图标大小", "小", "中", "大"],
-        Lang::Nl => ["Grootte verborgen pictogrammen", "Klein", "Normaal", "Groot"],
-        Lang::Fa => ["اندازهٔ آیکون‌های مخفی", "کوچک", "متوسط", "بزرگ"],
-        Lang::Pl => ["Rozmiar ukrytych ikon", "Mały", "Średni", "Duży"],
         _ => ["Hidden icons size", "Small", "Medium", "Large"],
     };
     t[which]
@@ -249,22 +189,7 @@ fn tray_size_text(lang: Lang, which: usize) -> &'static str {
 /// Hidden icons card scale: 0 the switch « follows the bar », 1 the size slider, 2 the switch's hint.
 fn tray_flyout_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 3] = match lang {
-        Lang::Fr => ["La carte des icônes cachées suit la taille de la barre", "Taille de la carte des icônes cachées", "Désactivé : la carte garde sa propre taille quand vous redimensionnez la barre"],
-        Lang::Es => ["El panel de iconos ocultos sigue el tamaño de la barra", "Tamaño del panel de iconos ocultos", "Desactivado: el panel mantiene su propio tamaño al cambiar el de la barra"],
-        Lang::De => ["Bereich versteckter Symbole folgt der Leistengröße", "Größe des Bereichs versteckter Symbole", "Aus: Der Bereich behält seine eigene Größe, wenn du die Leiste änderst"],
-        Lang::Tr => ["Gizli simgeler paneli çubuk boyutunu izler", "Gizli simgeler paneli boyutu", "Kapalı: çubuğu yeniden boyutlandırdığınızda panel kendi boyutunu korur"],
-        Lang::Ar => ["لوحة الأيقونات المخفية تتبع حجم الشريط", "حجم لوحة الأيقونات المخفية", "عند الإيقاف: تحتفظ اللوحة بحجمها عند تغيير حجم الشريط"],
-        Lang::Ja => ["隠れたアイコンのパネルをバーのサイズに合わせる", "隠れたアイコンのパネルのサイズ", "オフ: バーのサイズを変えてもパネルは独自のサイズを保ちます"],
-        Lang::Pt => ["O painel de ícones ocultos segue o tamanho da barra", "Tamanho do painel de ícones ocultos", "Desligado: o painel mantém o próprio tamanho quando você redimensiona a barra"],
-        Lang::It => ["Il pannello delle icone nascoste segue la dimensione della barra", "Dimensione del pannello icone nascoste", "Disattivato: il pannello mantiene la propria dimensione quando ridimensioni la barra"],
-        Lang::Ru => ["Окно скрытых иконок меняется вместе с панелью", "Размер окна скрытых иконок", "Выкл.: окно сохраняет свой размер при изменении размера панели"],
-        Lang::Uk => ["Вікно прихованих іконок змінюється разом із панеллю", "Розмір вікна прихованих іконок", "Вимк.: вікно зберігає свій розмір під час зміни розміру панелі"],
-        Lang::Ko => ["숨겨진 아이콘 창이 바 크기를 따름", "숨겨진 아이콘 창 크기", "끄면: 바 크기를 바꿔도 창은 자체 크기를 유지합니다"],
         Lang::Zh => ["隐藏图标弹窗跟随任务栏大小", "隐藏图标弹窗大小", "关闭后，调整任务栏大小时弹窗保持自己的大小"],
-        Lang::Nl => ["Paneel verborgen pictogrammen volgt de balkgrootte", "Grootte paneel verborgen pictogrammen", "Uit: het paneel houdt zijn eigen grootte als je de balk aanpast"],
-        Lang::Fa => ["پنل آیکون‌های مخفی از اندازهٔ نوار پیروی می‌کند", "اندازهٔ پنل آیکون‌های مخفی", "خاموش: پنل هنگام تغییر اندازهٔ نوار، اندازهٔ خود را حفظ می‌کند"],
-        Lang::Pl => ["Panel ukrytych ikon dopasowuje się do rozmiaru paska", "Rozmiar panelu ukrytych ikon", "Wył.: panel zachowuje własny rozmiar przy zmianie rozmiaru paska"],
-        Lang::He => ["חלונית הסמלים המוסתרים עוקבת אחר גודל הסרגל", "גודל חלונית הסמלים המוסתרים", "כבוי: החלונית שומרת על גודלה כשמשנים את גודל הסרגל"],
         _ => ["Hidden icons card follows the bar size", "Hidden icons card size", "Off: the card keeps its own size when you resize the bar"],
     };
     t[which]
@@ -273,49 +198,12 @@ fn tray_flyout_text(lang: Lang, which: usize) -> &'static str {
 /// Per-screen bars: 0 the section, 1 the switch, 2 « All bars », 3 « Screen » (followed by its number).
 fn screens_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 4] = match lang {
-        Lang::Fr => ["Barres par écran", "Une barre différente sur chaque écran", "Toutes les barres", "Écran"],
-        Lang::Es => ["Barras por pantalla", "Una barra distinta en cada pantalla", "Todas las barras", "Pantalla"],
-        Lang::De => ["Leisten je Bildschirm", "Eine eigene Leiste auf jedem Bildschirm", "Alle Leisten", "Bildschirm"],
-        Lang::Tr => ["Ekran başına çubuklar", "Her ekranda farklı bir çubuk", "Tüm çubuklar", "Ekran"],
-        Lang::Ar => ["شريط لكل شاشة", "شريط مختلف على كل شاشة", "كل الأشرطة", "الشاشة"],
-        Lang::Ja => ["画面ごとのバー", "画面ごとに別のバー", "すべてのバー", "画面"],
-        Lang::Pt => ["Barras por ecrã", "Uma barra diferente em cada ecrã", "Todas as barras", "Ecrã"],
-        Lang::It => ["Barre per schermo", "Una barra diversa su ogni schermo", "Tutte le barre", "Schermo"],
-        Lang::Ru => ["Панели по экранам", "Своя панель на каждом экране", "Все панели", "Экран"],
-        Lang::Uk => ["Панелі за екранами", "Окрема панель на кожному екрані", "Усі панелі", "Екран"],
-        Lang::Ko => ["화면별 바", "화면마다 다른 바", "모든 바", "화면"],
         Lang::Zh => ["每个屏幕的栏", "每个屏幕使用不同的栏", "所有栏", "屏幕"],
-        Lang::Nl => ["Balken per scherm", "Een andere balk op elk scherm", "Alle balken", "Scherm"],
-        Lang::Fa => ["نوار برای هر صفحه", "نواری متفاوت روی هر صفحه", "همهٔ نوارها", "صفحه"],
-        Lang::Pl => ["Paski na ekran", "Inny pasek na każdym ekranie", "Wszystkie paski", "Ekran"],
-        Lang::He => ["סרגל לכל מסך", "סרגל אחר בכל מסך", "כל הסרגלים", "מסך"],
         _ => ["Bars per screen", "A different bar on each screen", "All bars", "Screen"],
     };
     t[which]
 }
 
-/// « Discord · every wallpaper from the video » in each language.
-fn discord_label(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Fr => "Discord · tous les fonds d'écran de la vidéo",
-        Lang::En => "Discord · every wallpaper from the video",
-        Lang::Es => "Discord · todos los fondos de pantalla del vídeo",
-        Lang::De => "Discord · alle Hintergrundbilder aus dem Video",
-        Lang::Tr => "Discord · videodaki tüm duvar kâğıtları",
-        Lang::Ar => "ديسكورد · كل خلفيات الشاشة من الفيديو",
-        Lang::Ja => "Discord · 動画に登場したすべての壁紙",
-        Lang::Pt => "Discord · todos os papéis de parede do vídeo",
-        Lang::It => "Discord · tutti gli sfondi del video",
-        Lang::Ru => "Discord · все обои из видео",
-        Lang::Uk => "Discord · усі шпалери з відео",
-        Lang::Ko => "Discord · 영상 속 모든 배경화면",
-        Lang::Zh => "Discord · 视频中的所有壁纸",
-        Lang::Nl => "Discord · alle achtergronden uit de video",
-        Lang::Fa => "دیسکورد · همهٔ تصاویر پس‌زمینهٔ ویدیو",
-        Lang::Pl => "Discord · wszystkie tapety z filmu",
-        Lang::He => "Discord · כל הרקעים מהסרטון",
-    }
-}
 
 type GetB = fn(&Settings) -> bool;
 type SetB = fn(&mut Settings, bool);
@@ -342,8 +230,6 @@ enum Cmd {
     Wizard,
     Restore,
     Quit,
-    ResetHistory,
-    Url(&'static str),
     DataFolder,
     ExportLayout,
     ImportLayout,
@@ -352,8 +238,6 @@ enum Cmd {
     ResetStartImage,
     /// Delete a stored secret.
     Forget(&'static str),
-    /// Open the provider's official CLI sign-in (`accounts::start_login`).
-    SignIn(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -361,18 +245,11 @@ enum Custom {
     Modules,
     Recipes,
     Weather,
-    Prayer,
-    Update,
-    Diagnostics,
     Launcher,
     /// « All bars · Screen 1 · Screen 2 »: which bar Appearance edits.
     Screens,
     /// Continuous pixel slider for Hidden Icons size (opens the live flyout on the dock).
     TraySize,
-    /// Settings › AI Chat: each AI of the chat, its state and its one action.
-    AiAccounts,
-    /// Settings › AI Chat: Ollama and its models.
-    LocalAi,
 }
 
 #[derive(Clone, Copy)]
@@ -386,8 +263,6 @@ enum Ctl {
     /// A DPAPI secret by name.
     Secret(&'static str),
     Actions(&'static [(Label, Cmd)]),
-    /// An automation: its switch and « Test ».
-    Rule(&'static str, GetB, SetB),
     Info(InfoFn, Option<(Label, Cmd)>),
     Custom(Custom),
 }
@@ -428,34 +303,13 @@ fn table() -> &'static Table {
     T.get_or_init(build)
 }
 
-/// The row that configures a provider widget: the account's secret row when it has one (Accounts), else its field
-/// or section (Integrations, Calendar). None for an id the table does not know.
+/// The row that configures a provider widget: its secret row when it has one (Calendar), else its field
+/// (Weather). None for an id the table does not know.
 pub fn setup_row(provider: &str) -> Option<usize> {
     // (secret name, or label / section marker)
     let (secret, mark): (&str, &str) = match provider {
-        "claude" => ("claude_session_key", ""),
-        "chatgpt" => ("chatgpt_access_token", ""),
-        "gemini" => ("gemini_oauth_token", ""),
-        "grok" => ("xai_management_key", ""),
-        "deepseek" => ("deepseek_api_key", ""),
-        "glm" => ("glm_api_key", ""),
-        "stripe" => ("stripe_api_key", ""),
-        "polar" => ("polar_access_token", ""),
-        "dodo" => ("dodo_api_key", ""),
-        "datafast" => ("datafast_api_key", ""),
-        "gmail" => ("gmail_oauth_token", ""),
-        "x" => ("x_bearer_token", ""),
-        "youtube" => ("youtube_api_key", ""),
-        "instagram" => ("instagram_access_token", ""),
-        "github" => ("github_token", ""),
         "calendar" => ("ics_urls", ""),
-        "antigravity" => ("", "Antigravity"),
-        "ai-chat" => ("", "aichat.cloud"),
-        "tiktok" => ("", "settings.tiktokHandle"),
-        "leetcode" => ("", "settings.leetcodeUser"),
-        "api_counter" => ("", "settings.endpointUrl"),
         "weather" => ("", "weather.searchCity"),
-        "prayer" => ("", "prayer.name"),
         _ => return None,
     };
     let t = table();
@@ -468,112 +322,11 @@ pub fn setup_row(provider: &str) -> Option<usize> {
         if let Some(i) = t.rows.iter().position(|r| matches!(r.label, Label::Key(k) if k == mark)) {
             return Some(i);
         }
-        // A section title (Antigravity's sign-in row, the Prayer block): its first row.
+        // A section title: its first row.
         let sec = t.secs.iter().position(|s| matches!(s.title, Label::Key(k) if k == mark) || matches!(s.title, Label::Raw(n) if n == mark))?;
         return t.rows.iter().position(|r| r.sec == sec);
     }
     None
-}
-
-/// Settings › AI Chat: the pages where Gemini and OpenRouter hand out free keys.
-pub(crate) const GEMINI_KEY_URL: &str = "https://aistudio.google.com/apikey";
-pub(crate) const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/keys";
-/// One AI's line in Settings › AI Chat.
-const AI_ROW: f32 = 46.0;
-/// The line above them that says where the order comes from.
-const AI_NOTE: f32 = 26.0;
-
-/// The lines of the local-models block, from the `local-ai` status. Pure.
-#[derive(Clone, Debug, PartialEq)]
-enum LocalItem {
-    Status,
-    Job,
-    /// What the scan found on this PC, and how to read the colours.
-    Pc,
-    Head(&'static str),
-    Model(String, u64),
-    Suggest(usize),
-    Custom,
-}
-
-impl LocalItem {
-    fn h(&self) -> f32 {
-        match self {
-            LocalItem::Status => 40.0,
-            LocalItem::Job => 38.0,
-            LocalItem::Pc => 46.0,
-            LocalItem::Head(_) => 30.0,
-            LocalItem::Model(..) | LocalItem::Suggest(_) => 42.0,
-            LocalItem::Custom => FIELD_H + 12.0,
-        }
-    }
-}
-
-fn local_items(v: &serde_json::Value) -> Vec<LocalItem> {
-    use lucent_core::providers::local_ai::SUGGESTED;
-    let mut out = vec![LocalItem::Status];
-    let job = &v["job"];
-    if job["running"].as_bool() == Some(true) || job["error"].is_string() {
-        out.push(LocalItem::Job);
-    }
-    if v["pc"].is_object() {
-        out.push(LocalItem::Pc);
-    }
-    // Before Ollama runs the suggestions still show, coloured: what this PC can run is worth knowing before installing.
-    let running = v["running"].as_bool() == Some(true);
-    if !running && !v["pc"].is_object() {
-        return out;
-    }
-    let models: Vec<(String, u64)> = v["models"].as_array().into_iter().flatten().filter_map(|m| Some((m["name"].as_str()?.to_string(), m["size"].as_u64().unwrap_or(0)))).collect();
-    if !models.is_empty() {
-        out.push(LocalItem::Head("local.installed"));
-        out.extend(models.iter().map(|(n, s)| LocalItem::Model(n.clone(), *s)));
-    }
-    out.push(LocalItem::Head(if running { "local.suggested" } else { "local.canRun" }));
-    // `gemma3:1b` is listed by Ollama as `gemma3:1b`; a bare name means `:latest`.
-    out.extend((0..SUGGESTED.len()).filter(|&i| !models.iter().any(|(n, _)| n == SUGGESTED[i].0)).map(LocalItem::Suggest));
-    if running {
-        out.push(LocalItem::Custom);
-    }
-    out
-}
-
-/// A model's verdict on this PC, from the `speed` of `local-ai`: text and colour.
-fn verdict(lang: Lang, v: &serde_json::Value, name: &str) -> Option<(String, Rgba)> {
-    use crate::widgets::ui::{AMBER, GREEN, RED};
-    let s = &v["speed"][name];
-    let tps = s["tps"].as_f64()?;
-    let n = format::decimal(lang, tps, if tps < 10.0 { 1 } else { 0 });
-    Some(match s["fit"].as_str()? {
-        "too-big" => (tr(lang, "local.tooBig").to_string(), RED),
-        _ if tps < 3.0 => (ui_fill(lang, "local.tooSlow", &[("n", &n)]), RED),
-        _ if tps < 10.0 => (ui_fill(lang, "local.slow", &[("n", &n)]), AMBER),
-        _ => (ui_fill(lang, "local.fast", &[("n", &n)]), GREEN),
-    })
-}
-
-/// One model line of Settings › AI Chat: colour dot, name, `sub` below, the verdict and a button at the end. True
-/// when the button was clicked.
-fn model_row(ui: &mut Ui, r: [f32; 4], cy: f32, name: &str, sub: &str, verdict: Option<(String, Rgba)>, button: Option<&str>) -> bool {
-    let t = ui.t().clone();
-    let aw = button.map_or(0.0, |b| ui.measure(b, 12.0, 600) + 16.0);
-    let vw = verdict.as_ref().map_or(0.0, |(v, _)| ui.measure(v, 11.5, 600) + 12.0);
-    let tw = (r[2] - 16.0 - aw - vw - 12.0).max(0.0);
-    if let Some((_, c)) = &verdict {
-        ui.quad(Quad::new(ui.at(r, 0.0, 8.0), cy - 11.0, 8.0, 8.0, *c).radius(4.0));
-    }
-    ui.label(name, 12.5, 600, ui.at(r, 16.0, tw), tw, cy - 7.0, Align::Start, t.text);
-    ui.label(sub, 11.5, 400, ui.at(r, 16.0, tw), tw, cy + 9.0, Align::Start, t.muted);
-    if let Some((text, c)) = &verdict {
-        let w = vw - 12.0;
-        ui.label(text, 11.5, 600, ui.at(r, r[2] - aw - 12.0 - w, w), w, cy, Align::End, *c);
-    }
-    button.is_some_and(|b| ui.pill_button(ui.at(r, r[2] - aw, aw), cy, b, 12.0, false).1)
-}
-
-/// Bytes as « 806 MB » / « 2.5 GB » in the reader's decimal mark.
-fn size_text(lang: Lang, bytes: f64) -> String {
-    if bytes >= 1e9 { format!("{} GB", format::decimal(lang, bytes / 1e9, 1)) } else { format!("{} MB", format::decimal(lang, bytes / 1e6, 0)) }
 }
 
 /// The tab a row of the table lives on.
@@ -682,29 +435,13 @@ fn pct(lang: Lang, v: f64) -> String {
     format::percent(lang, v * 100.0)
 }
 
-const LANG_CODES: [&str; 17] = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "uk", "ko", "zh", "nl", "fa", "pl", "he"];
+const LANG_CODES: [&str; 2] = ["en", "zh"];
 
-/// Each language in its own name (`LANGUAGES` in translations.ts).
+/// Each language in its own name.
 fn lang_name(code: &str) -> &'static str {
     match code {
-        "fr" => "Français",
-        "en" => "English",
-        "es" => "Español",
-        "de" => "Deutsch",
-        "tr" => "Türkçe",
-        "ar" => "العربية",
-        "ja" => "日本語",
-        "pt" => "Português",
-        "it" => "Italiano",
-        "ru" => "Русский",
-        "uk" => "Українська",
-        "ko" => "한국어",
         "zh" => "简体中文",
-        "nl" => "Nederlands",
-        "fa" => "فارسی",
-        "pl" => "Polski",
-        "he" => "עברית",
-        _ => "",
+        _ => "English",
     }
 }
 
@@ -803,121 +540,6 @@ fn tint_dot(v: &str) -> Rgba {
 }
 
 /// JAKIM e-Solat zones by state (« SGR01 » + its districts), checked against e-Solat on 2026-12-12.
-const JAKIM_STATES: &[&str] = &["JHR", "KDH", "KTN", "MLK", "NGS", "PHG", "PLS", "PNG", "PRK", "SBH", "SGR", "SWK", "TRG", "WLY"];
-const JAKIM_JHR: &[&str] = &["JHR01", "JHR02", "JHR03", "JHR04"];
-const JAKIM_KDH: &[&str] = &["KDH01", "KDH02", "KDH03", "KDH04", "KDH05", "KDH06", "KDH07"];
-const JAKIM_KTN: &[&str] = &["KTN01", "KTN02"];
-const JAKIM_MLK: &[&str] = &["MLK01"];
-const JAKIM_NGS: &[&str] = &["NGS01", "NGS02", "NGS03"];
-const JAKIM_PHG: &[&str] = &["PHG01", "PHG02", "PHG03", "PHG04", "PHG05", "PHG06", "PHG07"];
-const JAKIM_PLS: &[&str] = &["PLS01"];
-const JAKIM_PNG: &[&str] = &["PNG01"];
-const JAKIM_PRK: &[&str] = &["PRK01", "PRK02", "PRK03", "PRK04", "PRK05", "PRK06", "PRK07"];
-const JAKIM_SBH: &[&str] = &["SBH01", "SBH02", "SBH03", "SBH04", "SBH05", "SBH06", "SBH07", "SBH08", "SBH09"];
-const JAKIM_SGR: &[&str] = &["SGR01", "SGR02", "SGR03"];
-const JAKIM_SWK: &[&str] = &["SWK01", "SWK02", "SWK03", "SWK04", "SWK05", "SWK06", "SWK07", "SWK08", "SWK09"];
-const JAKIM_TRG: &[&str] = &["TRG01", "TRG02", "TRG03", "TRG04"];
-const JAKIM_WLY: &[&str] = &["WLY01", "WLY02"];
-
-fn jakim_state_name(code: &str) -> &'static str {
-    match code {
-        "JHR" => "Johor",
-        "KDH" => "Kedah",
-        "KTN" => "Kelantan",
-        "MLK" => "Melaka",
-        "NGS" => "Negeri Sembilan",
-        "PHG" => "Pahang",
-        "PLS" => "Perlis",
-        "PNG" => "Pulau Pinang",
-        "PRK" => "Perak",
-        "SBH" => "Sabah",
-        "SGR" => "Selangor",
-        "SWK" => "Sarawak",
-        "TRG" => "Terengganu",
-        "WLY" => "Wilayah Persekutuan",
-        _ => "",
-    }
-}
-
-/// « SGR01 · Gombak, Petaling… »: the zone code and its districts.
-fn jakim_zone_name(code: &str) -> &'static str {
-    match code {
-        "JHR01" => "JHR01 · Pulau Aur, Pemanggil",
-        "JHR02" => "JHR02 · Johor Bahru, Kota Tinggi, Mersing, Kulai",
-        "JHR03" => "JHR03 · Kluang, Pontian",
-        "JHR04" => "JHR04 · Batu Pahat, Muar, Segamat, Tangkak",
-        "KDH01" => "KDH01 · Kota Setar, Kubang Pasu, Pokok Sena",
-        "KDH02" => "KDH02 · Kuala Muda, Yan, Pendang",
-        "KDH03" => "KDH03 · Padang Terap, Sik",
-        "KDH04" => "KDH04 · Baling",
-        "KDH05" => "KDH05 · Bandar Baharu, Kulim",
-        "KDH06" => "KDH06 · Langkawi",
-        "KDH07" => "KDH07 · Puncak Gunung Jerai",
-        "KTN01" => "KTN01 · Kota Bharu, Bachok, Machang, Pasir Mas, Tumpat, Kuala Krai",
-        "KTN02" => "KTN02 · Gua Musang, Jeli, Lojing",
-        "MLK01" => "MLK01 · Melaka",
-        "NGS01" => "NGS01 · Tampin, Jempol",
-        "NGS02" => "NGS02 · Jelebu, Kuala Pilah, Rembau",
-        "NGS03" => "NGS03 · Port Dickson, Seremban",
-        "PHG01" => "PHG01 · Pulau Tioman",
-        "PHG02" => "PHG02 · Kuantan, Pekan, Muadzam Shah",
-        "PHG03" => "PHG03 · Jerantut, Temerloh, Maran, Bera",
-        "PHG04" => "PHG04 · Bentong, Lipis, Raub",
-        "PHG05" => "PHG05 · Genting Sempah, Janda Baik, Bukit Tinggi",
-        "PHG06" => "PHG06 · Cameron Highlands, Genting Highlands, Bukit Fraser",
-        "PHG07" => "PHG07 · Rompin",
-        "PLS01" => "PLS01 · Kangar, Padang Besar, Arau",
-        "PNG01" => "PNG01 · Pulau Pinang",
-        "PRK01" => "PRK01 · Tapah, Slim River, Tanjung Malim",
-        "PRK02" => "PRK02 · Kuala Kangsar, Sg. Siput, Ipoh, Batu Gajah, Kampar",
-        "PRK03" => "PRK03 · Lenggong, Pengkalan Hulu, Grik",
-        "PRK04" => "PRK04 · Temengor, Belum",
-        "PRK05" => "PRK05 · Teluk Intan, Bagan Datuk, Seri Iskandar, Lumut, Sitiawan",
-        "PRK06" => "PRK06 · Selama, Taiping, Bagan Serai, Parit Buntar",
-        "PRK07" => "PRK07 · Bukit Larut",
-        "SBH01" => "SBH01 · Sandakan (Timur), Sukau",
-        "SBH02" => "SBH02 · Beluran, Telupid, Sandakan (Barat)",
-        "SBH03" => "SBH03 · Lahad Datu, Kunak, Semporna, Tawau (Timur)",
-        "SBH04" => "SBH04 · Tawau, Balong, Merotai, Kalabakan",
-        "SBH05" => "SBH05 · Kudat, Kota Marudu, Pitas, Pulau Banggi",
-        "SBH06" => "SBH06 · Gunung Kinabalu",
-        "SBH07" => "SBH07 · Kota Kinabalu, Ranau, Kota Belud, Tuaran, Papar",
-        "SBH08" => "SBH08 · Keningau, Tambunan, Nabawan, Pensiangan",
-        "SBH09" => "SBH09 · Beaufort, Kuala Penyu, Sipitang, Tenom",
-        "SGR01" => "SGR01 · Gombak, Petaling, Sepang, Hulu Langat, Hulu Selangor, Shah Alam",
-        "SGR02" => "SGR02 · Kuala Selangor, Sabak Bernam",
-        "SGR03" => "SGR03 · Klang, Kuala Langat",
-        "SWK01" => "SWK01 · Limbang, Lawas, Sundar, Trusan",
-        "SWK02" => "SWK02 · Miri, Niah, Bekenu, Sibuti, Marudi",
-        "SWK03" => "SWK03 · Bintulu, Belaga, Tatau, Sebauh",
-        "SWK04" => "SWK04 · Sibu, Mukah, Dalat, Song, Kanowit, Kapit",
-        "SWK05" => "SWK05 · Sarikei, Matu, Julau, Daro, Bintangor",
-        "SWK06" => "SWK06 · Sri Aman, Lubok Antu, Betong, Saratok",
-        "SWK07" => "SWK07 · Serian, Simunjan, Samarahan, Sebuyau",
-        "SWK08" => "SWK08 · Kuching, Bau, Lundu, Sematan",
-        "SWK09" => "SWK09 · Kampung Patarikan",
-        "TRG01" => "TRG01 · Kuala Terengganu, Marang, Kuala Nerus",
-        "TRG02" => "TRG02 · Besut, Setiu",
-        "TRG03" => "TRG03 · Hulu Terengganu",
-        "TRG04" => "TRG04 · Dungun, Kemaman",
-        "WLY01" => "WLY01 · Kuala Lumpur, Putrajaya",
-        "WLY02" => "WLY02 · Labuan",
-        _ => "",
-    }
-}
-
-/// Aladhan methods offered for a city (`PRAYER_METHODS`).
-fn method_name(id: &str) -> &'static str {
-    match id {
-        "3" => "MWL",
-        "12" => "UOIF (France)",
-        "2" => "ISNA",
-        "4" => "Umm al-Qura",
-        "17" => "JAKIM (Malaysia)",
-        _ => "",
-    }
-}
-
 fn clock_label<const N: usize>(s: &Settings) -> String {
     s.world_clocks.get(N).map(|c| c.label.clone()).unwrap_or_default()
 }
@@ -940,41 +562,6 @@ fn set_clock_label<const N: usize>(s: &mut Settings, v: &str) {
 fn set_clock_zone<const N: usize>(s: &mut Settings, v: &str) {
     clock_mut::<N>(s).time_zone = v.trim().into();
 }
-
-type Account = (&'static str, &'static [(&'static str, &'static str)], Option<&'static str>);
-
-/// `AI_ACCOUNTS` / `OTHER_ACCOUNTS`: name, (secret, label) fields, note.
-const AI_ACCOUNTS: [Account; 7] = [
-    ("Claude", &[("claude_session_key", "account.claude.session"), ("claude_oauth_token", "account.claude.oauth")], Some("account.claude.note")),
-    ("ChatGPT", &[("chatgpt_access_token", "account.chatgpt.token"), ("chatgpt_account_id", "account.chatgpt.account")], Some("account.chatgpt.note")),
-    ("Gemini", &[("gemini_api_key", "account.gemini.chatKey"), ("gemini_oauth_token", "account.gemini.token"), ("gemini_project_id", "account.gemini.project")], None),
-    ("Antigravity", &[], Some("account.antigravity.note")),
-    ("Grok (xAI)", &[("xai_management_key", "account.grok.key"), ("xai_team_id", "account.grok.team")], None),
-    ("DeepSeek", &[("openrouter_api_key", "account.deepseek.openrouter"), ("deepseek_api_key", "account.apiKey")], None),
-    ("GLM (Z.ai)", &[("glm_api_key", "account.glm.key")], None),
-];
-/// « Sign in with … » for the AI accounts whose official CLI can sign in (`accounts::AI_PROVIDERS`).
-fn sign_in_button(section: &str) -> Option<&'static [(Label, Cmd)]> {
-    Some(match section {
-        "Claude" => &[(Label::Key("account.signIn.claude"), Cmd::SignIn("claude"))],
-        "ChatGPT" => &[(Label::Key("account.signIn.chatgpt"), Cmd::SignIn("chatgpt"))],
-        "Gemini" => &[(Label::Key("account.signIn.gemini"), Cmd::SignIn("gemini"))],
-        "Antigravity" => &[(Label::Key("account.signIn.antigravity"), Cmd::SignIn("antigravity"))],
-        _ => return None,
-    })
-}
-
-const OTHER_ACCOUNTS: [Account; 9] = [
-    ("Stripe", &[("stripe_api_key", "account.stripe.key")], None),
-    ("Polar", &[("polar_access_token", "account.polar.token")], None),
-    ("Dodo Payments", &[("dodo_api_key", "account.apiKey")], None),
-    ("DataFast", &[("datafast_api_key", "account.datafast.key")], None),
-    ("Gmail", &[("gmail_oauth_token", "account.gmail.oauth"), ("gmail_app_password", "account.gmail.appPassword")], None),
-    ("X", &[("x_bearer_token", "account.x.token")], None),
-    ("YouTube", &[("youtube_api_key", "account.youtube.key")], None),
-    ("Instagram", &[("instagram_access_token", "account.instagram.token")], None),
-    ("GitHub", &[("github_token", "account.github.token")], None),
-];
 
 /// A starter recipe (`STARTER_RECIPES` in recipes.ts): look + layout in one click.
 pub struct Recipe {
@@ -1015,8 +602,6 @@ pub const RECIPES: [Recipe; 3] = [
             ("search", "2x1"),
             ("apps", "auto"),
             ("desktops", "2x1"),
-            ("github", "3x1"),
-            ("claude", "2x1"),
             ("cpu", "1x1"),
             ("gpu", "1x1"),
             ("ram", "1x1"),
@@ -1035,7 +620,7 @@ pub const RECIPES: [Recipe; 3] = [
         bulge: Some(false),
         auto_hide: false,
         // No « Réseau » tile: live network speed is not a taskbar's job (Settings › Modules adds it back).
-        layout: &[("search", "2x1"), ("apps", "auto"), ("media", "2x1"), ("hidden-tray", "auto"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
+        layout: &[("search", "2x1"), ("apps", "auto"), ("hidden-tray", "auto"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
     },
 ];
 
@@ -1208,7 +793,6 @@ fn build() -> Table {
         ),
     );
     b.row(K("settings.adaptiveKeepStretched"), Some("settings.adaptiveKeepStretchedHint"), toggle!(adaptive_keep_stretched)).show = |s| s.adaptive_bar;
-    b.row(K("settings.hideIdleMedia"), Some("settings.hideIdleMediaHint"), toggle!(hide_idle_media));
     b.row(K("settings.autoBalanceSearch"), Some("settings.autoBalanceSearchHint"), toggle!(auto_balance_search));
     b.row(K("settings.adaptiveSplitStretch"), Some("settings.adaptiveSplitStretchHint"), toggle!(adaptive_split_stretch)).show = |s| s.adaptive_bar;
     b.row(K("settings.dockOffset"), Some("settings.dockOffsetHint"), Ctl::Slider { get: |s| s.dock_offset.min(48.0), set: |s, v| s.dock_offset = v, min: 0.0, max: 48.0, step: 1.0, fmt: px });
@@ -1408,29 +992,6 @@ fn build() -> Table {
     );
 
     // ------------------------------------------------ Widgets
-    // ------------------------------------------------ Music
-    b.tab = Tab::Music;
-    b.sec(K("settings.music"), None);
-    b.row(K("settings.soundWave"), None, toggle!(sound_wave));
-    b.row(K("settings.musicBulge"), None, Ctl::Slider { get: |s| s.music_bulge, set: |s, v| s.music_bulge = v, min: 0.2, max: 2.0, step: 0.05, fmt: |_, v| format!("{} %", (v * 100.0).round()) });
-    b.row(K("sysmenu.ambiance"), Some("settings.ambianceHintUi"), toggle!(music_ambiance));
-    b.row(K("settings.ambianceCover"), Some("settings.ambianceCoverHint"), toggle!(ambiance_cover));
-    b.row(K("settings.perMonitorMedia"), Some("settings.perMonitorMediaHint"), toggle!(per_monitor_media));
-    b.row(K("settings.showLyrics"), Some("settings.showLyricsHint"), toggle!(show_lyrics));
-    b.row(K("settings.lyricsGlassBridge"), None, toggle!(lyrics_glass_bridge)).show = |s| s.show_lyrics && s.lyrics_placement == "outside"
-        && !s.side() && !s.clear_mode && matches!(s.theme.as_str(), "liquid-glass" | "matte-glass");
-    b.row(
-        K("settings.lyricsPlacement"),
-        None,
-        seg(&["dock", "outside"], |s| s.lyrics_placement.clone(), |s, v| s.lyrics_placement = v.into(), |l, v| {
-            tr(l, if v == "dock" { "settings.lyricsInDock" } else { "settings.lyricsOutside" }).into()
-        }),
-    )
-    .show = |s| s.show_lyrics;
-    b.row(K("settings.lyricsBassLight"), None, toggle!(lyrics_bass_light)).show = |s| s.show_lyrics && s.lyrics_placement == "outside" && !s.side();
-    b.row(K("settings.accentControls"), None, toggle!(accent_controls));
-    b.row(K("settings.volumeStep"), None, Ctl::Slider { get: |s| s.volume_step, set: |s, v| s.volume_step = v, min: 1.0, max: 20.0, step: 1.0, fmt: |_, v| format!("{} %", v.round()) });
-
     // ------------------------------------------------ Gaming
     b.tab = Tab::Gaming;
     b.sec(K(LAUNCHER_KEY), None);
@@ -1447,7 +1008,7 @@ fn build() -> Table {
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
     b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
     b.row(K("settings.dynamicNotch"), Some("settings.dynamicNotchHint"), toggle!(dynamic_notch));
-    b.row(Label::Bi("Verrouiller l'encoche (seuls le cadenas et les boutons de musique restent cliquables)", "Lock the notch (only its padlock and music buttons stay clickable)"), None, toggle!(notch_locked)).show = |s| s.dynamic_notch;
+    b.row(Label::Bi("Verrouiller l'encoche (seul le cadenas reste cliquable)", "Lock the notch (only its padlock stays clickable)"), None, toggle!(notch_locked)).show = |s| s.dynamic_notch;
     b.row(Label::Bi("Encoche en verre dans les jeux", "Glass notch over games"), None, toggle!(notch_game_glass)).show = |s| s.dynamic_notch && matches!(s.theme.as_str(), "liquid-glass" | "matte-glass");
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
@@ -1455,11 +1016,7 @@ fn build() -> Table {
         Some("settings.appsMaxHint"),
         seg(&["0", "4", "6", "8", "10", "12"], |s| s.apps_max.to_string(), |s, v| s.apps_max = v.parse().unwrap_or(0), |l, v| if v == "0" { tr(l, "settings.appsMax.all").into() } else { v.into() }),
     );
-    b.row(
-        K("settings.appVolumeStep"),
-        Some("settings.appVolumeStepHint"),
-        seg(&["1", "2", "5"], |s| s.app_volume_step.to_string(), |s, v| s.app_volume_step = v.parse().unwrap_or(2), |l, v| format::percent(l, v.parse().unwrap_or(0.0))),
-    );
+    b.row(K("settings.volumeStep"), None, Ctl::Slider { get: |s| s.volume_step, set: |s, v| s.volume_step = v, min: 1.0, max: 20.0, step: 1.0, fmt: |_, v| format!("{} %", v.round()) });
     b.row(
         Label::TrayIconSize,
         None,
@@ -1501,40 +1058,6 @@ fn build() -> Table {
         None,
         seg(&["c", "f"], |s| (if s.providers.weather_fahrenheit { "f" } else { "c" }).into(), |s, v| s.providers.weather_fahrenheit = v == "f", |_, v| (if v == "f" { "°F" } else { "°C" }).into()),
     );
-    b.sec(K("prayer.name"), Some("prayer.setup"));
-    b.row(
-        Label::None,
-        None,
-        seg(&["mawaqit", "city"], |s| s.prayer.source.clone(), |s, v| s.prayer.source = v.into(), |l, v| tr(l, if v == "city" { "prayer.sourceCity" } else { "prayer.sourceMawaqit" }).into()),
-    );
-    b.row(Label::None, None, Ctl::Custom(Custom::Prayer));
-    b.row(K("prayer.method"), None, seg(&["3", "12", "2", "4", "17"], |s| s.prayer.method.to_string(), |s, v| s.prayer.method = v.parse().unwrap_or(3), |_, v| method_name(v).into())).show = |s| s.prayer.source == "city";
-    b.row(Label::Bi("Asr hanafite (plus tard)", "Hanafi Asr (later)"), None, toggle!(prayer.asr_hanafi)).show = |s| s.prayer.source == "city" && s.prayer.method != 17;
-    // JAKIM (Malaysia): the official zone, read from e-Solat; a state first, then its zones.
-    b.row(K("prayer.jakimZone"), Some("prayer.jakimZoneHint"), seg(JAKIM_STATES, |s| s.prayer.jakim_zone.get(..3).unwrap_or("").into(), |s, v| if !s.prayer.jakim_zone.starts_with(v) { s.prayer.jakim_zone = format!("{v}01") }, |_, v| jakim_state_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17;
-    b.row(Label::None, None, seg(JAKIM_JHR, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("JHR");
-    b.row(Label::None, None, seg(JAKIM_KDH, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("KDH");
-    b.row(Label::None, None, seg(JAKIM_KTN, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("KTN");
-    b.row(Label::None, None, seg(JAKIM_MLK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("MLK");
-    b.row(Label::None, None, seg(JAKIM_NGS, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("NGS");
-    b.row(Label::None, None, seg(JAKIM_PHG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PHG");
-    b.row(Label::None, None, seg(JAKIM_PLS, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PLS");
-    b.row(Label::None, None, seg(JAKIM_PNG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PNG");
-    b.row(Label::None, None, seg(JAKIM_PRK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PRK");
-    b.row(Label::None, None, seg(JAKIM_SBH, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SBH");
-    b.row(Label::None, None, seg(JAKIM_SGR, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SGR");
-    b.row(Label::None, None, seg(JAKIM_SWK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SWK");
-    b.row(Label::None, None, seg(JAKIM_TRG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("TRG");
-    b.row(Label::None, None, seg(JAKIM_WLY, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("WLY");
-    b.row(
-        K("prayer.reminder"),
-        None,
-        seg(&["0", "5", "10", "15"], |s| s.prayer.reminder_minutes.to_string(), |s, v| s.prayer.reminder_minutes = v.parse().unwrap_or(0), |l, v| {
-            if v == "0" { tr(l, "prayer.off").into() } else { ui_fill(l, "prayer.minutesShort", &[("minutes", v)]) }
-        }),
-    );
-    b.row(K("prayer.chime"), None, toggle!(prayer.chime));
-    b.row(K("prayer.native"), None, toggle!(prayer.native_toasts));
     b.sec(K("settings.worldClocks"), Some("settings.worldClocksDesc"));
     b.row(Clock(0), None, Ctl::Pair(Field { get: clock_label::<0>, set: set_clock_label::<0>, placeholder: "NYC" }, Field { get: clock_zone::<0>, set: set_clock_zone::<0>, placeholder: "America/New_York" }));
     b.row(Clock(1), None, Ctl::Pair(Field { get: clock_label::<1>, set: set_clock_label::<1>, placeholder: "LDN" }, Field { get: clock_zone::<1>, set: set_clock_zone::<1>, placeholder: "Europe/London" }));
@@ -1577,116 +1100,7 @@ fn build() -> Table {
     b.row(Label::None, None, Ctl::Info(calendar_status, Some((K("settings.removeFeeds"), Cmd::Forget("ics_urls")))));
     b.row(K("settings.simulationMode"), None, toggle!(simulation));
 
-    // ------------------------------------------------ AI Chat
-    b.tab = Tab::AiChat;
-    b.sec(K("aichat.cloud"), Some("aichat.cloudDesc"));
-    b.row(Label::None, None, Ctl::Custom(Custom::AiAccounts));
-    b.sec(K("aichat.keys"), None);
-    b.row(K("account.gemini.chatKey"), None, Ctl::Secret("gemini_api_key"));
-    b.row(K("account.deepseek.openrouter"), None, Ctl::Secret("openrouter_api_key"));
-    b.sec(K("local.title"), Some("local.desc"));
-    b.row(Label::None, None, Ctl::Custom(Custom::LocalAi));
-
-    // ------------------------------------------------ Accounts & keys
-    b.tab = Tab::Accounts;
-    b.sec(K("settings.aiLimits"), Some("settings.keysNotice"));
-    b.row(K("settings.localCli"), Some("settings.localCliHint"), toggle!(providers.use_local_cli_credentials));
-    for (name, fields, note) in AI_ACCOUNTS {
-        b.sec(Raw(name), note);
-        if let Some(button) = sign_in_button(name) {
-            b.row(Label::None, None, Ctl::Actions(button));
-        }
-        for (secret, label) in fields {
-            b.row(K(label), None, Ctl::Secret(secret));
-        }
-    }
-    b.sec(K("settings.otherAccounts"), None);
-    for (name, fields, note) in OTHER_ACCOUNTS {
-        b.sec(Raw(name), note);
-        for (secret, label) in fields {
-            b.row(K(label), None, Ctl::Secret(secret));
-        }
-    }
-
-    // ------------------------------------------------ Integrations
-    b.tab = Tab::Integrations;
-    b.sec(K("settings.handles"), None);
-    b.row(K("settings.leetcodeUser"), None, text!("username", providers.leetcode_username));
-    b.row(K("settings.githubUser"), Some("settings.githubUserHint"), text!("octocat", providers.github_username));
-    b.row(K("settings.xHandle"), None, text!("@handle", providers.x_username));
-    b.row(K("settings.youtubeChannel"), Some("settings.youtubeChannelHint"), text!("UC… / @handle", providers.youtube_channel_id));
-    b.row(K("settings.instagramId"), Some("settings.instagramIdHint"), text!("1784…", providers.instagram_user_id));
-    b.row(K("settings.tiktokHandle"), Some("settings.tiktokHandleHint"), text!("@handle", providers.tiktok_username));
-    b.row(K("settings.gmailAddress"), Some("settings.gmailAddressHint"), text!("you@gmail.com", providers.gmail_address));
-    b.sec(K("settings.apiCounter"), Some("settings.apiCounterDesc"));
-    b.row(K("settings.endpointUrl"), None, text!("https://…", providers.api_counter_url));
-    b.row(K("settings.jsonPath"), None, text!("data.count", providers.api_counter_json_path));
-    b.row(K("settings.label"), None, text!("Signups", providers.api_counter_label));
-    b.row(K("settings.bearerToken"), None, Ctl::Secret("api_counter_token"));
-    b.sec(K("settings.goals"), None);
-    b.row(K("settings.revenueGoal"), Some("settings.revenueGoalHint"), Ctl::Text(number!("0", 0, 1.0e12, f64, providers.revenue_goal)));
-    b.row(K("settings.deepseekBudget"), Some("settings.deepseekBudgetHint"), Ctl::Text(number!("0", 0, 1.0e9, f64, providers.deepseek_budget)));
-    b.row(K("settings.grokBudget"), None, Ctl::Text(number!("0", 0, 1.0e9, f64, providers.grok_budget)));
-
-    // ------------------------------------------------ Automations & shortcuts
-    b.tab = Tab::Automations;
-    b.sec(K("settings.rule1"), Some("settings.rule1Desc"));
-    b.row(K("common.enabled"), None, Ctl::Rule("preMeetingPause", |s| s.automations.pre_meeting_pause.enabled, |s, v| s.automations.pre_meeting_pause.enabled = v));
-    b.row(K("settings.minutesBefore"), None, Ctl::Text(number!("2", 0, 120, u32, automations.pre_meeting_pause.minutes)));
-    b.sec(K("media.playing"), None);
-    b.row(K("settings.trackToast"), None, toggle!(automations.track_toast));
-    b.sec(K("settings.aiQuotaRestored"), None);
-    b.row(K("common.enabled"), None, toggle!(automations.ai_reset.enabled));
-    b.row(K("settings.aiQuotaSound"), None, toggle!(automations.ai_reset.sound));
-    b.row(Raw("Claude"), None, toggle!(automations.ai_reset.claude));
-    b.row(Raw("ChatGPT"), None, toggle!(automations.ai_reset.chatgpt));
-    b.row(Raw("Gemini"), None, toggle!(automations.ai_reset.gemini));
-    b.row(Raw("Antigravity"), None, toggle!(automations.ai_reset.antigravity));
-    b.row(Raw("GLM (Z.ai)"), None, toggle!(automations.ai_reset.glm));
-    b.sec(K("settings.rule2"), Some("settings.rule2Desc"));
-    b.row(K("common.enabled"), None, Ctl::Rule("aiLimitWarning", |s| s.automations.ai_limit_warning.enabled, |s, v| s.automations.ai_limit_warning.enabled = v));
-    b.row(
-        K("settings.threshold"),
-        None,
-        Ctl::Slider { get: |s| s.automations.ai_limit_warning.threshold_percent, set: |s, v| s.automations.ai_limit_warning.threshold_percent = v, min: 50.0, max: 99.0, step: 1.0, fmt: format::percent },
-    );
-    b.row(
-        K("settings.critical"),
-        None,
-        Ctl::Slider { get: |s| s.automations.ai_limit_warning.critical_percent, set: |s, v| s.automations.ai_limit_warning.critical_percent = v, min: 50.0, max: 100.0, step: 1.0, fmt: format::percent },
-    );
-    b.row(K("settings.horizon"), None, Ctl::Text(number!("6", 0, 168, f64, automations.ai_limit_warning.horizon_hours)));
-    b.sec(K("settings.rule3"), Some("settings.rule3Desc"));
-    b.row(K("common.enabled"), None, Ctl::Rule("revenueMilestone", |s| s.automations.revenue_milestone.enabled, |s, v| s.automations.revenue_milestone.enabled = v));
-    b.row(
-        K("settings.milestones"),
-        Some("settings.milestonesHint"),
-        Ctl::Text(Field {
-            get: |s| s.automations.revenue_milestone.milestones.iter().map(|m| show_num(*m)).collect::<Vec<_>>().join(", "),
-            set: |s, v| s.automations.revenue_milestone.milestones = v.split([',', ';']).filter_map(parse).filter(|m| *m > 0.0).collect(),
-            placeholder: "1000, 5000, 10000",
-        }),
-    );
-    b.sec(K("settings.rule4"), Some("settings.rule4Desc"));
-    b.row(K("common.enabled"), None, Ctl::Rule("renewalReminder", |s| s.automations.renewal_reminder.enabled, |s, v| s.automations.renewal_reminder.enabled = v));
-    b.row(K("settings.lookAhead"), None, Ctl::Text(number!("24", 1, 720, f64, automations.renewal_reminder.hours)));
-    b.row(
-        K("settings.keywords"),
-        None,
-        Ctl::Text(Field {
-            get: |s| s.automations.renewal_reminder.keywords.join(", "),
-            set: |s, v| s.automations.renewal_reminder.keywords = v.split(',').map(str::trim).filter(|k| !k.is_empty()).map(String::from).collect(),
-            placeholder: "settings.keywordsPlaceholder",
-        }),
-    );
-    b.sec(K("settings.testing"), None);
-    b.row(K("settings.resetHistory"), Some("settings.resetHistoryHint"), Ctl::Actions(&[(K("common.reset"), Cmd::ResetHistory)]));
-    b.sec(Native(Text::Shortcuts), None);
-    b.row(K("settings.winKeyMenu"), None, Ctl::Info(|_| "Win".into(), None));
-    b.row(K("settings.searchHotkey"), None, Ctl::Info(|_| "Alt + Space".into(), None));
-    b.row(K("settings.restoreNow"), Some("settings.restoreNowHint"), Ctl::Info(|_| "Ctrl + Alt + Shift + R".into(), None));
-
-    // ------------------------------------------------ Advanced
+    // ------------------------------------------------ Advanced & shortcuts
     b.tab = Tab::Advanced;
     b.sec(K("settings.gpu"), Some("settings.gpuHint"));
     b.row(
@@ -1722,21 +1136,18 @@ fn build() -> Table {
     b.sec(K("settings.safety"), None);
     b.row(K("settings.restoreNow"), Some("settings.restoreNowHint"), Ctl::Actions(&[(K("common.restore"), Cmd::Restore)]));
     b.row(K("settings.restoreQuit"), None, Ctl::Actions(&[(K("common.quit"), Cmd::Quit)]));
+    b.sec(Native(Text::Shortcuts), None);
+    b.row(K("settings.winKeyMenu"), None, Ctl::Info(|_| "Win".into(), None));
+    b.row(K("settings.searchHotkey"), None, Ctl::Info(|_| "Alt + Space".into(), None));
+    b.row(K("settings.restoreNow"), Some("settings.restoreNowHint"), Ctl::Info(|_| "Ctrl + Alt + Shift + R".into(), None));
 
     // ------------------------------------------------ About
     b.tab = Tab::About;
-    b.sec(Native(Text::UpdatesTitle), None);
-    b.row(Label::None, None, Ctl::Custom(Custom::Update));
-    b.sec(Native(Text::DiagTitle), Some("report.snapshotHint"));
-    b.row(Label::None, None, Ctl::Custom(Custom::Diagnostics));
     b.sec(Raw("Lucent Obsidian"), None);
-    b.row(K("report.title"), Some("report.rowHint"), Ctl::Actions(&[(K("report.open"), Cmd::Url(ISSUES_URL))]));
-    b.row(K("settings.supportLabel"), Some("settings.supportHint"), Ctl::Actions(&[(Raw("Ko-fi"), Cmd::Url(SUPPORT_URL))]));
-    // The server holds every wallpaper seen in the Lucent video.
-    b.row(Label::Discord, None, Ctl::Actions(&[(Raw("discord.gg/y2U57CQ5CC"), Cmd::Url(DISCORD_URL))]));
-    b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/Ayoub-Yone/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
-    b.row(K("settings.thanks"), None, Ctl::Info(|_| BUG_REPORTERS.join(" · "), Some((K("report.open"), Cmd::Url(THANKS_URL)))));
-    b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
+    // The version this build is (updates are installed by hand: Lucent no longer checks for them).
+    b.row(Label::None, None, Ctl::Info(|_| format!("v{}", env!("CARGO_PKG_VERSION")), None));
+    // The upstream project's MIT notice (LICENSE).
+    b.row(Label::Bi("Licence", "License"), None, Ctl::Info(|_| "MIT · Copyright (c) 2026 Ayoub-Yone".into(), None));
     b.t
 }
 
@@ -1747,24 +1158,6 @@ fn row_title(lang: Lang, i: usize) -> String {
         Label::None => tb.secs[tb.rows[i].sec].title.text(lang),
         l => l.text(lang),
     }
-}
-
-/// The release notes of the `update` topic: its first 6 non-empty lines (Markdown bullets as « • »), each ellipsized
-/// by its label. Pure.
-fn update_notes(v: &serde_json::Value) -> Vec<String> {
-    if !matches!(text(v, "state"), "available" | "downloading" | "verified" | "failed") {
-        return Vec::new();
-    }
-    text(&v["release"], "notes")
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .take(6)
-        .map(|l| match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
-            Some(rest) => format!("• {rest}"),
-            None => l.trim_start_matches('#').trim().to_string(),
-        })
-        .collect()
 }
 
 /// Rows matching the sidebar search, best first: titles, hints and section names, in `lang` and English.
@@ -1805,9 +1198,6 @@ pub enum Do {
     Wizard,
     RestoreTaskbar,
     Quit,
-    ResetHistory,
-    /// Settings › Automations « Test »: the rule's toast with sample data.
-    Test(&'static str),
     /// A recipe's layout, to save and load.
     Layout(Vec<Item>),
     Preset(String, Option<Box<Settings>>),
@@ -1815,8 +1205,6 @@ pub enum Do {
     ExportLayout(isize),
     /// Portable JSON layout/settings import dialog request (owner HWND).
     ImportLayout(isize),
-    /// « Install and restart »: the verified installer.
-    Install(std::path::PathBuf),
     /// Open (and keep open) the real Hidden Icons flyout on the dock while adjusting its icon size.
     PreviewTray,
 }
@@ -1846,14 +1234,11 @@ enum Focus {
     Place(Custom),
     Modules,
     Launcher,
-    /// Settings › AI Chat: the name of a model to download.
-    LocalModel,
 }
 
-/// A city or mosque found by the place search.
+/// A city found by the place search.
 enum Place {
     City { name: String, lat: f64, lon: f64 },
-    Mosque { slug: String, name: String },
 }
 
 /// A row's size: inline (control at the reading end) or the control below its label.
@@ -1889,12 +1274,6 @@ struct State {
     place: String,
     place_due: Option<Instant>,
     modules: String,
-    /// Settings › AI Chat: the model name typed, the model whose « Remove » waits for its second click, when the tab
-    /// asks for the local status again, and how many times it asked (the AIs' own state is asked every 5th time).
-    local_model: String,
-    local_remove: Option<String>,
-    ai_poll: Option<Instant>,
-    ai_ticks: u32,
     /// Gaming: the « Launcher » sub-tab shows; the app looked for there, and the last one asked.
     launcher: bool,
     app: String,
@@ -1904,7 +1283,6 @@ struct State {
     preset_error: bool,
     remove_preset: Option<String>,
     confirm: Option<usize>,
-    tested: Option<(&'static str, String)>,
     secrets: Vec<String>,
     hwnd: isize,
     /// Wrapped lines by text and width (hints, descriptions): measured once.
@@ -1953,10 +1331,6 @@ impl SettingsPanel {
             place: String::new(),
             place_due: None,
             modules: String::new(),
-            local_model: String::new(),
-            local_remove: None,
-            ai_poll: None,
-            ai_ticks: 0,
             launcher: true,
             app: String::new(),
             app_asked: String::new(),
@@ -1965,7 +1339,6 @@ impl SettingsPanel {
             preset_error: false,
             remove_preset: None,
             confirm: None,
-            tested: None,
             secrets,
             hwnd,
             wraps: HashMap::new(),
@@ -2010,12 +1383,6 @@ impl SettingsPanel {
     pub fn show_row(&mut self, row: usize) {
         self.st.go(row);
         crate::overlay::set_focusable(self.panel.hwnd, true);
-        self.panel.redraw();
-    }
-
-    /// The line Settings shows under a rule after its « Test ».
-    pub fn note_test(&mut self, rule: &'static str, line: String) {
-        self.st.tested = Some((rule, line));
         self.panel.redraw();
     }
 
@@ -2091,8 +1458,7 @@ impl SettingsPanel {
         if frame.moving || p.changed {
             self.panel.redraw();
         }
-        let ai_poll = self.st.ai_poll.filter(|_| self.st.tab == Tab::AiChat);
-        self.wake = [self.st.place_due, self.st.flash.map(|(_, at)| at + FLASH), ai_poll].into_iter().flatten().min();
+        self.wake = [self.st.place_due, self.st.flash.map(|(_, at)| at + FLASH)].into_iter().flatten().min();
         Out { frame, changed: p.changed.then_some(s), close: p.close, cmds: p.cmds }
     }
 }
@@ -2228,9 +1594,6 @@ impl State {
             Ctl::Secret(name) => {
                 if !v.trim().is_empty() {
                     p.acts.push(Act::Secret(name, v));
-                    if self.tab == Tab::AiChat {
-                        p.acts.push(Act::ChatAis);
-                    }
                 }
                 return;
             }
@@ -2302,7 +1665,6 @@ impl State {
                         }
                         Focus::Preset => self.save_preset(s, p),
                         Focus::Place(_) => self.place_due = Some(Instant::now()),
-                        Focus::LocalModel => self.pull_local(p),
                         _ => {}
                     }
                     return;
@@ -2312,7 +1674,6 @@ impl State {
                     Focus::Preset => &mut self.preset_name,
                     Focus::Place(_) => &mut self.place,
                     Focus::Launcher => &mut self.app,
-                    Focus::LocalModel => &mut self.local_model,
                     _ => &mut self.modules,
                 };
                 match k {
@@ -2351,7 +1712,7 @@ impl State {
         }
         if self.place_due.is_some_and(|d| Instant::now() >= d) {
             self.place_due = None;
-            self.search_place(s, p, lang);
+            self.search_place(p, lang);
         }
     }
 
@@ -2371,18 +1732,10 @@ impl State {
         let tx = ui.at(sb, pad, tw);
         ui.label(title, 16.0, 700, tx, tw, ty, Align::Start, t.text);
         self.grip = [tx - 6.0, ty - 16.0, tw + 12.0, 32.0];
-        // The update check, then the version chip, beside the name (2.x header).
-        let b = [ui.at(sb, pad + tw + 4.0, 24.0), ty - 12.0, 24.0, 24.0];
-        self.hot.push(b);
-        if ui.icon_button(b, glyph::REFRESH, 11.0, t.muted, None) {
-            // The check runs where its answer shows.
-            p.acts.push(Act::UpdateCheck);
-            self.tab = Tab::About;
-            self.confirm = None;
-        }
+        // The version chip beside the name (2.x header).
         let v = format!("v{}", env!("CARGO_PKG_VERSION"));
         let vw = ui.measure(&v, 10.5, 600) + 12.0;
-        let vx = ui.at(sb, pad + tw + 32.0, vw);
+        let vx = ui.at(sb, pad + tw + 8.0, vw);
         ui.quad(Quad::new(vx, ty - 9.0, vw, 18.0, veil(&t, 0.06)).radius(9.0).border(1.0, veil(&t, 0.1)));
         ui.label_ltr(&v, 10.5, 600, vx, vw, ty, Align::Center, t.muted);
         let f = [ui.at(sb, pad, iw), ty + 24.0, iw, FIELD_H];
@@ -2472,11 +1825,6 @@ impl State {
     }
 
     fn hint(&self, row: &Row, lang: Lang) -> Option<(String, bool)> {
-        if let (Ctl::Rule(rule, ..), Some((tested, line))) = (row.ctl, &self.tested) {
-            if rule == *tested {
-                return Some((line.clone(), true));
-            }
-        }
         if matches!(row.label, Label::Key("settings.searchHotkey")) && lucent_core::win32::sentinel::search_hotkey_status() == "taken" {
             return Some((tr(lang, "settings.searchHotkeyTaken").to_string(), true));
         }
@@ -2492,25 +1840,13 @@ impl State {
         row.hint.map(|h| (tr(lang, h).to_string(), false))
     }
 
-    fn place_results(&self, kind: Custom, s: &Settings, c: &Ctx) -> (Vec<(String, String, Place)>, bool) {
+    fn place_results(&self, c: &Ctx) -> (Vec<(String, String, Place)>, bool) {
         let q = self.place.trim();
         if q.chars().count() < 2 {
             return (Vec::new(), false);
         }
-        if kind == Custom::Prayer && s.prayer.source == "mawaqit" {
-            if let Some(slug) = prayer_times::mawaqit_slug(q) {
-                return (vec![(slug.clone(), "mawaqit.net".into(), Place::Mosque { name: slug.clone(), slug })], false);
-            }
-            let v = c.data.get("mosques");
-            if text(v, "query") != q {
-                return (Vec::new(), false);
-            }
-            let found = list(v, "list").iter().map(|m| (text(m, "name").to_string(), text(m, "location").to_string(), Place::Mosque { slug: text(m, "slug").into(), name: text(m, "name").into() })).collect();
-            return (found, !v["error"].is_null());
-        }
         let v = c.data.get("geocode");
-        let target = if kind == Custom::Prayer { "prayer" } else { "weather" };
-        if text(v, "target") != target || text(v, "query") != q {
+        if text(v, "target") != "weather" || text(v, "query") != q {
             return (Vec::new(), false);
         }
         let found = list(v, "places")
@@ -2524,21 +1860,13 @@ impl State {
         (found, !v["error"].is_null())
     }
 
-    fn search_place(&self, s: &Settings, p: &mut Pending, lang: Lang) {
-        let Some(Focus::Place(kind)) = self.focus else { return };
+    fn search_place(&self, p: &mut Pending, lang: Lang) {
+        let Some(Focus::Place(_)) = self.focus else { return };
         let q = self.place.trim().to_string();
         if q.chars().count() < 2 {
             return;
         }
-        match kind {
-            Custom::Prayer if s.prayer.source == "mawaqit" => {
-                if prayer_times::mawaqit_slug(&q).is_none() {
-                    p.acts.push(Act::Mosques(q));
-                }
-            }
-            Custom::Prayer => p.acts.push(Act::Geocode("prayer", q, lang.code())),
-            _ => p.acts.push(Act::Geocode("weather", q, lang.code())),
-        }
+        p.acts.push(Act::Geocode("weather", q, lang.code()));
     }
 
     /// The control's own size when it sits beside its label.
@@ -2546,7 +1874,6 @@ impl State {
         let lang = c.lang;
         match row.ctl {
             Ctl::Toggle(..) => (46.0, 26.0),
-            Ctl::Rule(..) => (46.0 + 10.0 + pill_w(ui, tr(lang, "common.test"), false), PILL_H),
             // The accent hue keeps its rainbow track beside its label; every other slider takes its own line.
             Ctl::Slider { get, .. } if get as usize == (accent_hue as GetF) as usize => (250.0, 20.0),
             Ctl::Slider { .. } => (f32::MAX, 20.0),
@@ -2600,20 +1927,12 @@ impl State {
                     + if c.data.get("games:hidden").as_u64().unwrap_or(0) > 0 { PILL_H + 10.0 } else { 0.0 }
             }
             Custom::Recipes => FIELD_H + 12.0 + self.presets.len() as f32 * 38.0 + if self.preset_error { 24.0 } else { 0.0 } + RECIPES.len() as f32 * 62.0 + if self.confirm.is_some() { 74.0 } else { 0.0 },
-            Custom::Update => {
-                let v = c.data.get("update");
-                let notes = update_notes(v).len() as f32;
-                46.0 + if notes > 0.0 { notes * 18.0 + 6.0 } else { 0.0 } + if text(v, "state") == "downloading" { 14.0 } else { 0.0 }
-            }
-            Custom::Diagnostics => crate::diag::summary(s, c.lang).len() as f32 * 22.0 + 10.0 + PILL_H,
             Custom::Screens => if s.bars_per_screen && self.screens > 1 { PILL_H } else { 0.0 },
             Custom::TraySize => 28.0,
-            Custom::AiAccounts => AI_NOTE + lucent_core::providers::chat::CHAT_AIS.len() as f32 * AI_ROW,
-            Custom::LocalAi => local_items(c.data.get("local-ai")).iter().map(LocalItem::h).sum(),
-            Custom::Weather | Custom::Prayer => {
+            Custom::Weather => {
                 let mut h = 22.0 + FIELD_H;
                 if self.focus == Some(Focus::Place(k)) {
-                    let (found, error) = self.place_results(k, s, c);
+                    let (found, error) = self.place_results(c);
                     h += found.len().min(5) as f32 * 34.0 + if found.is_empty() { 0.0 } else { 4.0 } + if error { 22.0 } else { 0.0 };
                 }
                 h
@@ -2708,19 +2027,7 @@ impl State {
                 p.acts.push(Act::Poke(Need::Games));
                 p.acts.push(Act::GameHidden);
             }
-            self.ai_poll = None;
-            self.ai_ticks = 0;
             ui.input.scroll.remove(&id);
-        }
-        // AI Chat asks at once, then every 3 s while it shows (a download also reports by itself).
-        if self.tab == Tab::AiChat && self.ai_poll.is_none_or(|t| Instant::now() >= t) {
-            p.acts.push(Act::LocalStatus);
-            // The AIs' state runs each CLI's own check: less often.
-            if self.ai_ticks % 5 == 0 {
-                p.acts.push(Act::ChatAis);
-            }
-            self.ai_ticks += 1;
-            self.ai_poll = Some(Instant::now() + Duration::from_secs(3));
         }
         let card_x = ui.at(area, 0.0, cw);
         // The scroll thumb's strip at the reading end.
@@ -2821,18 +2128,6 @@ impl State {
                 if ui.toggle_large_id(i as u64 + 1, r[0], cy, on) {
                     set(s, !on);
                     p.changed = true;
-                }
-            }
-            Ctl::Rule(rule, get, set) => {
-                let on = get(s);
-                if ui.toggle_large_id(i as u64 + 1, ui.at(r, r[2] - 46.0, 46.0), cy, on) {
-                    set(s, !on);
-                    p.changed = true;
-                }
-                let label = tr(lang, "common.test").to_string();
-                let w = pill_w(ui, &label, false);
-                if pills(ui, [ui.at(r, 0.0, w), r[1], w, PILL_H], &[(label, None, false)], false).is_some() {
-                    p.cmds.push(Do::Test(rule));
                 }
             }
             Ctl::Seg { values, get, set, name, dot } => {
@@ -2959,15 +2254,12 @@ impl State {
             Cmd::Wizard => p.cmds.push(Do::Wizard),
             Cmd::Restore => p.cmds.push(Do::RestoreTaskbar),
             Cmd::Quit => p.cmds.push(Do::Quit),
-            Cmd::ResetHistory => p.cmds.push(Do::ResetHistory),
-            Cmd::Url(u) => p.acts.push(Act::Open(u.into())),
             Cmd::DataFolder => p.acts.push(Act::Open(data_dir())),
             Cmd::ExportLayout => p.cmds.push(Do::ExportLayout(self.hwnd)),
             Cmd::ImportLayout => p.cmds.push(Do::ImportLayout(self.hwnd)),
             Cmd::StartImage => p.acts.push(Act::StartImage(self.hwnd, tr(lang, "startbtn.change").trim_end_matches('…').to_string())),
             Cmd::UseWindowsLogo | Cmd::ResetStartImage => p.changed |= s.use_builtin_start_icon(cmd == Cmd::UseWindowsLogo),
             Cmd::Forget(name) => p.acts.push(Act::Secret(name, String::new())),
-            Cmd::SignIn(id) => p.acts.push(Act::SignIn(id)),
         }
     }
 
@@ -3117,227 +2409,6 @@ impl State {
         ui.label_ltr(&readout, 12.0, 600, ui.at(bar, bar[2] - readout_w, readout_w), readout_w, cy, if rtl { Align::Start } else { Align::End }, t.muted);
     }
 
-    /// Settings › About › Updates: the version, the state of the last check / download (`update` topic), the release
-    /// notes, the download bar and the one action that fits the state.
-    /// Settings › AI Chat: one line per AI of the chat, its state (from `chat:ais`) and the one thing that connects it.
-    fn ai_accounts_block(&mut self, ui: &mut Ui, r: [f32; 4], c: &Ctx, p: &mut Pending) {
-        use lucent_core::providers::chat;
-        let lang = c.lang;
-        let t = ui.t().clone();
-        let ready: Vec<&str> = c.data.get("chat:ais").as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
-        let note = ui_fill(lang, "aichat.ranked", &[("date", chat::ARENA_DATE)]);
-        ui.label(&note, 11.5, 400, ui.at(r, 0.0, r[2]), r[2], r[1] + AI_NOTE / 2.0 - 4.0, Align::Start, t.muted);
-        for (n, id) in chat::CHAT_AIS.iter().enumerate() {
-            let y = r[1] + AI_NOTE + n as f32 * AI_ROW;
-            let cy = y + AI_ROW / 2.0;
-            let on = ready.contains(id);
-            let (action, via) = match *id {
-                "gemini" => (tr(lang, "aichat.getKey"), tr(lang, "aichat.viaGemini")),
-                "deepseek" | "glm" | "gemma" | "nemotron" => (tr(lang, "aichat.getKey"), tr(lang, "aichat.viaOpenRouter")),
-                other => (tr(lang, ["account.signIn.claude", "account.signIn.chatgpt", "account.signIn.antigravity"][["claude", "chatgpt", "antigravity"].iter().position(|a| *a == other).unwrap_or(0)]), tr(lang, "aichat.viaCli")),
-            };
-            // A ready AI needs nothing more: its button goes.
-            let aw = if on { 0.0 } else { ui.measure(action, 12.0, 600) + 16.0 };
-            let tw = r[2] - aw - 12.0;
-            ui.quad(Quad::new(ui.at(r, 0.0, 8.0), cy - 4.0, 8.0, 8.0, if on { crate::widgets::ui::GREEN } else { t.muted }).radius(4.0));
-            ui.label(&format!("{}. {}", n + 1, chat::chat_name(id)), 13.0, 600, ui.at(r, 16.0, tw - 16.0), tw - 16.0, cy - 8.0, Align::Start, t.text);
-            let model = chat::arena(id).map_or(String::new(), |(m, score)| format!(" · {m} · {score}"));
-            let state = format!("{} · {via}{model}", tr(lang, if on { "aichat.ready" } else { "aichat.notReady" }));
-            ui.label(&state, 11.5, 400, ui.at(r, 16.0, tw - 16.0), tw - 16.0, cy + 9.0, Align::Start, t.muted);
-            if !on && ui.pill_button(ui.at(r, r[2] - aw, aw), cy, action, 12.0, false).1 {
-                match *id {
-                    "gemini" => p.acts.push(Act::Open(GEMINI_KEY_URL.into())),
-                    "deepseek" | "glm" | "gemma" | "nemotron" => p.acts.push(Act::Open(OPENROUTER_KEY_URL.into())),
-                    id => p.acts.push(Act::SignIn(id)),
-                }
-            }
-        }
-    }
-
-    /// Settings › AI Chat: Ollama (install, start), the models it has, and the ones it can download.
-    fn local_block(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, c: &Ctx, p: &mut Pending) {
-        let lang = c.lang;
-        let t = ui.t().clone();
-        let v = c.data.get("local-ai");
-        let job = &v["job"];
-        let busy = job["running"].as_bool() == Some(true);
-        let mut y = r[1];
-        for item in local_items(v) {
-            let h = item.h();
-            let cy = y + h / 2.0;
-            match &item {
-                LocalItem::Status => {
-                    let (state, action) = match (v["installed"].as_bool(), v["running"].as_bool()) {
-                        (_, Some(true)) => ("local.running", None),
-                        (Some(true), _) => ("local.stopped", Some(("local.start", Act::LocalStart))),
-                        (Some(false), _) if text(job, "what") == "ollama" && text(job, "status") == "installer" => ("local.installer", None),
-                        (Some(false), _) => ("local.notInstalled", Some(("local.install", Act::LocalInstall))),
-                        _ => ("local.checking", None),
-                    };
-                    let on = v["running"].as_bool() == Some(true);
-                    let aw = action.as_ref().map_or(0.0, |(k, _)| ui.measure(tr(lang, k), 12.0, 600) + 16.0 + 12.0);
-                    ui.quad(Quad::new(ui.at(r, 0.0, 8.0), cy - 4.0, 8.0, 8.0, if on { crate::widgets::ui::GREEN } else { t.muted }).radius(4.0));
-                    // Sizes of Ollama 0.40.24 (2026-12-19): it is not small, say so before the click.
-                    let line = if state == "local.notInstalled" { format!("{} · {}", tr(lang, state), tr(lang, "local.installSize")) } else { tr(lang, state).to_string() };
-                    ui.label(&line, 12.5, 500, ui.at(r, 16.0, r[2] - 16.0 - aw), r[2] - 16.0 - aw, cy, Align::Start, t.text);
-                    if let Some((k, act)) = action {
-                        let w = aw - 12.0;
-                        if ui.pill_button(ui.at(r, r[2] - w, w), cy, tr(lang, k), 12.0, false).1 && !busy {
-                            p.acts.push(act);
-                            ui.wake_in(0.5);
-                        }
-                    }
-                }
-                LocalItem::Job => {
-                    let what = text(job, "what");
-                    let what = if what == "ollama" { "Ollama" } else { what };
-                    let (done, total) = (num(job, "done").unwrap_or(0.0), num(job, "total").unwrap_or(0.0));
-                    let line = match job["error"].as_str() {
-                        Some(e) => format!("{} · {e}", ui_fill(lang, "local.failed", &[("what", what)])),
-                        None if total > 0.0 => format!("{} · {} / {}", ui_fill(lang, "local.downloading", &[("what", what)]), size_text(lang, done), size_text(lang, total)),
-                        None => ui_fill(lang, "local.downloading", &[("what", what)]),
-                    };
-                    let bad = job["error"].is_string();
-                    ui.label(&line, 11.5, 400, ui.at(r, 0.0, r[2]), r[2], y + 10.0, Align::Start, if bad { crate::widgets::ui::RED } else { t.muted });
-                    if !bad {
-                        ui.progress([r[0], y + 24.0, r[2], 6.0], if total > 0.0 { (done / total) as f32 } else { 0.0 }, t.accent);
-                    }
-                }
-                LocalItem::Pc => {
-                    let pc = &v["pc"];
-                    // Rounded the way the box says it: 32 GB of RAM, a 12 GB card.
-                    let gib = |k: &str| num(pc, k).unwrap_or(0.0) / 1_073_741_824.0;
-                    let mut ram = format!("{} GB", ((gib("ram") / 2.0).ceil() * 2.0) as u32);
-                    if let Some(mts) = pc["ramMts"].as_u64().filter(|m| *m > 0) {
-                        ram = format!("{ram}, {mts} MT/s");
-                    }
-                    let gpu = match pc["gpu"].as_str() {
-                        Some(g) => format!("{g} ({} GB)", gib("vram").round() as u32),
-                        None => tr(lang, "local.noGpu").to_string(),
-                    };
-                    ui.label(&ui_fill(lang, "local.pc", &[("gpu", &gpu), ("ram", &ram)]), 12.0, 600, ui.at(r, 0.0, r[2]), r[2], y + 12.0, Align::Start, t.text);
-                    ui.label(tr(lang, "local.legend"), 11.5, 400, ui.at(r, 0.0, r[2]), r[2], y + 30.0, Align::Start, t.muted);
-                }
-                LocalItem::Head(k) => {
-                    ui.label(tr(lang, k), 11.5, 600, ui.at(r, 0.0, r[2]), r[2], y + 18.0, Align::Start, t.muted);
-                }
-                LocalItem::Model(name, size) => {
-                    // Remove asks for a second click: a model is gigabytes to download again.
-                    let armed = self.local_remove.as_deref() == Some(name.as_str());
-                    let label = tr(lang, if armed { "local.confirmRemove" } else { "local.remove" });
-                    if model_row(ui, r, cy, name, &size_text(lang, *size as f64), verdict(lang, v, name), Some(label)) {
-                        if armed {
-                            p.acts.push(Act::LocalDelete(name.clone()));
-                            self.local_remove = None;
-                        } else {
-                            self.local_remove = Some(name.clone());
-                        }
-                    }
-                }
-                LocalItem::Suggest(i) => {
-                    let (name, size, note, _) = lucent_core::providers::local_ai::SUGGESTED[*i];
-                    let sub = format!("{} · {}", size_text(lang, size), tr(lang, note));
-                    // Downloads need Ollama running, one at a time.
-                    let button = (!busy && v["running"].as_bool() == Some(true)).then(|| tr(lang, "local.download"));
-                    if model_row(ui, r, cy, name, &sub, verdict(lang, v, name), button) {
-                        p.acts.push(Act::LocalPull(name.to_string()));
-                    }
-                }
-                LocalItem::Custom => {
-                    let label = tr(lang, "local.download");
-                    let aw = ui.measure(label, 12.0, 600) + 16.0 + 10.0;
-                    let f = [ui.at(r, 0.0, r[2] - aw), y + 4.0, r[2] - aw, FIELD_H];
-                    let focused = self.focus == Some(Focus::LocalModel);
-                    ui.text_field(f, &self.local_model, tr(lang, "local.custom"), focused.then_some(&mut self.caret), 12.5);
-                    if focused {
-                        self.zone = Some(f);
-                    }
-                    if ui.clicked(f) {
-                        self.focus_on(Focus::LocalModel, String::new(), s, p);
-                    }
-                    let w = aw - 10.0;
-                    if !busy && ui.pill_button(ui.at(r, r[2] - w, w), y + 4.0 + FIELD_H / 2.0, label, 12.0, false).1 {
-                        self.pull_local(p);
-                    }
-                }
-            }
-            y += h;
-        }
-    }
-
-    /// Downloads the model typed in the field (checked again by `local_ai::pull`).
-    fn pull_local(&mut self, p: &mut Pending) {
-        let name = self.local_model.trim().to_string();
-        if lucent_core::providers::local_ai::valid_model(&name) {
-            p.acts.push(Act::LocalPull(name));
-            self.local_model.clear();
-            self.focus = None;
-        }
-    }
-
-    fn update_block(&mut self, ui: &mut Ui, r: [f32; 4], c: &Ctx, p: &mut Pending) {
-        let lang = c.lang;
-        let t = ui.t().clone();
-        let v = c.data.get("update");
-        let state = text(v, "state");
-        let rel = &v["release"];
-        let mb = |b: f64| format::decimal(lang, b / 1_048_576.0, 1);
-        let (status, bad) = match state {
-            "checking" => (native(lang, Text::UpdateChecking).to_string(), false),
-            "latest" => (tr(lang, "update.upToDate").to_string(), false),
-            "no-release" => (native(lang, Text::UpdateNoRelease).to_string(), false),
-            "error" | "failed" => (format!("{} · {}", tr(lang, "update.failed"), text(v, "error")), true),
-            "available" => (native(lang, Text::UpdateAvailable).replace("{version}", text(rel, "version")), false),
-            "downloading" => {
-                let got = num(v, "received").unwrap_or(0.0);
-                (match num(v, "total") { Some(total) => format!("{} / {} MB", mb(got), mb(total)), None => format!("{} MB", mb(got)) }, false)
-            }
-            "verified" => (format!("{} · {}", native(lang, Text::UpdateAvailable).replace("{version}", text(rel, "version")), native(lang, Text::UpdateVerified)), false),
-            _ => (String::new(), false),
-        };
-        // The one action of this state, at the reading end of the first line.
-        let action = match state {
-            "available" | "failed" => Some(native(lang, Text::UpdateDownload).to_string()),
-            "verified" => Some(native(lang, Text::UpdateInstall).to_string()),
-            "checking" | "downloading" => None,
-            _ => Some(tr(lang, "update.check").to_string()),
-        };
-        let aw = action.as_deref().map_or(0.0, |a| pill_w(ui, a, false) + 12.0);
-        let tw = r[2] - aw;
-        let title = format!("Lucent Obsidian {}", crate::update::VERSION);
-        ui.label(&title, 13.0, 600, ui.at(r, 0.0, tw), tw, r[1] + 12.0, Align::Start, t.text);
-        // Found by the background check: a green dot and « update available » after the version.
-        if matches!(state, "available" | "downloading" | "verified" | "failed") {
-            let x = ui.measure(&title, 13.0, 600) + 10.0;
-            let note = native(lang, Text::UpdateAvailable).replace("{version}", text(&v["release"], "version"));
-            ui.quad(Quad::new(ui.at(r, x, 8.0), r[1] + 8.0, 8.0, 8.0, theme::rgba(0x34, 0xC7, 0x59, 1.0)).radius(4.0));
-            ui.label(&note, 11.5, 600, ui.at(r, x + 14.0, (tw - x - 14.0).max(0.0)), (tw - x - 14.0).max(0.0), r[1] + 12.0, Align::Start, theme::rgba(0x34, 0xC7, 0x59, 1.0));
-        }
-        ui.label(&status, 11.5, 400, ui.at(r, 0.0, tw), tw, r[1] + 32.0, Align::Start, if bad { theme::rgba(0xFF, 0x6B, 0x6B, 1.0) } else { t.muted });
-        if let Some(a) = action {
-            if pills(ui, [r[0], r[1], r[2], PILL_H], &[(a, None, state == "verified" || state == "available")], true).is_some() {
-                match state {
-                    "available" | "failed" => p.acts.push(Act::UpdateDownload),
-                    "verified" => p.cmds.push(Do::Install(std::path::PathBuf::from(text(v, "path")))),
-                    _ => p.acts.push(Act::UpdateCheck),
-                }
-            }
-        }
-        let mut y = r[1] + 46.0;
-        if state == "downloading" {
-            let frac = match (num(v, "received"), num(v, "total")) {
-                (Some(g), Some(t)) if t > 0.0 => (g / t) as f32,
-                _ => 0.0,
-            };
-            ui.progress([r[0], y, r[2], 6.0], frac, t.accent);
-            y += 14.0;
-        }
-        for line in update_notes(v) {
-            ui.label(&line, 12.0, 400, ui.at(r, 0.0, r[2]), r[2], y + 9.0, Align::Start, t.text);
-            y += 18.0;
-        }
-    }
-
     fn custom(&mut self, ui: &mut Ui, k: Custom, r: [f32; 4], s: &mut Settings, c: &Ctx, p: &mut Pending) {
         let lang = c.lang;
         let t = ui.t().clone();
@@ -3377,11 +2448,8 @@ impl State {
                     }
                 }
             }
-            Custom::Update => self.update_block(ui, r, c, p),
             Custom::Launcher => self.launcher_block(ui, r, s, c, p),
             Custom::TraySize => self.tray_size_block(ui, r, s, p),
-            Custom::AiAccounts => self.ai_accounts_block(ui, r, c, p),
-            Custom::LocalAi => self.local_block(ui, r, s, c, p),
             Custom::Screens => {
                 if !s.bars_per_screen || self.screens < 2 {
                     return;
@@ -3390,20 +2458,6 @@ impl State {
                 items.extend((1..=self.screens).map(|n| (format!("{} {n}", screens_text(lang, 3)), None, self.target == n)));
                 if let Some(i) = pills(ui, [r[0], r[1], r[2], PILL_H], &items, false) {
                     p.cmds.push(Do::Target(i));
-                }
-            }
-            Custom::Diagnostics => {
-                let rows = crate::diag::summary(s, lang);
-                let lw = 130.0f32.min(r[2] * 0.3);
-                for (n, (label, value)) in rows.iter().enumerate() {
-                    let cy = r[1] + n as f32 * 22.0 + 11.0;
-                    ui.label(label, 12.0, 500, ui.at(r, 0.0, lw), lw, cy, Align::Start, t.muted);
-                    let vw = r[2] - lw - 12.0;
-                    ui.label(value, 12.0, 500, ui.at(r, lw + 12.0, vw), vw, cy, Align::Start, t.text);
-                }
-                let y = r[1] + rows.len() as f32 * 22.0 + 10.0;
-                if pills(ui, [r[0], y, r[2], PILL_H], &[(native(lang, Text::DiagExport).to_string(), None, true)], true).is_some() {
-                    p.acts.push(Act::DiagExport(self.hwnd, lang.code()));
                 }
             }
             Custom::Recipes => {
@@ -3493,22 +2547,14 @@ impl State {
                     }
                 }
             }
-            Custom::Weather | Custom::Prayer => {
-                let prayer = k == Custom::Prayer;
-                let mawaqit = prayer && s.prayer.source == "mawaqit";
-                let current = if !prayer {
-                    let pr = &s.providers;
-                    if pr.weather_city.is_empty() { String::new() } else { format!("{} · {}, {}", pr.weather_city, format::decimal(lang, pr.weather_latitude, 2), format::decimal(lang, pr.weather_longitude, 2)) }
-                } else if mawaqit {
-                    s.prayer.mosque_name.clone()
-                } else {
-                    s.prayer.city.clone()
-                };
+            Custom::Weather => {
+                let pr = &s.providers;
+                let current = if pr.weather_city.is_empty() { String::new() } else { format!("{} · {}, {}", pr.weather_city, format::decimal(lang, pr.weather_latitude, 2), format::decimal(lang, pr.weather_longitude, 2)) };
                 ui.label(&current, 12.0, 500, r[0], r[2], r[1] + 9.0, Align::Start, t.muted);
                 let f = [r[0], r[1] + 22.0, r[2], FIELD_H];
                 let focus = Focus::Place(k);
                 let focused = self.focus == Some(focus);
-                let placeholder = tr(lang, if !prayer { "weather.searchCity" } else if mawaqit { "prayer.searchMosque" } else { "prayer.searchCity" });
+                let placeholder = tr(lang, "weather.searchCity");
                 ui.text_field(f, if focused { &self.place } else { "" }, placeholder, focused.then_some(&mut self.caret), 12.5);
                 if ui.clicked(f) && !focused {
                     self.place.clear();
@@ -3518,7 +2564,7 @@ impl State {
                     return;
                 }
                 self.zone = Some(r);
-                let (found, error) = self.place_results(k, s, c);
+                let (found, error) = self.place_results(c);
                 let mut pick = None;
                 for (n, (title, sub, _)) in found.iter().take(5).enumerate() {
                     let row = [r[0], f[1] + FIELD_H + 4.0 + n as f32 * 34.0, r[2], 32.0];
@@ -3531,24 +2577,14 @@ impl State {
                 }
                 if error {
                     let y = f[1] + FIELD_H + 4.0 + found.len().min(5) as f32 * 34.0 + 11.0;
-                    let note = if mawaqit { tr(lang, "prayer.pasteLink") } else { tr(lang, "settings.status.error") };
+                    let note = tr(lang, "settings.status.error");
                     ui.label(note, 11.5, 400, r[0], r[2], y, Align::Start, t.muted);
                 }
                 if let Some(n) = pick {
                     match found.into_iter().nth(n).map(|x| x.2) {
-                        Some(Place::City { name, lat, lon }) if prayer => {
-                            s.prayer.source = "city".into();
-                            s.prayer.city = name;
-                            (s.prayer.latitude, s.prayer.longitude) = (lat, lon);
-                        }
                         Some(Place::City { name, lat, lon }) => {
                             s.providers.weather_city = name;
                             (s.providers.weather_latitude, s.providers.weather_longitude) = (lat, lon);
-                        }
-                        Some(Place::Mosque { slug, name }) => {
-                            s.prayer.source = "mawaqit".into();
-                            s.prayer.mosque_slug = slug;
-                            s.prayer.mosque_name = name;
                         }
                         None => return,
                     }
@@ -3649,13 +2685,13 @@ mod tests {
             }
         }
         // Raw text is the same in every language: names only (French settings showed up in all of them).
-        let names: Vec<&str> = AI_ACCOUNTS.iter().map(|a| a.0).chain(OTHER_ACCOUNTS.iter().map(|a| a.0)).chain(["Lucent Obsidian", "Wi-Fi", "Bluetooth"]).collect();
+        let names: Vec<&str> = vec!["Lucent Obsidian", "Wi-Fi", "Bluetooth"];
         for l in tb.secs.iter().map(|s| s.title).chain(tb.rows.iter().map(|r| r.label)) {
             if let Label::Raw(text) = l {
                 assert!(names.contains(&text), "« {text} » is not translated");
             }
         }
-        for k in ["common.test", "common.save", "settings.secret.stored", "settings.secret.paste", "settings.title", "settings.search", "settings.noMatch", "modules.filter", "recipes.apply", "recipes.confirmTitle", "recipes.confirmHint", "sysmenu.cancel", "prayer.pasteLink", "prayer.searchMosque", "prayer.searchCity", "weather.searchCity"] {
+        for k in ["common.test", "common.save", "settings.secret.stored", "settings.secret.paste", "settings.title", "settings.search", "settings.noMatch", "modules.filter", "recipes.apply", "recipes.confirmTitle", "recipes.confirmHint", "sysmenu.cancel", "weather.searchCity"] {
             assert!(has(k), "{k}");
         }
         for (g, _) in NAV {
@@ -3710,12 +2746,9 @@ mod tests {
             let i = setup_row(id).unwrap_or_else(|| panic!("no settings row for provider {id}"));
             assert!(row_tab(i).is_some(), "{id}: row {i} is not on a tab");
         }
-        let github = setup_row("github").unwrap();
-        assert!(matches!(rows[github].ctl, Ctl::Secret("github_token")));
-        assert_eq!(rows[github].tab, Tab::Accounts);
-        let leetcode = setup_row("leetcode").unwrap();
-        assert!(matches!(rows[leetcode].label, Label::Key("settings.leetcodeUser")));
-        assert_eq!(rows[leetcode].tab, Tab::Integrations);
+        let calendar = setup_row("calendar").unwrap();
+        assert!(matches!(rows[calendar].ctl, Ctl::Secret("ics_urls")));
+        assert_eq!(rows[calendar].tab, Tab::Calendar);
         let weather = setup_row("weather").unwrap();
         assert!(matches!(rows[weather].label, Label::Key("weather.searchCity")));
         assert_eq!(rows[weather].tab, Tab::Widgets);
@@ -3725,9 +2758,8 @@ mod tests {
     #[test]
     fn search_finds_settings_in_both_languages() {
         let first = |lang, q| search(lang, q).first().map(|&i| table().rows[i].label).map(|l| l.text(Lang::En));
-        assert_eq!(first(Lang::Fr, "plein écran").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
-        assert_eq!(first(Lang::Fr, "fullscreen").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
-        assert!(search(Lang::En, "deepseek").iter().any(|&i| matches!(table().rows[i].ctl, Ctl::Secret("deepseek_api_key"))));
+        assert_eq!(first(Lang::Zh, "全屏游戏和视频").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
+        assert_eq!(first(Lang::Zh, "fullscreen").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
         assert!(search(Lang::En, "zzzzqqq").is_empty());
     }
 

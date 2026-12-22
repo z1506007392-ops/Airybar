@@ -9,29 +9,6 @@ use crate::win32::dpapi;
 
 /// Names the settings UI is allowed to write. Anything else is rejected.
 pub const KNOWN_SECRETS: &[&str] = &[
-    "claude_session_key",
-    "claude_oauth_token",
-    "chatgpt_access_token",
-    "chatgpt_account_id",
-    "gemini_oauth_token",
-    "gemini_project_id",
-    "xai_management_key",
-    "xai_team_id",
-    "deepseek_api_key",
-    "glm_api_key",
-    "gemini_api_key",
-    "openrouter_api_key",
-    "stripe_api_key",
-    "polar_access_token",
-    "dodo_api_key",
-    "datafast_api_key",
-    "github_token",
-    "gmail_oauth_token",
-    "gmail_app_password",
-    "x_bearer_token",
-    "youtube_api_key",
-    "instagram_access_token",
-    "api_counter_token",
     "ics_urls",
 ];
 
@@ -56,4 +33,13 @@ pub fn get(db: &Db, name: &str) -> Option<String> {
 
 pub fn names(db: &Db) -> Vec<String> {
     db.secret_names().unwrap_or_default()
+}
+
+/// Delete the stored secrets this build no longer reads (keys and tokens of removed features).
+pub fn prune(db: &Db) {
+    for name in names(db) {
+        if !KNOWN_SECRETS.contains(&name.as_str()) {
+            let _ = db.delete_secret(&name);
+        }
+    }
 }

@@ -3,13 +3,9 @@
 #
 #   powershell -ExecutionPolicy Bypass -File lucent-optimized\scripts\build-release.ps1
 #
-# -Sign also writes <setup>.sig (minisign, `npx tauri signer sign` with TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] set, the
-# same key as the Tauri Lucent) and latest.json, the feed of the in-app updater (an asset of the latest release).
-# The same file, as latest.json of the Lucent repository's latest release, moves Lucent 2.x to Lucent Obsidian.
+# Lucent has no in-app updater: a newer installer is run by hand over the installed version.
 param(
     [switch]$SkipBuild,
-    [switch]$Sign,
-    [string]$Notes = "",
     [string]$MakeNsis = ""
 )
 $ErrorActionPreference = "Stop"
@@ -19,8 +15,6 @@ $manifest = Join-Path $root "Cargo.toml"
 $meta = cargo metadata --format-version 1 --no-deps --manifest-path $manifest | ConvertFrom-Json
 $app = $meta.packages | Where-Object name -eq "lucent-app"
 $version = $app.version
-$repository = $app.repository
-if ($repository -notmatch '^https://github\.com/[\w.-]+/[\w.-]+$') { throw "Invalid Cargo repository URL: $repository" }
 $target = $meta.target_directory
 
 if (-not $SkipBuild) {
@@ -44,26 +38,6 @@ if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$setup.sha256" -Value "$hash  $(Split-Path $setup -Leaf)" -Encoding ascii -NoNewline
-
-if ($Sign) {
-    npx --no-install tauri signer sign $setup
-    if ($LASTEXITCODE -ne 0) { throw "signing failed (TAURI_SIGNING_PRIVATE_KEY set?)" }
-    $name = Split-Path $setup -Leaf
-    $feed = [ordered]@{
-        version  = $version
-        notes    = $Notes
-        pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        platforms = [ordered]@{
-            "windows-x86_64" = [ordered]@{
-                url       = "$repository/releases/download/v$version/$name"
-                signature = (Get-Content -Raw "$setup.sig").Trim()
-                sha256    = $hash
-            }
-        }
-    }
-    # No BOM (Windows PowerShell's utf8 writes one, which the updater's JSON parser refuses).
-    [IO.File]::WriteAllText((Join-Path $outDir "latest.json"), ($feed | ConvertTo-Json -Depth 4))
-}
 
 $exeKb = [math]::Round((Get-Item $exe).Length / 1KB)
 $setupKb = [math]::Round((Get-Item $setup).Length / 1KB)

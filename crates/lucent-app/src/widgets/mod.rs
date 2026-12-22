@@ -19,25 +19,19 @@ pub mod format;
 pub mod ui;
 
 mod activity;
-pub mod ai;
-mod chat;
 pub(crate) mod audio;
 pub mod brand;
 mod calendar;
 mod clipboard;
 mod clock;
 mod day;
-mod dev;
 pub mod devices;
 mod folder;
-pub(crate) mod media;
-pub use media::{frame_file, frame_ratio, frame_with_ratio, FRAME_MAX_RATIO};
+mod frame;
+pub use frame::{frame_file, frame_ratio, frame_with_ratio, FRAME_MAX_RATIO};
 mod notifications;
-pub mod prayer;
 mod provider;
-mod revenue;
 mod search;
-mod social;
 pub mod start;
 pub(crate) use start::has_location;
 pub mod system;
@@ -165,8 +159,6 @@ struct StoredItem {
 const DEFAULT_LAYOUT: &[(&str, &str, &str)] = &[
     ("apps-default", "apps", "auto"),
     ("search-default", "search", "2x1"),
-    ("media-default", "media", "2x1"),
-    ("claude-default", "claude", "2x1"),
     ("calendar-default", "calendar", "2x1"),
     ("cpu-default", "cpu", "1x1"),
     ("weather-default", "weather", "2x1"),
@@ -201,15 +193,13 @@ pub fn note_with_ratio(data: &Data, id: &str, ratio: f32) -> String {
 
 /// Every widget id of the registry, with its default span (`apps` is the dock's own app strip).
 pub const KNOWN: &[(&str, &str)] = &[
-    ("apps", "auto"), ("ai-chat", "2x1"), ("claude", "2x1"), ("chatgpt", "2x1"), ("gemini", "2x1"), ("antigravity", "2x1"), ("grok", "2x1"), ("deepseek", "2x1"), ("glm", "2x1"),
-    ("media-frame", "auto"), ("media", "2x1"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
-    ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("stripe", "3x1"), ("polar", "2x1"), ("dodo", "2x1"),
-    ("datafast", "2x1"), ("gmail", "2x1"), ("x", "1x1"), ("youtube", "1x1"), ("instagram", "1x1"), ("tiktok", "1x1"),
-    ("github", "3x1"), ("leetcode", "2x1"), ("api-counter", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
+    ("apps", "auto"),
+    ("media-frame", "auto"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
+    ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
-    ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"), ("prayer", "2x1"),
-    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"), ("notifications", "1x1"), ("links", "1x1"), ("wifi", "1x1"), ("desk-widgets", "1x1"),
+    ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"),
+    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"), ("notifications", "1x1"), ("wifi", "1x1"), ("desk-widgets", "1x1"),
 ];
 
 /// The stored layout (`kv.layout`, JSON) as `sanitizeLayout` reads it: unknown widgets and repeated instances
@@ -253,9 +243,8 @@ pub enum Need {
     Audio,
     /// The per-app mixer (only while the volume flyout is open).
     Mixer,
-    Media,
     Clipboard,
-    /// The HTTPS providers (weather, prayer, calendar, AI usage, socials…).
+    /// The HTTPS providers (weather, calendar).
     Providers,
     Usb,
     Brightness,
@@ -398,25 +387,19 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     system::make(id)
         .or_else(|| devices::make(id))
         .or_else(|| audio::make(id))
-        .or_else(|| media::make(id))
+        .or_else(|| frame::make(id))
         .or_else(|| clock::make(id))
         .or_else(|| search::make(id))
         .or_else(|| tray::make(id))
         .or_else(|| clipboard::make(id))
         .or_else(|| notifications::make(id))
         .or_else(|| weather::make(id))
-        .or_else(|| prayer::make(id))
         .or_else(|| utility::make(id))
         .or_else(|| calendar::make(id))
         .or_else(|| day::make(id))
         .or_else(|| activity::make(id))
         .or_else(|| games::make(id))
         .or_else(|| workspace::make(id))
-        .or_else(|| ai::make(id))
-        .or_else(|| chat::make(id))
-        .or_else(|| social::make(id))
-        .or_else(|| revenue::make(id))
-        .or_else(|| dev::make(id))
         .or_else(|| folder::make(id))
 }
 
@@ -536,11 +519,6 @@ impl Widgets {
     }
 
     /// Open or close the Start menu; true = now open.
-    /// An action from outside the widgets (the wheel over an app icon), sent with the next frame.
-    pub fn push_act(&mut self, a: Act) {
-        self.pending.push(a);
-    }
-
     pub fn toggle_menu(&mut self) -> bool {
         let i = self.menu_index();
         let mut acts = Vec::new();
@@ -721,12 +699,6 @@ impl Widgets {
             }
             ui.id_base = i as u64 * 1_000_003;
             ui.open = open == Some(i);
-            if !self.side && cx.settings.lyrics_placement == "outside" && clipped.is_none_or(|c| {
-                let center = r[0] + r[2] / 2.0;
-                center >= c.rect[0] && center <= c.rect[0] + c.rect[2]
-            }) {
-                ui.dock_lyric = Some(&mut out.lyric);
-            }
             self.inst[i].tile(&mut ui, r, span_on(self.items[i].span, self.side));
             out.moving |= ui.moving;
             self.want_icons.append(&mut ui.icons);
@@ -937,7 +909,6 @@ impl Widgets {
 pub struct Frame<'p> {
     pub painter: &'p mut crate::ui::paint::Painter,
     pub acts: Vec<Act>,
-    pub lyric: Option<(f32, String)>,
     pub moving: bool,
     pub wake: Option<f32>,
 }
@@ -965,7 +936,7 @@ pub struct CxParts<'a> {
 
 impl<'a> CxParts<'a> {
     pub fn cx<'b>(&'b self, data: &'b Data, instance: &'b str) -> Cx<'b> {
-        Cx { data, settings: self.settings, theme: self.theme, size: self.size, lang: self.lang, rtl: self.lang.is_rtl(), now: self.now, instance, card_radius: self.card_radius, icons: self.icons, pictures: self.pictures }
+        Cx { data, settings: self.settings, theme: self.theme, size: self.size, lang: self.lang, rtl: false, now: self.now, instance, card_radius: self.card_radius, icons: self.icons, pictures: self.pictures }
     }
 }
 
@@ -987,7 +958,7 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 65, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub, Games, Notifications, Lucent links, Wi-Fi, Desktop, Antigravity and AI Chat widgets");
+        assert_eq!(KNOWN.len(), 42, "the widgets this build ships");
     }
 
     #[test]
