@@ -1169,7 +1169,9 @@ impl Bar {
             self.window.pre_present_notify();
             let started = Instant::now();
             // The scene cache is valid only after the swapchain accepts the frame.
-            if !self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) {
+            // LUCENT_FAKE_GPU: no drawing, only the wait for the next screen refresh. Counts how often the bar asks to be drawn.
+            let drawn = if lucent_core::perf::flag("LUCENT_FAKE_GPU") { unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_ok() } else { self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) };
+            if !drawn {
                 self.dirty = true;
                 if cfg!(debug_assertions) {
                     eprintln!("lucent-obsidian: {} frame not presented", self.label);

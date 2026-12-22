@@ -16,6 +16,10 @@ def step():
         v = int(127 + 120 * math.sin(t * 2.0)); c.configure(bg=f"#{v:02x}{v:02x}{v:02x}")
     elif kind == "scroll":
         for i, b in enumerate(bars): x = -80 + i * 80 + (t * 200) % 80; c.coords(b, x, 0, x + 40, h)
+    elif kind == "jump":
+        v = 40 if int(t / 3) % 2 else 215; c.configure(bg=f"#{v:02x}{v:02x}{v:02x}")
+    elif kind == "rest":
+        if t < 1: ctypes.windll.user32.SetCursorPos(w // 2, h - 40)
     elif kind == "hover":
         ctypes.windll.user32.SetCursorPos(int(w/2 + 200 * math.sin(t * 2)), h - 40)
     root.after(10, step)

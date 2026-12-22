@@ -4,7 +4,7 @@ import psutil
 exes = {"dist": sys.argv[1], "release": sys.argv[2]}
 out = pathlib.Path(sys.argv[3]); out.mkdir(exist_ok=True)
 data = pathlib.Path(os.environ["APPDATA"]) / "lucent-obsidian"
-WARM, RUN = 20, 40
+WARM, RUN = 8, 20
 full = [("apps","auto"),("search","2x1"),("media","2x1"),("claude","2x1"),("calendar","2x1"),("cpu","1x1"),("weather","2x1"),("volume","1x1"),("hidden-tray","auto"),("clock","1x1")]
 lean = [w for w in full if w[0] not in ("media","claude")]
 nocpu = [w for w in lean if w[0] != "cpu"]
@@ -15,22 +15,19 @@ S = []
 def sc(name, exe="dist", ws=lean, scene=None, env=None, args=(), **st): S.append((name, exe, ws, scene, env or {}, list(args), {**base, "ecoMode": False, **st}))
 LIVE = {"LUCENT_FORCE_LIVE": "1"}
 G = dict(theme="liquid-glass")
-sc("01 today-default solid idle", ws=full, soundWave=True, automations={})
-sc("02 after-removal solid idle")
-sc("03 after-removal, no cpu tile, solid idle", ws=nocpu)
-sc("04 after-removal, lean telemetry, solid idle", env={"LUCENT_TELE_LEAN": "1"})
-sc("05 glass idle", env=LIVE, ws=nocpu, **G)
-sc("06 glass, brightness changes behind", env=LIVE, ws=nocpu, scene="pulse", **G)
-sc("07 glass, brightness changes behind, eased-light capped", env={**LIVE, "LUCENT_LUM_CAP": "1"}, ws=nocpu, scene="pulse", **G)
-sc("08 glass, brightness changes behind, eco", env=LIVE, ws=nocpu, scene="pulse", ecoMode=True, **G)
-sc("09 glass, brightness changes behind, eco + capped", env={**LIVE, "LUCENT_LUM_CAP": "1"}, ws=nocpu, scene="pulse", ecoMode=True, **G)
-sc("10 glass, stripes scroll behind", env=LIVE, ws=nocpu, scene="scroll", **G)
-sc("11 glass, change elsewhere on screen", env=LIVE, ws=nocpu, scene="top", **G)
-sc("12 solid, brightness changes behind", ws=nocpu, scene="pulse")
-sc("13 glass still picture, brightness changes behind", env=LIVE, ws=nocpu, scene="pulse", captureVisible=True, **G)
-sc("14 glass, pointer moving on the bar", env=LIVE, ws=nocpu, scene="hover", **G)
-sc("15 release build: glass, brightness changes behind", exe="release", env=LIVE, ws=nocpu, scene="pulse", **G)
-sc("16 release build: after-removal solid idle", exe="release")
+FAKE = {**LIVE, "LUCENT_FAKE_GPU": "1"}
+CAP = {**FAKE, "LUCENT_LUM_CAP": "1"}
+sc("a1 glass idle (real drawing)", env=LIVE, ws=nocpu, **G)
+sc("a2 glass idle", env=FAKE, ws=nocpu, **G)
+sc("b1 brightness changes behind", env=FAKE, ws=nocpu, scene="pulse", **G)
+sc("b2 brightness changes behind, capped", env=CAP, ws=nocpu, scene="pulse", **G)
+sc("b3 brightness changes behind, eco", env=FAKE, ws=nocpu, scene="pulse", ecoMode=True, **G)
+sc("b4 brightness changes behind, eco + capped", env=CAP, ws=nocpu, scene="pulse", ecoMode=True, **G)
+sc("c1 one brightness jump every 3 s", env=FAKE, ws=nocpu, scene="jump", **G)
+sc("c2 one brightness jump every 3 s, capped", env=CAP, ws=nocpu, scene="jump", **G)
+sc("d1 pointer moving on the bar", env=FAKE, ws=nocpu, scene="hover", **G)
+sc("d2 pointer resting on the bar", env=FAKE, ws=nocpu, scene="rest", **G)
+sc("d3 pointer moving on the bar, no bubble, no growing icons", env=FAKE, ws=nocpu, scene="hover", glassBulge=False, iconMagnify=False, **G)
 def setup(settings, ws):
     data.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(data / "lucent.db")
