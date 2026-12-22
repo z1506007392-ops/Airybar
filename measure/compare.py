@@ -3,7 +3,7 @@ import os, pathlib, subprocess, sys, time
 import tkinter as tk
 from PIL import Image, ImageChops, ImageGrab
 exe = pathlib.Path(sys.argv[1]).resolve(); out = pathlib.Path("measure-out"); out.mkdir(exist_ok=True)
-env = {**os.environ, "LUCENT_FORCE_LIVE": "1"}
+env = {**os.environ, "LUCENT_FORCE_LIVE": "1", "LUCENT_SAME_CARD": "1"}
 def log():
     p = pathlib.Path(os.environ["APPDATA"]) / "lucent" / "exit.log"
     for q in (p, pathlib.Path(os.environ["APPDATA"]) / "lucent-obsidian" / "exit.log"):

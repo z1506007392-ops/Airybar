@@ -175,6 +175,7 @@ static DRAWN_ON: Lazy<Mutex<HashMap<String, i64>>> = Lazy::new(|| Mutex::new(Has
 pub fn drawn_on(label: &str, card: Option<i64>) {
     match card {
         Some(luid) => {
+            exit_log(&format!("compare: {label} draws on {luid:#x}"));
             DRAWN_ON.lock().insert(label.to_string(), luid);
         }
         None if DRAWN_ON.lock().remove(label).is_some() => {
@@ -1124,6 +1125,15 @@ impl Screen {
                 format!("DuplicateOutput: {e} ({})", adapter.GetDesc1().map(|d| from_wide(&d.Description)).unwrap_or_default())
             })?;
             let card = adapter.GetDesc1().map(|d| (i64::from(d.AdapterLuid.HighPart) << 32) | i64::from(d.AdapterLuid.LowPart)).map_err(|e| format!("GetDesc1: {e}"))?;
+            exit_log(&format!("compare: capture on {card:#x} {:?}", adapter.GetDesc1().map(|d| (from_wide(&d.Description), d.VendorId, d.DeviceId, d.Flags))));
+            let mut n = 0;
+            let f: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| e.to_string())?;
+            while let Ok(a) = f.EnumAdapters1(n) {
+                n += 1;
+                exit_log(&format!("compare: adapter {:?}", a.GetDesc1().map(|d| (from_wide(&d.Description), d.VendorId, d.DeviceId, d.Flags, d.AdapterLuid.LowPart, a.EnumOutputs(0).is_ok()))));
+            }
+            let same = std::env::var_os("LUCENT_SAME_CARD").is_some();
+            let card = if same { DRAWN_ON.lock().values().next().copied().unwrap_or(card) } else { card };
             let state = ScreenState { duplication: Some(duplication), fresh: true, dead: false, seq: 0, log: VecDeque::new(), latest: None, metadata: Vec::new() };
             Ok(Screen { card, device, context, output, desktop: desc.DesktopCoordinates, users: AtomicUsize::new(0), state: Mutex::new(state) })
         }
