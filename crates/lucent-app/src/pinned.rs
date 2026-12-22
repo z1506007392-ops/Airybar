@@ -49,7 +49,7 @@ pub struct Saved {
 }
 
 /// The widgets the desktop menu offers, in its order.
-pub const DESK: &[&str] = &["weather", "calendar", "clock", "media", "media-frame", "prayer", "todos", "notes", "ai-chat"];
+pub const DESK: &[&str] = &["weather", "calendar", "clock", "media", "media-frame", "todos", "notes"];
 /// Inner margin of a desktop card around the flyout view, CSS px.
 const DESK_PAD: f32 = 14.0;
 /// The photo card (the Image widget's picture), CSS px.

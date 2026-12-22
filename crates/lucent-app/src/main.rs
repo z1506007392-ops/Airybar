@@ -29,7 +29,7 @@
 pub static RTSSHooksCompatibility: u32 = 0;
 
 mod ambiance;
-mod automations;
+mod event_toasts;
 mod diag;
 mod dock;
 mod floating;
@@ -463,9 +463,7 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
     let _ = std::thread::Builder::new().name("lucent-icons".into()).spawn(move || {
         for key in rx {
             // Tray icons and clipboard thumbnails come as PNG data URLs: the key is the image itself.
-            let mips = if key.starts_with("brand:") {
-                widgets::brand::icon_mips(&key)
-            } else if let Some(name) = key.strip_prefix("lucide:") {
+            let mips = if let Some(name) = key.strip_prefix("lucide:") {
                 ui::icons::lucide_mips(name)
             } else if let Some(theme) = key.strip_prefix("lucent:") {
                 widgets::brand::capsule_png(theme).and_then(ui::icons::icon_mips)
@@ -1310,7 +1308,6 @@ struct App {
     island_wake: Option<Instant>,
     /// The toast overlay; when its next timer runs out.
     toasts: toast::Toasts,
-    reset_toasts: toast::Toasts,
     toast_due: Option<Instant>,
     /// The Alt+Tab switcher, built once the dock shows and kept hidden.
     switcher: Option<switcher::Switcher>,
@@ -1327,10 +1324,6 @@ struct App {
     tray_preview: bool,
     /// The Setup Wizard while it is open.
     wizard: Option<wizard::Wizard>,
-    /// Alerts already fired, AI burn samples, last revenue; when the next prayer alert and calendar window are due.
-    automations: automations::Automations,
-    prayer_due: Option<Instant>,
-    calendar_due: Option<Instant>,
     /// Lucent's own Start menu pins (`kv.start_pins`); None until the user pins or unpins one there.
     start_list: Option<Vec<serde_json::Value>>,
     /// « Annuler la dernière action »: the bar as it was before each change, newest last (30 at most).
@@ -1542,7 +1535,6 @@ impl App {
     /// Put the bar back as it was before the last change.
     fn undo(&mut self, event_loop: &ActiveEventLoop) {
         let Some(snap) = self.history.pop() else { return };
-        lucent_core::diagnostics::action("dock", "menu: undo");
         self.undoing = true;
         if let Err(e) = Db::open().map_err(|e| e.to_string()).and_then(|db| apps_enum::save_pins(&db, snap.pins)) {
             eprintln!("lucent-obsidian: undo pins: {e}");
@@ -1606,25 +1598,18 @@ impl App {
         self.demand = needs;
     }
 
-    /// What is read whatever the docks show (island, pinned widgets, picker, automations).
+    /// What is read whatever the docks show (island, pinned widgets, picker).
     fn extra_needs(&self, needs: &mut Vec<Need>) {
         // The LiveIsland follows the media session whatever the dock shows; pinned widgets read what they read on the bar.
         // The wheel over app icons sets their volume: the mixer is always read.
         needs.push(Need::Mixer);
         // The music bulge and the cover ambiance follow the player even with no music widget on the bar.
-        if self.island_item.is_some() || self.settings.sound_wave || self.settings.music_ambiance || self.settings.automations.track_toast {
+        if self.island_item.is_some() || self.settings.sound_wave || self.settings.music_ambiance {
             needs.push(Need::Media);
         }
         needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
         if let Some(p) = &self.picker {
             needs.extend(p.needs());
-        }
-        // The automations read the calendar, prayer, AI and revenue feeds even with no such widget (the poller only fetches
-        // the providers the user configured, like the Tauri app's).
-        let (a, p) = (&self.settings.automations, &self.settings.prayer);
-        let prayer = !p.alerts.is_empty() && !(p.city.is_empty() && p.mosque_slug.is_empty() && p.jakim_zone.is_empty());
-        if prayer || a.pre_meeting_pause.enabled || a.renewal_reminder.enabled || a.ai_limit_warning.enabled || a.ai_reset.enabled || a.revenue_milestone.enabled {
-            needs.push(Need::Providers);
         }
     }
 
@@ -1637,7 +1622,6 @@ impl App {
         self.gaming = on.then(|| Instant::now() + Duration::from_millis(1500));
         if on {
             self.toasts.dismiss_all();
-            self.reset_toasts.dismiss_all();
         }
         lucent_core::win32::dock::set_gaming(on);
         lucent_core::win32::working_set::set_quiet(on);
@@ -2304,7 +2288,6 @@ impl App {
             overlay::set_excluded(s.panel.hwnd, exclude);
         }
         self.toasts.set_excluded(exclude);
-        self.reset_toasts.set_excluded(exclude);
         for p in &self.pinned {
             if p.panel.live.is_none() {
                 overlay::set_excluded(p.panel.hwnd, exclude);
@@ -2365,7 +2348,6 @@ impl App {
         self.island = None;
         self.pinned.clear();
         self.toasts = toast::Toasts::default();
-        self.reset_toasts = toast::Toasts::default();
         self.picker = None;
         self.settings_panel = None;
         self.wizard = None;
@@ -2410,7 +2392,6 @@ impl App {
         let mut icon = None;
         match &cmd {
             Command::Quit => {
-                lucent_core::diagnostics::action("dock", "menu: restore and quit");
                 return self.quit(event_loop, concat!("main.rs:", line!()));
             }
             Command::AddWidgets => return self.open_picker(event_loop),
@@ -2451,11 +2432,9 @@ impl App {
                 return self.apply_layout(&items);
             }
             Command::FloatWidget(item, at) => {
-                lucent_core::diagnostics::action("dock", "widget pulled out to float");
                 return self.float_widget(event_loop, i, item.clone(), *at);
             }
             Command::RemoveWidget(instance) => {
-                lucent_core::diagnostics::action("dock", "menu: remove widget");
                 let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| &it.instance != instance).collect();
                 // The other docks lose it now; this one keeps its drop melting while the slot closes.
                 return self.apply_layout(&items);
@@ -2582,7 +2561,6 @@ impl App {
                 // Silent over a fullscreen app (the WebView's overlay was too).
                 if i == 0 && full {
                     self.toasts.dismiss_all();
-                    self.reset_toasts.dismiss_all();
                 }
             }
             watch::Event::AutoHide(i, effect) => {
@@ -3526,17 +3504,6 @@ impl App {
                 }
             }
             settings::Do::Quit => self.quit(event_loop, concat!("main.rs:", line!())),
-            settings::Do::ResetHistory => self.automations.reset_history(),
-            settings::Do::Test(rule) => {
-                let Some(bar) = self.bars.first() else { return };
-                let playing = widgets::data::text(bar.dock.widgets.data.get("media:state"), "status") == "Playing";
-                if let Some((t, line)) = automations::test(rule, &self.settings, self.lang, playing, chrono::Local::now()) {
-                    self.toast(event_loop, t);
-                    if let Some(p) = &mut self.settings_panel {
-                        p.note_test(rule, line);
-                    }
-                }
-            }
             settings::Do::Preset(name, save) => {
                 let previous = self.edit_bar;
                 self.edit_bar = self.settings_target;
@@ -3650,8 +3617,6 @@ impl App {
                 p.set_locked(new.notch_locked);
             }
         }
-        // The diagnostics trail: whitelisted values, other keys by name only.
-        lucent_core::diagnostics::settings_saved(&old, &new);
         // A command-line override (--theme, --frost, --lang) lasts until Settings changes that setting.
         if new.theme != old.theme {
             self.options.theme = None;
@@ -3843,14 +3808,8 @@ impl App {
                 return self.quit(event_loop, concat!("main.rs:", line!()));
             }
         }
-        if !same(&new.providers, &old.providers) || !same(&new.prayer, &old.prayer) || new.simulation != old.simulation {
+        if !same(&new.providers, &old.providers) || new.simulation != old.simulation {
             self.runner.send(Act::RefreshAll);
-        }
-        if !same(&new.prayer, &old.prayer) {
-            self.prayer_alerts(event_loop);
-        }
-        if !same(&new.automations, &old.automations) {
-            self.calendar_alerts(event_loop, None);
         }
         if let Some(p) = &self.picker {
             p.panel.redraw();
@@ -4074,36 +4033,8 @@ impl App {
         }
     }
 
-    fn reset_anchor(&self) -> Option<toast::Anchor> {
-        let bar = self.bars.first()?;
-        let (work, _) = self.base(&bar.monitor)?;
-        let scale = bar.scale;
-        let center_x = work.right - ((toast::W * 0.5 + 16.0) as f64 * scale).round() as i32;
-        let mut edge_y = work.bottom;
-        let pill = bar.to_screen(bar.dock.target_pill());
-        if pill[0] + pill[2] > center_x as f32 - toast::W * scale as f32 / 2.0
-            && pill[1] + pill[3] > work.bottom as f32 - 120.0 * scale as f32 {
-            edge_y = edge_y.min(pill[1] as i32);
-        }
-        Some(toast::Anchor { center_x, edge_y, up: true, scale })
-    }
-
-    fn show_reset(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(t) = self.automations.take_reset(&self.settings, self.lang) else { return };
-        if self.settings.do_not_disturb || self.gaming.is_some() || self.bars.first().is_none_or(|b| b.full) { return; }
-        let Some(anchor) = self.reset_anchor() else { return };
-        let exclude = self.panels_excluded();
-        match self.reset_toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude) {
-            Ok(()) if self.settings.automations.ai_reset.sound => {
-                lucent_core::win32::notify::chime();
-            }
-            Ok(()) => {}
-            Err(e) => eprintln!("lucent-obsidian: quota notification: {e}"),
-        }
-    }
-
     fn toast_event(&mut self, id: WindowId, event: WindowEvent) {
-        let stack = if self.reset_toasts.owns(id) { &mut self.reset_toasts } else { &mut self.toasts };
+        let stack = &mut self.toasts;
         if !matches!(event, WindowEvent::RedrawRequested) {
             stack.window_event(id, &event);
             return;
@@ -4123,106 +4054,20 @@ impl App {
     /// one lasts 45 s: time to check that hovering it holds it.
     fn demo_toasts(&mut self, event_loop: &ActiveEventLoop) {
         use lucent_core::i18n::{ui, ui_fill};
-        use toast::{Toast, ToastAction};
+        use toast::Toast;
         let l = self.lang;
-        let renewal = Toast {
-            action_label: Some(ui(l, "toast.renewal.keep").into()),
-            action: Some(ToastAction::Dismiss),
-            secondary_label: Some(ui(l, "toast.renewal.cancel").into()),
-            secondary_action: Some(ToastAction::Dismiss),
-            ..Toast::new("demo-renewal", "renewal", ui_fill(l, "toast.renewal.title", &[("title", "Netflix"), ("day", ui(l, "fmt.tomorrow"))]), Some(ui(l, "toast.renewal.prompt").into()))
-        };
         for t in [
             Toast::new("demo-usb", "success", ui(l, "usb.safe"), Some("KINGSTON (E:)".into())).lasting(6000),
-            Toast::new("demo-prayer", "prayer", ui_fill(l, "prayer.toast.now", &[("name", ui(l, "prayer.maghrib")), ("time", "17:20")]), Some("Paris".into())).lasting(9000),
-            renewal.lasting(12_000),
             Toast::new("demo-failed", "warning", ui_fill(l, "sysmenu.failed", &[("action", "volume")]), Some("no audio device".into())).lasting(45_000),
         ] {
             self.toast(event_loop, t);
         }
     }
 
-    /// Events that end in a toast: failures, eject results, prayer times, AI quotas, calendar rules, revenue.
+    /// Events that end in a toast: failures and eject results.
     fn automate(&mut self, event_loop: &ActiveEventLoop, topic: &str, v: &serde_json::Value) {
         let Some(bar) = self.bars.first() else { return };
-        if let Some(t) = automations::from_event(topic, v, bar.dock.widgets.data.get("usb"), self.lang) {
-            return self.toast(event_loop, t);
-        }
-        // Music starting inside a meeting's window pauses it too (the dock's media state is applied after this).
-        if topic == "media:state" {
-            if let Some(t) = self.automations.track(v, self.settings.automations.track_toast) {
-                self.toast(event_loop, t);
-            }
-            let Some(bar) = self.bars.first() else { return };
-            let was = widgets::data::text(bar.dock.widgets.data.get("media:state"), "status") == "Playing";
-            if !was && widgets::data::text(v, "status") == "Playing" {
-                self.calendar_alerts(event_loop, None);
-            }
-            return;
-        }
-        let Some(id) = automations::provider_of(topic, v) else { return };
-        self.automations.observe_reset(id, v, &self.settings, self.lang, chrono::Utc::now().timestamp_millis());
-        // The dock has the data now (it is applied after this): read it from the event.
-        let data = v.get("data").cloned().unwrap_or_default();
-        match id {
-            "prayer" => {
-                self.prayer_due = None;
-                return self.prayer_alerts_from(event_loop, data);
-            }
-            "calendar" => return self.calendar_alerts(event_loop, Some(data)),
-            _ if data.is_null() => return,
-            _ => {}
-        }
-        let settings = bar.dock.settings.clone();
-        let now = chrono::Local::now();
-        let revenue = self.automations.revenue(id, &data, &settings, self.lang, now.timestamp_millis());
-        for t in self.automations.ai(id, &data, &settings, self.lang, now).into_iter().chain(revenue) {
-            self.toast(event_loop, t);
-        }
-    }
-
-    /// The pre-meeting pause and renewal reminders on the calendar feed (`data`, else the dock's copy), and a wake-up
-    /// for the next event entering a window.
-    fn calendar_alerts(&mut self, event_loop: &ActiveEventLoop, data: Option<serde_json::Value>) {
-        let Some(bar) = self.bars.first() else { return };
-        let data = data.unwrap_or_else(|| bar.dock.widgets.data.provider("calendar").get("data").cloned().unwrap_or_default());
-        let playing = widgets::data::text(bar.dock.widgets.data.get("media:state"), "status") == "Playing";
-        let settings = bar.dock.settings.clone();
-        let now = chrono::Local::now();
-        let out = self.automations.calendar(&data, &settings, self.lang, playing, now);
-        self.calendar_due = out.next.and_then(|n| (n - now).to_std().ok()).map(|d| Instant::now() + d);
-        if out.pause {
-            self.runner.send(Act::Media(lucent_core::win32::media_smtc::MediaCommand::Pause));
-        }
-        for t in out.toasts {
-            self.toast(event_loop, t);
-        }
-    }
-
-    fn prayer_alerts(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(bar) = self.bars.first() else { return };
-        let data = bar.dock.widgets.data.provider("prayer").get("data").cloned().unwrap_or_default();
-        self.prayer_alerts_from(event_loop, data);
-    }
-
-    /// Prayer alerts due now, and a wake-up for the next one (no timer while none is set).
-    fn prayer_alerts_from(&mut self, event_loop: &ActiveEventLoop, data: serde_json::Value) {
-        let Some(bar) = self.bars.first() else { return };
-        let settings = bar.dock.settings.clone();
-        let full = bar.full;
-        let now = chrono::Local::now();
-        let (toasts, next) = self.automations.prayer(&data, &settings, self.lang, now);
-        self.prayer_due = next.and_then(|n| (n - now).to_std().ok()).map(|d| Instant::now() + d);
-        for (t, adhan) in toasts {
-            // PrayerScheduler: the Windows notification and the chime stay silent under « Ne pas déranger ».
-            if !settings.do_not_disturb && self.gaming.is_none() && !full {
-                if settings.prayer.native_toasts {
-                    lucent_core::win32::notify::toast(&t.title, t.subtitle.as_deref().unwrap_or_default());
-                }
-                if settings.prayer.chime && adhan {
-                    lucent_core::win32::notify::chime();
-                }
-            }
+        if let Some(t) = event_toasts::from_event(topic, v, bar.dock.widgets.data.get("usb"), self.lang) {
             self.toast(event_loop, t);
         }
     }
@@ -4458,14 +4303,6 @@ impl ApplicationHandler<UserEvent> for App {
                 self.watch.poke();
             }
             UserEvent::Watch(e) => self.on_watch(e, event_loop),
-            UserEvent::Data(topic, v) if topic == "prayer:place" => {
-                if let Ok(place) = serde_json::from_value::<widgets::act::PrayerPlace>(v) {
-                    let mut s = self.settings.clone();
-                    place.apply(&mut s.prayer);
-                    self.apply_settings(event_loop, s, true);
-                    self.save_settings();
-                }
-            }
             UserEvent::Data(topic, v) if topic == "settings" => {
                 // A widget changed a setting (Focus, prayer bells, the Start picture), already saved. Only the keys
                 // widgets write are taken: the rest may carry command-line overrides (--theme, --frost) or a Settings
@@ -4473,8 +4310,6 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Ok(w) = serde_json::from_value::<Settings>(v) {
                     let mut s = self.settings.clone();
                     s.do_not_disturb = w.do_not_disturb;
-                    s.prayer.alerts = w.prayer.alerts;
-                    s.prayer.reminder_minutes = w.prayer.reminder_minutes;
                     s.start_button_image_path = w.start_button_image_path;
                     if s.start_button_image_path.is_some() {
                         s.start_button_windows_logo = false;
@@ -4798,7 +4633,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.island.as_ref().is_some_and(|is| is.panel.window.id() == id) {
             return self.island_event(event);
         }
-        if self.toasts.owns(id) || self.reset_toasts.owns(id) {
+        if self.toasts.owns(id) {
             return self.toast_event(id, event);
         }
         if self.switcher.as_ref().is_some_and(|s| s.panel.window.id() == id) {
@@ -5158,10 +4993,6 @@ impl ApplicationHandler<UserEvent> for App {
                 eprintln!("lucent-obsidian: island position: {e}");
             }
         }
-        if self.prayer_due.is_some_and(|d| now >= d) {
-            self.prayer_due = None;
-            self.prayer_alerts(event_loop);
-        }
         if let Some(p) = self.picker.as_mut().filter(|p| p.wake.is_some_and(|w| now >= w)) {
             p.wake = None;
             p.panel.redraw();
@@ -5178,29 +5009,12 @@ impl ApplicationHandler<UserEvent> for App {
             self.look_due = Some(now + Duration::from_secs(30));
             self.follow_look_now(event_loop);
         }
-        if self.calendar_due.is_some_and(|d| now >= d) {
-            self.calendar_due = None;
-            self.calendar_alerts(event_loop, None);
-        }
-        for (key, json) in self.automations.take_saves() {
-            if let Err(e) = self.host.db().kv_set(key, &json) {
-                eprintln!("lucent-obsidian: {key}: {e}");
-            }
-        }
         if !self.toasts.is_empty() {
             if let Some(a) = self.toast_anchor() {
                 self.toasts.set_anchor(a);
             }
         }
-        if self.automations.reset_due.is_some_and(|due| now >= due) {
-            self.show_reset(event_loop);
-        }
-        if !self.reset_toasts.is_empty() {
-            if let Some(a) = self.reset_anchor() {
-                self.reset_toasts.set_anchor(a);
-            }
-        }
-        self.toast_due = self.toasts.tick(now).into_iter().chain(self.reset_toasts.tick(now)).chain(self.automations.reset_due).min();
+        self.toast_due = self.toasts.tick(now);
         if self.switcher.as_mut().is_some_and(|s| s.tick(now)) {
             self.draw_switcher();
             if let Some(s) = &mut self.switcher {
@@ -5208,7 +5022,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         let save = self.island.as_ref().and_then(|is| is.save_at);
-        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
+        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(save).chain(self.toast_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         let next = next.into_iter().chain(self.ambiance.due()).chain(self.ambient_cover_due).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -5410,7 +5224,6 @@ fn main() {
     if shell::run_guardian() {
         return;
     }
-    lucent_core::diagnostics::mark_start();
     // « Over administrator apps »: the elevated copy that installs or removes the key helper.
     if args.first().is_some_and(|a| a == admin_keys::SETUP_FLAG) {
         std::process::exit(admin_keys::run_setup(&args[1..]));
@@ -5528,7 +5341,8 @@ fn main() {
     let poller = Poller::start(host.clone());
     let runner = Runner::start(host.clone(), rt_handle.clone(), poller.clone());
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
-    let automations = automations::Automations::load(host.db(), chrono::Utc::now().timestamp_millis());
+    // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
+    lucent_core::storage::secrets::prune(host.db());
     let (db_pinned, db_island) = detached_widgets(host.db());
     let db_floats = host.db().kv_get("floating_pictures").map(|j| floating::parse(&j)).unwrap_or_default();
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
@@ -5590,7 +5404,6 @@ fn main() {
         island_wake: None,
         island_item: db_island,
         toasts: toast::Toasts::default(),
-        reset_toasts: toast::Toasts::default(),
         toast_due: None,
         switcher: None,
         win_opened: None,
@@ -5600,9 +5413,6 @@ fn main() {
         look_due: Some(Instant::now() + Duration::from_secs(2)),
         tray_preview: false,
         wizard: None,
-        automations,
-        prayer_due: None,
-        calendar_due: None,
         start_list: db_start_pins.clone(),
         history: Vec::new(),
         retired_icons: HashSet::new(),
@@ -5695,34 +5505,6 @@ mod tests {
         assert!(is_preview_exe(Path::new("Lucent-Obsidian-Preview.EXE")));
         assert!(!is_preview_exe(Path::new("lucent-obsidian.exe")));
         assert!(!is_preview_exe(Path::new("lucent-obsidian-preview.exe/lucent-obsidian.exe")));
-    }
-
-    #[test]
-    fn prayer_place_events_survive_an_unrelated_save() {
-        use widgets::act::PrayerPlace;
-        let mut settings = Settings::default();
-        settings.prayer.reminder_minutes = 15;
-        for place in [
-            PrayerPlace::Mosque { slug: "centre".into(), name: "Centre".into() },
-            PrayerPlace::City { name: "Paris".into(), lat: 48.85, lon: 2.35 },
-        ] {
-            let event = serde_json::to_value(&place).unwrap();
-            serde_json::from_value::<PrayerPlace>(event).unwrap().apply(&mut settings.prayer);
-            settings.theme = "cobalt".into();
-            settings = Settings::parse(&serde_json::to_string(&settings).unwrap()).0;
-            let p = &settings.prayer;
-            assert_eq!(p.reminder_minutes, 15);
-            match place {
-                PrayerPlace::Mosque { slug, name } => {
-                    assert_eq!(p.source, "mawaqit");
-                    assert_eq!((&p.mosque_slug, &p.mosque_name), (&slug, &name));
-                }
-                PrayerPlace::City { name, lat, lon } => {
-                    assert_eq!(p.source, "city");
-                    assert_eq!((&p.city, p.latitude, p.longitude), (&name, lat, lon));
-                }
-            }
-        }
     }
 
     #[test]

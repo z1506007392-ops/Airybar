@@ -831,12 +831,6 @@ fn open_search() {
     }
 }
 
-/// Bug report: helper started, lone Win presses handed to the dock page and the last one it answered. The key state
-/// itself (`WIN_DOWN` / `WIN_CHORD`) lives in the helper process.
-pub fn diagnostics() -> serde_json::Value {
-    serde_json::json!({ "helperRunning": HOOK_THREAD.load(Ordering::SeqCst) != 0, "presses": PRESSES.load(Ordering::SeqCst), "answered": ANSWERED.load(Ordering::SeqCst) })
-}
-
 /// The dock handled press `press` (Tauri: `winkey_ack`).
 pub fn answered(press: u64) {
     ANSWERED.fetch_max(press, Ordering::SeqCst);

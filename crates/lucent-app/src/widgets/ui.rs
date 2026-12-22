@@ -102,7 +102,6 @@ pub mod glyph {
     pub const UNLOCK: char = '\u{E785}';
     pub const CHAT: char = '\u{E8BD}';
     pub const DOWNLOAD: char = '\u{E896}';
-    pub const FIRE: char = '\u{ECAD}';
     pub const BELL: char = '\u{EA8F}';
     pub const BELL_OFF: char = '\u{E7ED}';
     pub const CHEVRON_LEFT: char = '\u{E76B}';

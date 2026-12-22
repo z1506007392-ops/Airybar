@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use lucent_core::host::HostRef;
-use lucent_core::providers::{api_poller, prayer_times};
+use lucent_core::providers::api_poller;
 use lucent_core::storage::{media, secrets, shelf};
 use lucent_core::win32::file_drag::Dropped;
 use lucent_core::win32::games;
@@ -27,29 +27,6 @@ pub enum ProfileOp {
     Switch(String),
     Delete(String),
     Rename(String, String),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
-pub enum PrayerPlace {
-    Mosque { slug: String, name: String },
-    City { name: String, lat: f64, lon: f64 },
-}
-
-impl PrayerPlace {
-    pub fn apply(self, prayer: &mut lucent_core::storage::settings::PrayerConfig) {
-        match self {
-            Self::Mosque { slug, name } => {
-                prayer.source = "mawaqit".into();
-                prayer.mosque_slug = slug;
-                prayer.mosque_name = name;
-            }
-            Self::City { name, lat, lon } => {
-                prayer.source = "city".into();
-                prayer.city = name;
-                (prayer.latitude, prayer.longitude) = (lat, lon);
-            }
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,20 +81,6 @@ pub enum Act {
     Setup(String),
     /// Replace the administrator key helper set up by an older Lucent (answered as `admin:update`).
     UpdateAdminKeys,
-    /// Open an AI provider's official CLI sign-in and watch for its credentials (`accounts::start_login`).
-    SignIn(&'static str),
-    /// AI chat: which AIs can answer, the models downloaded through Ollama included as `local:<name>` (answered as
-    /// `chat:ais`, a list of ids).
-    ChatAis,
-    /// AI chat: one reply (request id, AI id, the conversation as `(who, text)`), answered as `chat:reply`
-    /// `{ id, who, text }` or `{ id, who, error }`.
-    Chat(u64, String, Vec<(String, String)>),
-    /// Settings › AI Chat, local models (`providers::local_ai`): every one answers `local-ai` with the whole status.
-    LocalStatus,
-    LocalInstall,
-    LocalStart,
-    LocalPull(String),
-    LocalDelete(String),
     ClearRam,
     Power(PowerAction),
     /// Windows' battery saver on / off.
@@ -187,11 +150,6 @@ pub enum Act {
     WifiConnect(String),
     /// Leave the connected Wi-Fi network.
     WifiDisconnect,
-    /// Prayer bells (`prayer.alerts`) and the reminder lead time, saved to the settings.
-    PrayerAlerts(Vec<String>),
-    PrayerReminder(u32),
-    /// The prayer place picked in the widget's flyout.
-    PrayerPlace(PrayerPlace),
     /// Bring Liner forward, or start it.
     OpenLiner,
     /// Read a note; answered as the topic `note:<id>` (a string).
@@ -216,10 +174,8 @@ pub enum Act {
     Toast(crate::toast::Toast),
     /// Settings: store (or with "" remove) a DPAPI secret, answered as `secrets` (the stored names).
     Secret(&'static str, String),
-    /// Settings: city search (target "weather" | "prayer", query, language), answered as `geocode`.
+    /// Settings: city search (target "weather", query, language), answered as `geocode`.
     Geocode(&'static str, String, &'static str),
-    /// Settings: Mawaqit mosque search (or a pasted mosque link), answered as `mosques`.
-    Mosques(String),
     /// Settings: Windows' Open dialog over the Settings window (its HWND, the dialog title); the picture is copied
     /// into `widget_media` and becomes the Start button's.
     StartImage(isize, String),
@@ -239,8 +195,6 @@ pub enum Act {
     FloatFiles(Vec<String>),
     /// Refetch every configured provider (accounts, places or handles changed).
     RefreshAll,
-    /// Settings › About: Windows' Save dialog over Settings (its HWND), then the sanitized diagnostics written there.
-    DiagExport(isize, &'static str),
 }
 
 fn value<T: Serialize>(v: &T) -> Value {
@@ -495,7 +449,6 @@ static FAILURES: OnceLock<HostRef> = OnceLock::new();
 pub(crate) fn report(what: &str, r: Result<(), String>) {
     if let Err(e) = r {
         eprintln!("lucent-obsidian: {what} failed: {e}");
-        lucent_core::diagnostics::note(what, "error", &e);
         if let Some(host) = FAILURES.get() {
             host.emit("act:failed", serde_json::json!({ "what": what, "error": e }));
         }
@@ -799,96 +752,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Refresh(id) => refresh(host, rt, &id),
         Act::Setup(id) => emit("open:setup", Value::String(id)),
         Act::UpdateAdminKeys => emit("admin:update", Value::Null),
-        Act::SignIn(id) => match lucent_core::providers::accounts::start_login(host, id) {
-            Ok(watch) => drop(rt.spawn(watch)),
-            Err(e) => report("sign in", Err(e)),
-        },
-        Act::ChatAis => {
-            let (host, rt) = (host.clone(), rt.clone());
-            slow("chat-ais", move || {
-                use lucent_core::{providers::chat, providers::local_ai, storage::secrets};
-                let mut ids: Vec<String> = chat::CHAT_AIS.iter().filter(|p| chat::available(p, |n| secrets::get(host.db(), n))).map(|p| p.to_string()).collect();
-                ids.extend(rt.block_on(local_ai::chat_ids()));
-                chat::rank(&mut ids);
-                host.emit("chat:ais", serde_json::json!(ids));
-            });
-        }
-        Act::Chat(id, who, turns) if who.starts_with(lucent_core::providers::local_ai::PREFIX) => {
-            let host = host.clone();
-            rt.spawn(async move {
-                use lucent_core::providers::{chat, local_ai};
-                let turns: Vec<chat::Turn> = turns.into_iter().map(|(who, text)| chat::Turn { who, text }).collect();
-                let answer = match local_ai::reply(&who[local_ai::PREFIX.len()..], &turns).await {
-                    Ok(text) => serde_json::json!({ "id": id, "who": who, "text": text }),
-                    Err(error) => serde_json::json!({ "id": id, "who": who, "error": error }),
-                };
-                host.emit("chat:reply", answer);
-            });
-        }
-        Act::LocalStatus => {
-            let host = host.clone();
-            rt.spawn(async move { host.emit("local-ai", lucent_core::providers::local_ai::status().await) });
-        }
-        Act::LocalStart => {
-            report("start Ollama", lucent_core::providers::local_ai::start());
-            // Ollama takes a few seconds to answer once started.
-            let host = host.clone();
-            rt.spawn(async move {
-                for _ in 0..10 {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    let s = lucent_core::providers::local_ai::status().await;
-                    let up = s["running"].as_bool() == Some(true);
-                    host.emit("local-ai", s);
-                    if up {
-                        break;
-                    }
-                }
-            });
-        }
-        Act::LocalInstall | Act::LocalPull(_) | Act::LocalDelete(_) => {
-            let host = host.clone();
-            rt.spawn(async move {
-                use lucent_core::providers::local_ai;
-                let tick = |_: &local_ai::Job| {
-                    let host = host.clone();
-                    // The status reads the job the download just stored.
-                    tokio::spawn(async move { host.emit("local-ai", local_ai::status().await) });
-                };
-                let r = match &act {
-                    Act::LocalInstall => local_ai::install(tick).await,
-                    Act::LocalPull(m) => local_ai::pull(m, tick).await,
-                    Act::LocalDelete(m) => local_ai::delete(m).await,
-                    _ => Ok(()),
-                };
-                report("local AI", r);
-                host.emit("local-ai", local_ai::status().await);
-            });
-        }
-        Act::Chat(id, who, turns) if !lucent_core::providers::chat::keys(&who).is_empty() => {
-            let host = host.clone();
-            rt.spawn(async move {
-                use lucent_core::{providers::chat, storage::secrets};
-                let turns: Vec<chat::Turn> = turns.into_iter().map(|(who, text)| chat::Turn { who, text }).collect();
-                let answer = match chat::reply_with_key(&who, &turns, |n| secrets::get(host.db(), n)).await {
-                    Ok(text) => serde_json::json!({ "id": id, "who": who, "text": text }),
-                    Err(error) => serde_json::json!({ "id": id, "who": who, "error": error }),
-                };
-                host.emit("chat:reply", answer);
-            });
-        }
-        Act::Chat(id, who, turns) => {
-            let host = host.clone();
-            // Up to 4 minutes: its own thread, never the act queue.
-            slow("chat", move || {
-                use lucent_core::providers::chat;
-                let turns: Vec<chat::Turn> = turns.into_iter().map(|(who, text)| chat::Turn { who, text }).collect();
-                let answer = match chat::reply(&who, &turns) {
-                    Ok(text) => serde_json::json!({ "id": id, "who": who, "text": text }),
-                    Err(error) => serde_json::json!({ "id": id, "who": who, "error": error }),
-                };
-                host.emit("chat:reply", answer);
-            });
-        }
         // Slow or blocking: shell, devices, radios, the whole process list.
         Act::Radio(kind, on) => slow("radio", move || report("radio", telemetry::set_radio(kind, on))),
         Act::Hotspot(on) => slow("hotspot", move || report("hotspot", telemetry::set_hotspot(on))),
@@ -973,13 +836,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             rt.spawn(async move {
                 let r = api_poller::geocode(&q, lang).await;
                 host.emit("geocode", serde_json::json!({ "target": target, "query": q, "places": r.as_ref().ok(), "error": r.as_ref().err() }));
-            });
-        }
-        Act::Mosques(q) => {
-            let host = host.clone();
-            rt.spawn(async move {
-                let r = prayer_times::search(&api_poller::CLIENT, &q).await;
-                host.emit("mosques", serde_json::json!({ "query": q, "list": r.as_ref().ok().map(value), "error": r.as_ref().err() }));
             });
         }
         Act::StartImage(owner, title) => {
@@ -1074,11 +930,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             });
         }
         Act::RefreshAll => refresh_all(host, rt),
-        Act::DiagExport(owner, lang) => {
-            let host = host.clone();
-            let lang = lucent_core::i18n::Lang::parse(lang);
-            slow("diagnostics", move || report("diagnostics export", crate::diag::export(&host, owner, lang)));
-        }
         Act::Dnd(on) => edit_settings(host, |s| s.do_not_disturb = on),
         Act::Flag(name, on) => edit_settings(host, |s| match name {
             "clear" => s.clear_mode = on,
@@ -1087,10 +938,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             "capture" => s.capture_visible = on,
             _ => {}
         }),
-        Act::PrayerAlerts(keys) => edit_settings(host, |s| s.prayer.alerts = keys),
-        Act::PrayerReminder(m) => edit_settings(host, |s| s.prayer.reminder_minutes = m),
-        // Apply just the place on the event loop, against the live settings.
-        Act::PrayerPlace(p) => emit("prayer:place", value(&p)),
         Act::WifiDisconnect => {
             let poller = poller.clone();
             slow("wifi", move || {

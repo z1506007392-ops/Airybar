@@ -7,105 +7,6 @@ use super::db::Db;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PreMeetingRule {
-    pub enabled: bool,
-    pub minutes: u32,
-}
-impl Default for PreMeetingRule {
-    fn default() -> Self {
-        Self { enabled: true, minutes: 2 }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct AiResetRule {
-    pub enabled: bool,
-    pub sound: bool,
-    pub claude: bool,
-    pub chatgpt: bool,
-    pub gemini: bool,
-    pub glm: bool,
-    pub antigravity: bool,
-}
-
-impl Default for AiResetRule {
-    fn default() -> Self {
-        Self { enabled: true, sound: false, claude: true, chatgpt: true, gemini: true, antigravity: true, glm: true }
-    }
-}
-
-impl AiResetRule {
-    pub fn allows(&self, id: &str) -> bool {
-        self.enabled && match id {
-            "claude" => self.claude,
-            "chatgpt" => self.chatgpt,
-            "gemini" => self.gemini,
-            "glm" => self.glm,
-            "antigravity" => self.antigravity,
-            _ => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct AiLimitRule {
-    pub enabled: bool,
-    pub threshold_percent: f64,
-    /// Second, louder warning (once per reset window as well).
-    pub critical_percent: f64,
-    pub horizon_hours: f64,
-}
-impl Default for AiLimitRule {
-    fn default() -> Self {
-        Self { enabled: true, threshold_percent: 85.0, critical_percent: 95.0, horizon_hours: 24.0 }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct RevenueRule {
-    pub enabled: bool,
-    pub milestones: Vec<f64>,
-}
-impl Default for RevenueRule {
-    fn default() -> Self {
-        Self { enabled: true, milestones: vec![1000.0, 3000.0, 5000.0, 10000.0] }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct RenewalRule {
-    pub enabled: bool,
-    pub hours: f64,
-    pub keywords: Vec<String>,
-}
-impl Default for RenewalRule {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            hours: 24.0,
-            keywords: ["renewal", "subscription", "billing", "renews"].iter().map(|s| s.to_string()).collect(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Automations {
-    pub pre_meeting_pause: PreMeetingRule,
-    pub ai_limit_warning: AiLimitRule,
-    pub ai_reset: AiResetRule,
-    pub revenue_milestone: RevenueRule,
-    pub renewal_reminder: RenewalRule,
-    /// A notification when the song changes.
-    pub track_toast: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
 pub struct WorldClock {
     pub label: String,
     pub time_zone: String,
@@ -114,93 +15,20 @@ pub struct WorldClock {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProviderConfig {
-    pub leetcode_username: String,
-    pub github_username: String,
-    pub x_username: String,
-    pub youtube_channel_id: String,
-    pub instagram_user_id: String,
-    pub tiktok_username: String,
-    pub gmail_address: String,
-    pub api_counter_url: String,
-    pub api_counter_json_path: String,
-    pub api_counter_label: String,
     pub weather_latitude: f64,
     pub weather_longitude: f64,
     pub weather_city: String,
     pub weather_fahrenheit: bool,
-    pub revenue_goal: f64,
-    pub deepseek_budget: f64,
-    pub grok_budget: f64,
-    /// Read Gemini CLI / Codex CLI credentials from the user's profile when no token is set.
-    pub use_local_cli_credentials: bool,
     pub poll_minutes: u32,
 }
 impl Default for ProviderConfig {
     fn default() -> Self {
         Self {
-            leetcode_username: String::new(),
-            github_username: String::new(),
-            x_username: String::new(),
-            youtube_channel_id: String::new(),
-            instagram_user_id: String::new(),
-            tiktok_username: String::new(),
-            gmail_address: String::new(),
-            api_counter_url: String::new(),
-            api_counter_json_path: String::new(),
-            api_counter_label: "API calls".into(),
             weather_latitude: 40.7128,
             weather_longitude: -74.0060,
             weather_city: "New York".into(),
             weather_fahrenheit: true,
-            revenue_goal: 15000.0,
-            deepseek_budget: 50.0,
-            grok_budget: 50.0,
-            use_local_cli_credentials: false,
             poll_minutes: 5,
-        }
-    }
-}
-
-/// « Heures de prière »: where the timetable comes from and which prayers ring.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct PrayerConfig {
-    /// "mawaqit" (a mosque's own timetable) | "city" (Aladhan astronomical calculation).
-    pub source: String,
-    pub mosque_slug: String,
-    pub mosque_name: String,
-    pub city: String,
-    pub latitude: f64,
-    pub longitude: f64,
-    /// Aladhan method id: 3 MWL (default), 12 UOIF France, 2 ISNA, 4 Umm al-Qura, 17 JAKIM Malaysia.
-    pub method: u32,
-    /// Reminder before the adhan: 0 (off), 5, 10 or 15 minutes.
-    pub reminder_minutes: u32,
-    /// Prayers that notify: fajr, sunrise, dhuhr, asr, maghrib, isha.
-    pub alerts: Vec<String>,
-    pub chime: bool,
-    pub native_toasts: bool,
-    /// Official JAKIM zone (« SGR01 »): with method 17, the timetable comes from JAKIM's e-Solat instead of Aladhan.
-    pub jakim_zone: String,
-    /// Asr by the Hanafi school (a shadow twice the object's length), later than the others'. For a city's times only.
-    pub asr_hanafi: bool,
-}
-impl Default for PrayerConfig {
-    fn default() -> Self {
-        Self {
-            source: "city".into(),
-            mosque_slug: String::new(),
-            mosque_name: String::new(),
-            city: String::new(),
-            latitude: 0.0,
-            longitude: 0.0,
-            method: 3,
-            reminder_minutes: 10,
-            alerts: ["fajr", "dhuhr", "asr", "maghrib", "isha"].map(String::from).to_vec(),
-            chime: true,
-            native_toasts: true,
-            jakim_zone: String::new(),
-            asr_hanafi: false,
         }
     }
 }
@@ -470,9 +298,7 @@ pub struct Settings {
     pub pomodoro_focus_minutes: u32,
     pub pomodoro_break_minutes: u32,
     pub world_clocks: Vec<WorldClock>,
-    pub automations: Automations,
     pub providers: ProviderConfig,
-    pub prayer: PrayerConfig,
 }
 
 impl Default for WorldClock {
@@ -604,9 +430,7 @@ impl Default for Settings {
                 WorldClock { label: "LDN".into(), time_zone: "Europe/London".into() },
                 WorldClock { label: "TYO".into(), time_zone: "Asia/Tokyo".into() },
             ],
-            automations: Automations::default(),
             providers: ProviderConfig::default(),
-            prayer: PrayerConfig::default(),
         }
     }
 }
@@ -670,11 +494,6 @@ impl Settings {
             // cursor touches the screen edge, so the old default becomes "completely hidden".
             // "native" (explicit choice, or set by the emergency hotkey) is left alone.
             settings.taskbar_mode = "completely_hidden".into();
-        }
-        if stored < 3 && settings.automations.pre_meeting_pause.minutes == 5 {
-            // Revision 3: media pauses 2 minutes before a meeting (the old default was 5). A value
-            // the user picked themselves is kept.
-            settings.automations.pre_meeting_pause.minutes = 2;
         }
         if stored < 4 {
             // Revision 4: the 3-stop frost picker became the continuous « Clair ↔ Givré » slider, and
@@ -1045,19 +864,6 @@ mod tests {
             assert!(!changed);
             assert_eq!(s.taskbar_mode, mode);
         }
-    }
-
-    #[test]
-    fn meeting_pause_moves_to_two_minutes_and_ai_warnings_gain_a_critical_level() {
-        let (s, changed) = Settings::parse(r#"{"schema":2,"automations":{"preMeetingPause":{"enabled":true,"minutes":5}}}"#);
-        assert!(changed);
-        assert_eq!(s.automations.pre_meeting_pause.minutes, 2);
-        assert_eq!(s.automations.ai_limit_warning.threshold_percent, 85.0);
-        assert_eq!(s.automations.ai_limit_warning.critical_percent, 95.0);
-        // A custom lead time survives.
-        let (s, _) = Settings::parse(r#"{"schema":2,"automations":{"preMeetingPause":{"enabled":true,"minutes":10}}}"#);
-        assert_eq!(s.automations.pre_meeting_pause.minutes, 10);
-        assert_eq!(Settings::default().automations.pre_meeting_pause.minutes, 2);
     }
 
     #[test]

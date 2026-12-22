@@ -144,8 +144,6 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("menu.endTask", "End task", "Fin de tâche"),
     ("menu.copyPath", "Copy as path", "Copier comme chemin"),
     ("menu.properties", "Properties", "Propriétés"),
-    ("prayer.jakimZone", "JAKIM zone", "Zone JAKIM"),
-    ("prayer.jakimZoneHint", "Official times from JAKIM e-Solat for your zone", "Horaires officiels JAKIM e-Solat de votre zone"),
     ("widget.wifi.name", "Wi-Fi", "Wi-Fi"),
     ("widget.antigravity.name", "Antigravity", "Antigravity"),
     ("account.signIn.antigravity", "Sign in with Antigravity", "Se connecter avec Antigravity"),

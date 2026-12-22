@@ -26,7 +26,6 @@ pub mod hidpp;
 pub mod jump_list;
 pub mod meter;
 pub mod microphone;
-pub mod notify;
 pub mod os;
 pub mod power;
 pub mod recent;
