@@ -331,8 +331,6 @@ const en = {
   "picker.inDock": "{count} in dock",
   "picker.noMatch": "No widgets match “{query}”.",
 
-  // ------------------------------------------------------------ media
-
   "dock.showDesktop": "Show desktop",
 
   // ------------------------------------------------------------ screen time
@@ -351,12 +349,6 @@ const en = {
   "calendar.outOfRange": "Events are loaded for the next 14 days.",
   "calendar.eventCount": "{count} events",
   "calendar.oneEvent": "1 event",
-
-  // ------------------------------------------------------------ AI usage
-
-  // ------------------------------------------------------------ revenue
-
-  // ------------------------------------------------------------ mail, social, developer
 
   // ------------------------------------------------------------ system
   "toggle.wifi": "Wi-Fi",
@@ -434,8 +426,7 @@ const en = {
   "folders.recentShort": "Recent",
   "folders.recycle": "Recycle Bin",
 
-  // ------------------------------------------------------------ automation toasts
-
+  // ------------------------------------------------------------ toasts
   "toast.test.sampleMeeting": "Design review",
 
   // ------------------------------------------------------------ settings
@@ -720,7 +711,7 @@ const en = {
   "recipes.minimal-dock.name": "Minimalist Dock",
   "recipes.minimal-dock.desc": "Apps only, centred glass, clock at the end",
   "recipes.power-dev.name": "Power-User Dev Bar",
-  "recipes.power-dev.desc": "Search, apps, GitHub, AI limits, CPU / GPU / RAM and virtual desktops",
+  "recipes.power-dev.desc": "Search, apps, virtual desktops, CPU / GPU / RAM and clipboard",
   "recipes.win11-strip.name": "Compact Windows 11 Strip",
   "recipes.win11-strip.desc": "A slim bottom bar: search, apps, tray, volume, network and clock",
   "modules.title": "Modules",

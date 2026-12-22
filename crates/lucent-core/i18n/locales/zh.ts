@@ -684,7 +684,7 @@ export const zh: Dictionary = {
   "recipes.minimal-dock.name": "极简程序坞",
   "recipes.minimal-dock.desc": "只有应用，玻璃居中，时钟在末尾",
   "recipes.power-dev.name": "开发者工具条",
-  "recipes.power-dev.desc": "搜索、应用、GitHub、AI 额度、CPU / GPU / 内存和虚拟桌面",
+  "recipes.power-dev.desc": "搜索、应用、虚拟桌面、CPU / GPU / 内存和剪贴板",
   "recipes.win11-strip.name": "紧凑 Windows 11 条",
   "recipes.win11-strip.desc": "纤细的底部条：搜索、应用、托盘、音量、网络和时钟",
   "modules.title": "模块",

@@ -620,7 +620,7 @@ pub const RECIPES: [Recipe; 3] = [
         bulge: Some(false),
         auto_hide: false,
         // No « Réseau » tile: live network speed is not a taskbar's job (Settings › Modules adds it back).
-        layout: &[("search", "2x1"), ("apps", "auto"), ("media", "2x1"), ("hidden-tray", "auto"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
+        layout: &[("search", "2x1"), ("apps", "auto"), ("hidden-tray", "auto"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
     },
 ];
 
