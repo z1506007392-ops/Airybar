@@ -1,0 +1,39 @@
+name: measure
+on:
+  push:
+    branches: [measure/after]
+permissions:
+  contents: read
+concurrency:
+  group: measure
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { cache-directories: C:/BuildCache/lucent-optimized, cache-on-failure: false, save-if: false, shared-key: "", key: "" }
+      - uses: actions/checkout@v4
+        with: { ref: measure/before, path: before }
+      - shell: powershell
+        run: |
+          mkdir C:/exe
+          cargo build --profile dist -p lucent-app
+          Copy-Item C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe C:/exe/lucent-obsidian.exe
+          Move-Item C:/exe/lucent-obsidian.exe C:/exe/after.exe
+          cd before
+          cargo build --profile dist -p lucent-app
+          Copy-Item C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe C:/exe/before.exe
+          Get-Item C:/exe/* | Select-Object FullName, Length
+          mkdir C:/exe/a; mkdir C:/exe/b
+          Move-Item C:/exe/before.exe C:/exe/b/lucent-obsidian.exe
+          Move-Item C:/exe/after.exe C:/exe/a/lucent-obsidian.exe
+          python -m pip install psutil pillow
+      - shell: powershell
+        run: python measure/run.py C:/exe/b/lucent-obsidian.exe C:/exe/a/lucent-obsidian.exe measure-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: measure, path: measure-out }

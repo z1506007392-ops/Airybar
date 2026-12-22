@@ -281,7 +281,19 @@ fn poll_loop(host: HostRef, rx: Receiver<Msg>) {
     let mut last: HashMap<&'static str, Value> = HashMap::new();
     let read = |need: Need, last: &mut HashMap<&'static str, Value>| {
         let Some((topic, _)) = poll_of(need) else { return };
+        let t0 = Instant::now();
         let v = fetch(need, &host);
+        match need {
+            Need::Mixer => {
+                lucent_core::perf::add(&lucent_core::perf::mixer_us, t0);
+                lucent_core::perf::one(&lucent_core::perf::mixer_n);
+            }
+            Need::Tray | Need::TrayPinned => {
+                lucent_core::perf::add(&lucent_core::perf::tray_us, t0);
+                lucent_core::perf::one(&lucent_core::perf::tray_n);
+            }
+            _ => {}
+        }
         if last.get(topic) != Some(&v) {
             last.insert(topic, v.clone());
             host.emit(topic, v);
