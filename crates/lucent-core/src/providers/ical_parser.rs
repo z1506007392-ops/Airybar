@@ -137,7 +137,8 @@ fn zone_for(tzid: Option<&str>) -> Zone {
 fn parse_value(value: &str, tzid: Option<&str>, date_only_hint: bool) -> Option<EventTime> {
     let v = value.trim();
     if date_only_hint || v.len() == 8 {
-        let date = NaiveDate::parse_from_str(&v[..8.min(v.len())], "%Y%m%d").ok()?;
+        // By bytes on purpose, but never through a character: a garbled feed must not panic here.
+        let date = NaiveDate::parse_from_str(v.get(..8.min(v.len()))?, "%Y%m%d").ok()?;
         return Some(EventTime { naive: date.and_time(NaiveTime::MIN), zone: Zone::Local, all_day: true });
     }
     if let Some(stripped) = v.strip_suffix('Z') {
@@ -173,14 +174,16 @@ fn parse_duration(raw: &str) -> Option<Duration> {
             _ => {
                 let n: i64 = num.parse().ok()?;
                 num.clear();
-                total += match (c, in_time) {
-                    ('W', _) => Duration::weeks(n),
-                    ('D', _) => Duration::days(n),
-                    ('H', true) => Duration::hours(n),
-                    ('M', true) => Duration::minutes(n),
-                    ('S', true) => Duration::seconds(n),
+                // A number too large for a duration (a garbled feed) drops the duration instead of panicking.
+                let part = match (c, in_time) {
+                    ('W', _) => Duration::try_weeks(n),
+                    ('D', _) => Duration::try_days(n),
+                    ('H', true) => Duration::try_hours(n),
+                    ('M', true) => Duration::try_minutes(n),
+                    ('S', true) => Duration::try_seconds(n),
                     _ => return None,
-                };
+                }?;
+                total = total.checked_add(&part)?;
             }
         }
     }
@@ -227,11 +230,12 @@ fn parse_rrule(raw: &str, start: &EventTime) -> Option<RRule> {
         let (k, v) = part.split_once('=')?;
         match k.to_ascii_uppercase().as_str() {
             "FREQ" => rule.freq = v.to_ascii_uppercase(),
-            "INTERVAL" => rule.interval = v.parse().unwrap_or(1).max(1),
+            // Larger steps than this would only overflow the date arithmetic below.
+            "INTERVAL" => rule.interval = v.parse().unwrap_or(1).clamp(1, 1000),
             "COUNT" => rule.count = v.parse().ok(),
             "UNTIL" => {
                 rule.until = parse_value(v, None, v.len() == 8).map(|t| {
-                    let t = if t.all_day { t.with_naive(t.naive + Duration::days(1) - Duration::seconds(1)) } else { t };
+                    let t = if t.all_day { t.with_naive(t.naive.checked_add_signed(Duration::days(1) - Duration::seconds(1)).unwrap_or(t.naive)) } else { t };
                     let t = if matches!(t.zone, Zone::Local) && !v.ends_with('Z') { EventTime { zone: start.zone, ..t } } else { t };
                     t.to_utc()
                 })
@@ -244,7 +248,8 @@ fn parse_rrule(raw: &str, start: &EventTime) -> Option<RRule> {
                     }
                     let (ord, code) = item.split_at(item.len() - 2);
                     if let Some(day) = weekday(code) {
-                        rule.by_day.push((ord.parse::<i32>().unwrap_or(0), day));
+                        // RFC 5545 allows -53..=53; anything else would overflow `nth_weekday`.
+                        rule.by_day.push((ord.parse::<i32>().unwrap_or(0).clamp(-53, 53), day));
                     }
                 }
             }
@@ -264,12 +269,12 @@ fn nth_weekday(year: i32, month: u32, ord: i32, day: Weekday) -> Option<NaiveDat
     if ord > 0 {
         let first = NaiveDate::from_ymd_opt(year, month, 1)?;
         let offset = (7 + day.num_days_from_monday() as i64 - first.weekday().num_days_from_monday() as i64) % 7;
-        let date = first + Duration::days(offset + (ord as i64 - 1) * 7);
+        let date = first.checked_add_signed(Duration::days(offset + (ord as i64 - 1) * 7))?;
         (date.month() == month).then_some(date)
     } else {
         let last = NaiveDate::from_ymd_opt(year, month, days_in_month(year, month))?;
         let offset = (7 + last.weekday().num_days_from_monday() as i64 - day.num_days_from_monday() as i64) % 7;
-        let date = last - Duration::days(offset + ((-ord) as i64 - 1) * 7);
+        let date = last.checked_sub_signed(Duration::days(offset + ((-ord) as i64 - 1) * 7))?;
         (date.month() == month).then_some(date)
     }
 }
@@ -313,7 +318,8 @@ fn expand(start: &EventTime, rule: &RRule, window_end: DateTime<Utc>) -> Vec<Eve
     match rule.freq.as_str() {
         "DAILY" => {
             for i in 0..MAX_ITER {
-                if !push(date0 + Duration::days(i as i64 * rule.interval), &mut out) {
+                let Some(date) = date0.checked_add_signed(Duration::days(i as i64 * rule.interval)) else { break };
+                if !push(date, &mut out) {
                     break;
                 }
             }
@@ -324,9 +330,9 @@ fn expand(start: &EventTime, rule: &RRule, window_end: DateTime<Utc>) -> Vec<Eve
             let mut offsets: Vec<i64> = days.iter().map(|d| d.num_days_from_monday() as i64).collect();
             offsets.sort_unstable();
             offsets.dedup();
-            let week0 = date0 - Duration::days(date0.weekday().num_days_from_monday() as i64);
+            let Some(week0) = date0.checked_sub_signed(Duration::days(date0.weekday().num_days_from_monday() as i64)) else { return out };
             'weeks: for w in 0..MAX_ITER {
-                let week = week0 + Duration::weeks(w as i64 * rule.interval);
+                let Some(week) = week0.checked_add_signed(Duration::weeks(w as i64 * rule.interval)) else { break };
                 for off in &offsets {
                     if !push(week + Duration::days(*off), &mut out) {
                         break 'weeks;
@@ -502,7 +508,7 @@ pub fn parse_ics(text: &str, days_ahead: i64) -> Result<Vec<CalendarEvent>, Stri
             let exdates: HashSet<i64> = raw.exdates.iter().map(|d| d.timestamp()).collect();
             for occ in starts {
                 let start = occ.to_utc();
-                let end = start + length;
+                let Some(end) = start.checked_add_signed(length) else { continue };
                 if end < window_start || start > window_end || exdates.contains(&start.timestamp()) {
                     continue;
                 }
@@ -618,5 +624,26 @@ mod tests {
         assert_eq!(parse_duration("PT1H30M"), Some(Duration::minutes(90)));
         assert_eq!(parse_duration("P1D"), Some(Duration::days(1)));
         assert_eq!(parse_duration("-PT15M"), Some(Duration::minutes(-15)));
+        assert_eq!(parse_duration("P99999999999999W"), None);
+        assert_eq!(parse_duration("P9999999999999999999D"), None);
+    }
+
+    #[test]
+    fn a_garbled_feed_never_panics() {
+        let start = (Utc::now() - Duration::days(7)).format("%Y%m%dT%H%M%SZ").to_string();
+        for extra in [
+            "DURATION:P99999999W\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=99999999MO\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=-99999999FR\r\n",
+            "RRULE:FREQ=DAILY;INTERVAL=999999999999\r\n",
+            "RRULE:FREQ=WEEKLY;INTERVAL=999999999999\r\n",
+            "RRULE:FREQ=DAILY;UNTIL=99991231\r\n",
+        ] {
+            let ics = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:x\r\nDTSTART:{start}\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n");
+            let _ = parse_ics(&ics, 14);
+        }
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:202年1日2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let _ = parse_ics(ics, 14);
+        assert!(parse_value("202年1日2", None, true).is_none());
     }
 }
