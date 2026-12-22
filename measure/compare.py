@@ -43,3 +43,12 @@ for a, b in (("old", "old2"), ("old", "new")):
     h = diff.convert("L").histogram()
     print(a, "against", b, ": box", diff.getbbox(), "largest", max(i for i, n in enumerate(h) if n), "pixels off by more than 2:", sum(h[3:]))
     diff.point(lambda v: min(255, v * 20)).save(out / f"diff-{a}-{b}.png")
+import base64, io
+def show(name, im):
+    b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=60); s = base64.b64encode(b.getvalue()).decode()
+    print("IMG", name, len(s))
+    for i in range(0, len(s), 4000): print("B64", name, s[i:i + 4000])
+runs = sorted(out.glob("run*.png"))
+for f in (runs[1], runs[-1]): show(f.stem, Image.open(f))
+for n in ("old", "new"): show("still-" + n, shots[n].crop((0, H - 180, W, H)))
+show("diff", Image.open(out / "diff-old-new.png").crop((0, H - 180, W, H)))
