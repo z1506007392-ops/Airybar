@@ -168,26 +168,29 @@ fn pace(started: Instant, forced: impl Fn() -> bool) {
 static DRAWN_ON: Lazy<Mutex<HashMap<String, i64>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 /// The dock `label` draws on the graphics card `card`. None: it could not open a frame shared there, they go through
-/// memory from now on, and a new one is taken at once.
+/// memory from now on. A new one is taken at once when that changed.
 pub fn drawn_on(label: &str, card: Option<i64>) {
-    match card {
-        Some(luid) => {
-            DRAWN_ON.lock().insert(label.to_string(), luid);
-        }
-        None if DRAWN_ON.lock().remove(label).is_some() => {
-            exit_log(&format!("live glass: {label} cannot open pictures on its graphics card, they go through memory"));
-            // The frame held is one it cannot read: not to be published again.
-            if label == MAIN {
-                LATEST.lock().clear();
-                FORCE_FULL.store(true, Ordering::SeqCst);
-                rearm_snapshot();
-                wake();
-            } else if let Some(slot) = EXTRAS.lock().get(label) {
-                slot.frame.lock().clear();
-                slot.force.store(true, Ordering::SeqCst);
-            }
-        }
-        None => {}
+    let mut cards = DRAWN_ON.lock();
+    let before = match card {
+        Some(luid) => cards.insert(label.to_string(), luid),
+        None => cards.remove(label),
+    };
+    drop(cards);
+    if before.is_none() || before == card {
+        return;
+    }
+    if card.is_none() {
+        exit_log(&format!("live glass: {label} cannot open pictures on its graphics card, they go through memory"));
+    }
+    // The frame held is one it cannot read: not to be published again.
+    if label == MAIN {
+        LATEST.lock().clear();
+        FORCE_FULL.store(true, Ordering::SeqCst);
+        rearm_snapshot();
+        wake();
+    } else if let Some(slot) = EXTRAS.lock().get(label) {
+        slot.frame.lock().clear();
+        slot.force.store(true, Ordering::SeqCst);
     }
 }
 
