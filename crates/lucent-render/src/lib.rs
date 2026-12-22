@@ -175,6 +175,9 @@ pub struct GlassRenderer {
     comp_uniforms: wgpu::Buffer,
     /// Raw capture (BGRA), reused until the captured region changes size.
     source: Option<Target>,
+    /// Pictures of the capture opened on this device, by id, and the one the next frame copies into `source`.
+    opened: Vec<(u64, wgpu::Texture)>,
+    shared: Option<(u64, Hold)>,
     /// The capsule's frost, and the cards' (deeper, made only while one is open).
     blurs: [Blur; 2],
     frame_seq: u64,
@@ -214,6 +217,52 @@ fn target(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat, us
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     Target { tex, view, w, h }
+}
+
+/// Keeps a shared picture from being written over.
+pub type Hold = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
+/// LUID of the adapter `device` was made on.
+fn card(device: &wgpu::Device) -> Option<i64> {
+    let hal = unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }?;
+    let luid = unsafe { hal.raw_device().GetAdapterLuid() };
+    Some((i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart))
+}
+
+/// The Direct3D 11 texture behind `handle`, seen by this device. None: refused, or not the picture announced.
+fn open_shared(device: &wgpu::Device, handle: isize, width: u32, height: u32) -> Option<wgpu::Texture> {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DIMENSION_TEXTURE2D, ID3D12Resource};
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    let mut resource: Option<ID3D12Resource> = None;
+    unsafe { device.as_hal::<wgpu::hal::api::Dx12>()?.raw_device().OpenSharedHandle(windows::Win32::Foundation::HANDLE(handle as *mut _), &mut resource) }.ok()?;
+    let resource = resource?;
+    let d = unsafe { resource.GetDesc() };
+    if (d.Dimension, d.Format, d.Width, d.Height, d.MipLevels, d.DepthOrArraySize) != (D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_B8G8R8A8_UNORM, u64::from(width), height, 1, 1) {
+        return None;
+    }
+    let format = wgpu::TextureFormat::Bgra8Unorm;
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let desc = wgpu::TextureDescriptor {
+        label: Some("shared picture"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    };
+    // SAFETY: opened on this very device, described as checked above, already written by the capture.
+    unsafe {
+        let hal = wgpu::hal::dx12::Device::texture_from_raw(resource, format, desc.dimension, size, 1, 1, None);
+        Some(device.create_texture_from_hal::<wgpu::hal::api::Dx12>(hal, &desc, wgpu::wgt::TextureUses::PRESENT, true))
+    }
+}
+
+/// Direct3D 11 writes `texture` next: it must find it in the COMMON state (`PRESENT` for wgpu).
+fn back_to_direct3d_11(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+    encoder.transition_resources(std::iter::empty(), std::iter::once(wgpu::wgt::TextureTransition { texture, selector: None, state: wgpu::wgt::TextureUses::PRESENT }));
 }
 
 /// The GPU device is gone (driver reset, wake from sleep): nothing can be drawn on it again.
@@ -539,6 +588,8 @@ impl GlassRenderer {
             comp,
             comp_uniforms,
             source: None,
+            opened: Vec::new(),
+            shared: None,
             blurs,
             frame_seq: 0,
             staged: 0,
@@ -567,12 +618,8 @@ impl GlassRenderer {
         if width == 0 || height == 0 || bgra.len() != (width * height * 4) as usize {
             return;
         }
-        if self.source.as_ref().is_none_or(|s| (s.w, s.h) != (width, height)) {
-            // The bind groups retain the old capture and its blur textures.
-            // A hidden dock may not present another frame for some time.
-            self.blurs.iter_mut().for_each(Blur::clear);
-            self.source = Some(target(&self.device, width, height, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, "source"));
-        }
+        self.shared = None;
+        self.resize_source(width, height);
         let source = self.source.as_ref().expect("source texture");
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &source.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -582,6 +629,49 @@ impl GlassRenderer {
         );
         self.frame_seq += 1;
         self.staged(bgra.len());
+    }
+
+    fn resize_source(&mut self, width: u32, height: u32) {
+        if self.source.as_ref().is_none_or(|s| (s.w, s.h) != (width, height)) {
+            // The bind groups retain the old capture and its blur textures.
+            // A hidden dock may not present another frame for some time.
+            self.blurs.iter_mut().for_each(Blur::clear);
+            self.source = Some(target(&self.device, width, height, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, "source"));
+            self.opened.clear();
+        }
+    }
+
+    /// The graphics card this draws on (its LUID): a picture is only shared with a capture on the same one.
+    pub fn card(&self) -> Option<i64> {
+        card(&self.device)
+    }
+
+    /// A new backdrop already on this card: `picture` names its shared texture (`handle`, once opened never again), and
+    /// `hold` keeps it from being written over until the card has read it. False: the card refuses it, the caller goes
+    /// back to `upload`.
+    pub fn share(&mut self, width: u32, height: u32, picture: u64, handle: isize, hold: Hold) -> bool {
+        if !self.opened.iter().any(|(id, _)| *id == picture) {
+            let Some(tex) = open_shared(&self.device, handle, width, height) else { return false };
+            self.resize_source(width, height);
+            // More than a capture ever has at once: the oldest are gone.
+            if self.opened.len() >= 8 {
+                self.opened.remove(0);
+            }
+            self.opened.push((picture, tex));
+        }
+        self.shared = Some((picture, hold));
+        self.frame_seq += 1;
+        true
+    }
+
+    /// Record the copy of the shared picture into `source`, at the head of the frame that shows it.
+    fn encode_shared(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Hold> {
+        let (picture, hold) = self.shared.take()?;
+        let (_, from) = self.opened.iter().find(|(id, _)| *id == picture)?;
+        let source = self.source.as_ref()?;
+        encoder.copy_texture_to_texture(from.as_image_copy(), source.tex.as_image_copy(), source.tex.size());
+        back_to_direct3d_11(encoder, from);
+        Some(hold)
     }
 
     /// Submit the uploads waiting for a frame once they pass 16 MB, so their staging memory is given back even when
@@ -615,6 +705,8 @@ impl GlassRenderer {
         self.text.release_layouts();
         self.ui.release_transient(&self.device);
         self.blurs.iter_mut().for_each(|b| b.clear());
+        let waiting = self.shared.as_ref().map(|(id, _)| *id);
+        self.opened.retain(|(id, _)| Some(*id) == waiting);
         if self.staged > 0 {
             self.queue.submit(std::iter::empty());
             self.staged = 0;
@@ -810,6 +902,7 @@ impl GlassRenderer {
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("glass") });
+        let hold = self.encode_shared(&mut encoder);
         self.encode_blur(0, &mut encoder, &glass.look.frost);
         let cards = &cards[..cards.len().min(MAX_GLASS - 1)];
         match cards.first() {
@@ -857,6 +950,9 @@ impl GlassRenderer {
             }
         }
         self.queue.submit([encoder.finish()]);
+        if let Some(hold) = hold {
+            self.queue.on_submitted_work_done(move || drop(hold));
+        }
         self.staged = 0;
         self.queue.present(frame);
         let _ = self.device.poll(wgpu::PollType::Poll);
@@ -881,6 +977,81 @@ mod tests {
             assert!(passes.windows(2).all(|pair| pair[0].0 != pair[1].0));
             assert!(passes[1..].iter().all(|pass| pass.0 != passes[0].0));
         }
+    }
+
+    /// Windows' software Direct3D 11 and 12: the way a picture takes from the capture to the glass, without a graphics card.
+    #[test]
+    fn a_texture_shared_by_direct3d_11_reads_the_same_here() {
+        use windows::Win32::Foundation::{GENERIC_ALL, HMODULE};
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+        use windows::Win32::Graphics::Direct3D11::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4, IDXGIResource1};
+        use windows::core::Interface;
+
+        let instance = super::instance();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() })).expect("WARP");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+        let card = super::card(&device).expect("LUID");
+        let luid = windows::Win32::Foundation::LUID { LowPart: card as u32, HighPart: (card >> 32) as i32 };
+        let (w, h) = (64u32, 5u32);
+        let pixels = |n: u8| -> Vec<u8> { (0..w * h * 4).map(|i| (i as u8).wrapping_mul(7).wrapping_add(n)).collect() };
+        let (d3d, context, texture, handle) = unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1().expect("factory");
+            let from: IDXGIAdapter = factory.EnumAdapterByLuid(luid).expect("the same adapter");
+            let (mut d3d, mut context) = (None, None);
+            D3D11CreateDevice(&from, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, Some(&mut context)).expect("Direct3D 11");
+            let (d3d, context): (ID3D11Device, ID3D11DeviceContext) = (d3d.unwrap(), context.unwrap());
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE).0 as u32,
+            };
+            let mut texture = None;
+            d3d.CreateTexture2D(&desc, None, Some(&mut texture)).expect("shared texture");
+            let texture = texture.unwrap();
+            let handle = texture.cast::<IDXGIResource1>().unwrap().CreateSharedHandle(None, GENERIC_ALL.0, None).expect("handle");
+            (d3d, context, texture, handle)
+        };
+        let write = |n: u8| unsafe {
+            context.UpdateSubresource(&texture, 0, None, pixels(n).as_ptr().cast(), w * 4, 0);
+            let mut done = None;
+            d3d.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut done)).unwrap();
+            let done: ID3D11Query = done.unwrap();
+            context.End(&done);
+            context.Flush();
+            let mut over = windows::core::BOOL(0);
+            while !over.as_bool() {
+                context.GetData(&done, Some((&raw mut over).cast()), 4, 0).unwrap();
+            }
+        };
+        let read = |from: &wgpu::Texture| -> Vec<u8> {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(w * h * 4), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) };
+            encoder.copy_texture_to_buffer(from.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, from.size());
+            super::back_to_direct3d_11(&mut encoder, from);
+            queue.submit([encoder.finish()]);
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            buffer.slice(..).get_mapped_range().unwrap().to_vec()
+        };
+        write(1);
+        assert!(super::open_shared(&device, handle.0 as isize, w + 1, h).is_none(), "not the size announced");
+        assert!(super::open_shared(&device, 0, w, h).is_none(), "no such texture");
+        let opened = super::open_shared(&device, handle.0 as isize, w, h).expect("opened");
+        assert_eq!(read(&opened), pixels(1));
+        // Written again by the capture, read again here, opened once.
+        write(90);
+        assert_eq!(read(&opened), pixels(90));
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(handle) };
     }
 
     #[test]

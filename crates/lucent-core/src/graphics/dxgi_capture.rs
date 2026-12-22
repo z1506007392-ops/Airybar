@@ -20,6 +20,8 @@
 //!   hidden dock. WDA_MONITOR is never used. Before Windows 10
 //!   2004 (8.1, early 10) that flag acts as WDA_MONITOR (a black window in its own capture), so
 //!   nothing is captured there: the dock and Settings keep their frosted fallback surfaces.
+//! * The dock's frame stays on the graphics card when its renderer draws on the one that scans out the monitor
+//!   (`drawn_on`, `on_gpu`): no readback, no upload. Otherwise, or if that card refuses, it goes through memory.
 //! * Each new frame is announced through the `EventSink` given to `start` (`glass:frame` to `dock`); the Tauri app
 //!   serves it to WebGL as `glass://capture?t=<seq>`, the native app uploads it to a wgpu texture.
 //! * Second region, the Settings window ("panel"): captured exactly behind it so its clear glass can blur and
@@ -61,6 +63,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowDisplayAffi
 use windows::core::Interface;
 
 use super::FrameBuffer;
+use super::on_gpu::GpuCopy;
 use crate::win32::{exit_log, from_wide, wide};
 
 /// Last logged AcquireNextFrame failure code (0 = none), so a failing loop logs once.
@@ -95,6 +98,8 @@ static STATUS: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new("idle".into()));
 /// Parks the capture thread while there is nothing to do.
 static WAKE: Lazy<(Mutex<()>, Condvar)> = Lazy::new(|| (Mutex::new(()), Condvar::new()));
 
+/// Window label of the main dock (the others have theirs in `EXTRAS`).
+const MAIN: &str = "dock";
 /// Dock window the capture exclusion is applied to (0 = unknown).
 static DOCK_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -156,6 +161,33 @@ fn pace(started: Instant, forced: impl Fn() -> bool) {
         }
         let next = if spent < FORCED_BUDGET { FORCED_BUDGET } else { FRAME_BUDGET };
         std::thread::sleep((next - spent).min(Duration::from_millis(17)));
+    }
+}
+
+/// The graphics card (adapter LUID) each dock's renderer draws on, by window label: its frames can stay on that card.
+static DRAWN_ON: Lazy<Mutex<HashMap<String, i64>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// The dock `label` draws on the graphics card `card`. None: it could not open a frame shared there, they go through
+/// memory from now on, and a new one is taken at once.
+pub fn drawn_on(label: &str, card: Option<i64>) {
+    match card {
+        Some(luid) => {
+            DRAWN_ON.lock().insert(label.to_string(), luid);
+        }
+        None if DRAWN_ON.lock().remove(label).is_some() => {
+            exit_log(&format!("live glass: {label} cannot open pictures on its graphics card, they go through memory"));
+            // The frame held is one it cannot read: not to be published again.
+            if label == MAIN {
+                LATEST.lock().clear();
+                FORCE_FULL.store(true, Ordering::SeqCst);
+                rearm_snapshot();
+                wake();
+            } else if let Some(slot) = EXTRAS.lock().get(label) {
+                slot.frame.lock().clear();
+                slot.force.store(true, Ordering::SeqCst);
+            }
+        }
+        None => {}
     }
 }
 
@@ -578,7 +610,11 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         if let Some(texture) = &frame.texture {
             let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
             if force || frame.changed(&watch) || (frame.presented() && cap.read_at.elapsed() >= STALE_READ) {
-                if let Ok(seq) = cap.read_region(texture, &local, inner_rect(&local, &pill), 0, &slot.frame) {
+                let read = cap.read_dock(&label, texture, &local, inner_rect(&local, &pill), &slot.frame);
+                if read.as_ref().is_err_and(|e| e == BUSY) {
+                    slot.force.store(true, Ordering::SeqCst);
+                }
+                if let Ok(seq) = read {
                     cap.dock_read = Some(local);
                     cap.read_at = Instant::now();
                     if force {
@@ -731,9 +767,7 @@ pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
     apply_affinity();
     if !enabled {
         // Leaving liquid glass: drop the frame and give its memory back.
-        let mut frame = LATEST.lock();
-        frame.seq = 0;
-        frame.bgra = Vec::new();
+        LATEST.lock().clear();
     }
     wake();
 }
@@ -741,6 +775,8 @@ pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
 /// One monitor's duplication. Windows refuses a second one of the same output in one process (E_INVALIDARG), so the bar
 /// and Settings on a monitor share it: each used to open its own, and all but the first stayed solid.
 struct Screen {
+    /// LUID of the graphics card it is on.
+    card: i64,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     output: IDXGIOutput1,
@@ -929,6 +965,9 @@ fn changed_rects(duplication: &IDXGIOutputDuplication, size: usize, metadata: &m
     Some(out)
 }
 
+/// `Capture::read_dock`: the graphics card had no time for the picture.
+const BUSY: &str = "graphics card busy";
+
 struct Capture {
     screen: Arc<Screen>,
     /// The last frame of `screen` this capture read.
@@ -936,6 +975,8 @@ struct Capture {
     desktop: RECT,
     /// One reused staging texture per region (0 = dock, 1 = Settings window).
     staging: [Option<(ID3D11Texture2D, u32, u32)>; 2],
+    /// The dock's frames on the graphics card, made with the first one. `Some(None)`: this card cannot.
+    gpu: Option<Option<GpuCopy>>,
     /// Settings frame being built; swapped with the published buffer (no per-frame allocation).
     scratch: Vec<u8>,
     /// Output-local region the dock frame was last read from (`None` once it may be stale): see `republish`.
@@ -1029,7 +1070,7 @@ impl Capture {
         screen.users.fetch_add(1, Ordering::SeqCst);
         screen.refresh();
         let seen = screen.state.lock().seq;
-        Ok(Capture { screen, seen, desktop, staging: [None, None], scratch: Vec::new(), dock_read: None, read_at: Instant::now() })
+        Ok(Capture { screen, seen, desktop, staging: [None, None], gpu: None, scratch: Vec::new(), dock_read: None, read_at: Instant::now() })
     }
 }
 
@@ -1079,8 +1120,9 @@ impl Screen {
                 }
                 format!("DuplicateOutput: {e} ({})", adapter.GetDesc1().map(|d| from_wide(&d.Description)).unwrap_or_default())
             })?;
+            let card = adapter.GetDesc1().map(|d| (i64::from(d.AdapterLuid.HighPart) << 32) | i64::from(d.AdapterLuid.LowPart)).map_err(|e| format!("GetDesc1: {e}"))?;
             let state = ScreenState { duplication: Some(duplication), fresh: true, dead: false, seq: 0, log: VecDeque::new(), latest: None, metadata: Vec::new() };
-            Ok(Screen { device, context, output, desktop: desc.DesktopCoordinates, users: AtomicUsize::new(0), state: Mutex::new(state) })
+            Ok(Screen { card, device, context, output, desktop: desc.DesktopCoordinates, users: AtomicUsize::new(0), state: Mutex::new(state) })
         }
     }
 }
@@ -1118,6 +1160,33 @@ impl Capture {
         let tex = tex.ok_or("no staging texture")?;
         self.staging[slot] = Some((tex.clone(), w, h));
         Ok(tex)
+    }
+
+    /// The dock region published to `target`, on the graphics card when `label` draws on this one, else through memory.
+    /// The new sequence number, or None when it is the frame already published.
+    fn read_dock(&mut self, label: &str, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
+        if DRAWN_ON.lock().get(label) == Some(&self.screen.card) {
+            let screen = self.screen.clone();
+            let gpu = self.gpu.get_or_insert_with(|| GpuCopy::new(&screen.device, &screen.context).map_err(|e| exit_log(&format!("live glass through memory: {e}"))).ok());
+            if let Some(copy) = gpu {
+                match copy.publish(frame_tex, local, inner, [self.desktop.left + local.left, self.desktop.top + local.top], &SEQ, target) {
+                    Ok(Some(seq)) => {
+                        self.staging[0] = None;
+                        return Ok(seq);
+                    }
+                    // What changed is still not shown, and the desktop may not change again: taken anew.
+                    Ok(None) => {
+                        self.dock_read = None;
+                        return Err(BUSY.into());
+                    }
+                    Err(e) => {
+                        exit_log(&format!("live glass through memory: {e}"));
+                        *gpu = None;
+                    }
+                }
+            }
+        }
+        self.read_region(frame_tex, local, inner, 0, target)
     }
 
     /// Copy the dock region into the shared, reused frame buffer. Returns the new sequence number,
@@ -1166,6 +1235,7 @@ impl Capture {
                 }
             }
             self.screen.context.Unmap(&staging, 0);
+            (frame.picture, frame.cells) = (None, Vec::new());
             frame.width = w;
             frame.height = h;
             frame.inner = inner;
@@ -1413,7 +1483,7 @@ pub fn start(sink: Sink) {
                     // After a republish the frame still holds the older region: a change in either refreshes it.
                     let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
                     if dock_force || frame.changed(&watch) || (frame.presented() && cap.read_at.elapsed() >= STALE_READ) {
-                        match cap.read_region(texture, &local, inner_rect(&local, &pill), 0, &LATEST) {
+                        match cap.read_dock(MAIN, texture, &local, inner_rect(&local, &pill), &LATEST) {
                             Ok(seq) => {
                                 cap.dock_read = Some(local);
                                 cap.read_at = Instant::now();
@@ -1431,7 +1501,12 @@ pub fn start(sink: Sink) {
                                     apply_affinity();
                                 }
                             }
-                            Err(err) => set_status(&format!("error: {err}")),
+                            Err(err) => {
+                                if err == BUSY {
+                                    FORCE_FULL.store(true, Ordering::SeqCst);
+                                }
+                                set_status(&format!("error: {err}"));
+                            }
                         }
                     }
                 }
@@ -1561,7 +1636,7 @@ mod tests {
     fn a_pill_inside_the_held_region_republishes_that_frame() {
         let read = RECT { left: 100, top: 900, right: 1300, bottom: 1080 };
         let old = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        let frame = Mutex::new(FrameBuffer { seq: old, width: 1200, height: 180, inner: [64, 64, 1072, 52], origin: [100, 900], bgra: vec![0; 1200 * 180 * 4], lum: 0.0 });
+        let frame = Mutex::new(FrameBuffer { seq: old, width: 1200, height: 180, inner: [64, 64, 1072, 52], origin: [100, 900], bgra: vec![0; 1200 * 180 * 4], ..FrameBuffer::empty() });
         // Three px wider on the right: same pixels, the pill now ends further inside them.
         let pill = RECT { left: 164, top: 964, right: 1239, bottom: 1016 };
         let seq = republish(&frame, &read, &pill).expect("republished");
