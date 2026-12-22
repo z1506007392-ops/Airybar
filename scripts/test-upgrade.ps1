@@ -1,4 +1,4 @@
-# Installs a real former version (-From obsidian: Lucent Obsidian 3.0.26, this app's former name; nsis | msi: Lucent 2.1.6;
+# Installs a real former version (-From obsidian: the original author's Lucent Obsidian 3.0.25, which this app comes from; nsis | msi: Lucent 2.1.6;
 # none), gives it some settings, then runs the Airybar installer over it while it runs, and checks what is left. For a
 # throw-away machine only (CI): it installs and uninstalls for real.
 param([ValidateSet("obsidian", "nsis", "msi", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
@@ -37,10 +37,11 @@ $approved = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApp
 $desk = [Environment]::GetFolderPath("Desktop")
 if ($From -eq "obsidian") {
     $old = "$env:LOCALAPPDATA\Lucent Obsidian\lucent-obsidian.exe"
-    $repo = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { "z1506007392-ops/Airybar" }
-    Invoke-WebRequest "https://github.com/$repo/releases/download/v3.0.26/LucentObsidian_3.0.26_x64-setup.exe" -OutFile old.exe -UseBasicParsing
+    # This repository no longer publishes its versions from before the new name. The author's has the same names and folders.
+    Invoke-WebRequest "https://github.com/Ayoub-Yone/Lucent-Obsidian/releases/download/v3.0.25/LucentObsidian_3.0.25_x64-setup.exe" -OutFile old.exe -UseBasicParsing
+    if ((Get-FileHash .\old.exe -Algorithm SHA256).Hash -ne "55614aeca691be931a90c53918bc2ae82740cbf79811d39699dcbd6476a08c91") { throw "not the Lucent Obsidian 3.0.25 this test was written for" }
     Start-Process .\old.exe "/S" -Wait
-    Check "Lucent Obsidian 3.0.26 is installed" (Test-Path $old)
+    Check "Lucent Obsidian 3.0.25 is installed" (Test-Path $old)
     Start-Process $old "--hide-taskbar"
     Check "it makes its database" (Wait-For 60 { Test-Path "$env:APPDATA\lucent-obsidian\lucent.db" })
     Start-Sleep 10
