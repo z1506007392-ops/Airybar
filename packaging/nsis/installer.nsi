@@ -1,7 +1,7 @@
 ; Lucent Obsidian: per-user NSIS installer (no admin, no WebView2: the app is one native exe).
 ; Built by scripts/build-release.ps1, which passes /DVERSION=<x.y.z> /DEXE=<lucent-obsidian.exe> /DOUTFILE=<setup.exe>.
 ;
-; Switches:  /S         silent (the in-app updater runs « /S /RELAUNCH »)
+; Switches:  /S         silent
 ;            /RELAUNCH  start Lucent Obsidian once installed
 ;            /UPDATE    what Lucent 2.x's own updater passes (« /P /R /UPDATE /ARGS »): same as /S /RELAUNCH
 ;            /WIPEDATA  (uninstaller only) also delete %APPDATA%\lucent, unless the Tauri Lucent is installed: it
