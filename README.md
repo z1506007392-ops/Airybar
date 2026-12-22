@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" alt="Airybar 图标">
+
 # Airybar
 
 用来替换 Windows 10 / 11 自带任务栏的轻量任务栏，中文名「轻栏」。原生 Rust 程序，不带浏览器内核。
@@ -75,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 
 编译结果在 `C:\BuildCache\lucent-optimized`（见 `.cargo/config.toml`）。代码内部的模块仍叫 `lucent-*`，沿用原项目的名字。
 
-图标只有一张原图 `design/app-icon.png`，换掉它再运行 `python scripts/gen_icon.py`，各个尺寸会一起更新。
+图标只有一张原图 `design/app-icon.png`，换掉它再运行 `python scripts/gen_icon.py`，各个尺寸和开始按钮上的羽毛会一起更新。
 
 ## 被杀毒软件误报？
 

@@ -159,7 +159,7 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("settings.oldThemes", "Old themes", "Anciens thèmes"),
     ("settings.legacy", "Legacy mode", "Mode Legacy"),
     ("settings.legacyHint", "The original look: Segoe UI, clear liquid glass, the bulge. Off puts your look back.", "Le look d'origine : Segoe UI, verre liquide clair, la bulle. Désactivé, votre look revient."),
-    ("settings.oldThemesHint", "The brighter colors and Start button from older versions.", "Les couleurs plus vives et le bouton Démarrer des anciennes versions."),
+    ("settings.oldThemesHint", "The brighter colors from older versions.", "Les couleurs plus vives des anciennes versions."),
     ("settings.adaptiveSplitStretch", "Keep stretched in split-screen", "Rester étirée en écran partagé"),
     ("settings.adaptiveSplitStretchHint", "Keeps the adaptive bar stretched when snapped windows fill the screen.", "Garde la barre adaptative étirée lorsque des fenêtres ancrées remplissent l'écran."),
     ("settings.screenshotDock", "Show the bar in screenshots", "Montrer la barre dans les captures d'écran"),

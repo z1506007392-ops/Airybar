@@ -2479,11 +2479,11 @@ mod tests {
     }
 
     #[test]
-    fn old_themes_have_their_own_colour_and_start_button() {
+    fn old_themes_have_their_own_colour_and_a_plain_start_tile() {
         for id in OLD_THEMES {
             let (old, new) = (theme::theme(id, "#0A84FF"), theme::theme(id.trim_start_matches("old-"), "#0A84FF"));
             assert!(old.id == id && old.icon_theme && old.surface != new.surface, "{id}");
-            assert!(crate::widgets::brand::capsule_png(id).and_then(crate::ui::icons::icon_mips).is_some() && crate::widgets::brand::stone_image(id).is_none(), "{id}");
+            assert!(crate::widgets::brand::stone_image(id).is_none(), "{id}");
         }
     }
 

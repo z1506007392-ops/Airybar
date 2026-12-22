@@ -1,5 +1,5 @@
 //! The strokes the charts are drawn with (quads have no rotation, so a stroke is a row of overlapping round dots), and
-//! the themes' capsule and stone pictures.
+//! the pictures of the Start button.
 
 use lucent_render::{Quad, Rgba};
 
@@ -35,34 +35,13 @@ pub fn arc(ui: &mut Ui, c: (f32, f32), r: f32, a0: f32, a1: f32, w: f32, color: 
     }
 }
 
-/// The Lucent capsule of an app-icon theme (`assets/capsules/<id>-capsule.png`, scripts/gen_obsidian.py): the Start button draws it centred over the theme's own tile, like SystemMenu.tsx.
-pub fn capsule_png(theme: &str) -> Option<&'static [u8]> {
-    macro_rules! png {
-        ($id:literal) => {
-            include_bytes!(concat!("../../assets/capsules/", $id, "-capsule.png")).as_slice()
-        };
-    }
-    Some(match theme {
-        "beige" => png!("beige"),
-        "obsidian" => png!("obsidian"),
-        "cobalt" => png!("cobalt"),
-        "purple" => png!("purple"),
-        "teal" => png!("teal"),
-        "frost" => png!("frost"),
-        "rose" => png!("rose"),
-        "orange" => png!("orange"),
-        "cerulean" => png!("cerulean"),
-        "old-beige" => png!("old-beige"),
-        "old-obsidian" => png!("old-obsidian"),
-        "old-cobalt" => png!("old-cobalt"),
-        "old-purple" => png!("old-purple"),
-        "old-teal" => png!("old-teal"),
-        "old-frost" => png!("old-frost"),
-        "old-rose" => png!("old-rose"),
-        "old-orange" => png!("old-orange"),
-        "old-cerulean" => png!("old-cerulean"),
-        // The glass button: the neutral capsule over the see-through tile, whose rim is a picture of its own.
-        "black" | "liquid-glass" => png!("obsidian"),
+/// The app's feather, for tiles of its own (scripts/gen_icon.py): the Start button and the setup guide.
+pub const MARK: &str = "mark";
+
+/// The pictures of the Start button: `MARK` and the glass tile's rims (`GLASS_RIMS`).
+pub fn png(id: &str) -> Option<&'static [u8]> {
+    Some(match id {
+        MARK => include_bytes!("../../assets/mark.png"),
         "glass-rim-0" => include_bytes!("../../assets/capsules/glass-rim-0.png"),
         "glass-rim-1" => include_bytes!("../../assets/capsules/glass-rim-1.png"),
         "glass-rim-2" => include_bytes!("../../assets/capsules/glass-rim-2.png"),
@@ -95,11 +74,23 @@ pub fn stone_image(theme: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// `capsule_png` ids of the glass tile's rim (square, clear in the middle), corner radius 0.3 to 0.5 of its side in
+/// `png` ids of the glass tile's rim (square, clear in the middle), corner radius 0.3 to 0.5 of its side in
 /// equal steps (`RIM_RADII` in scripts/gen_obsidian.py).
 pub const GLASS_RIMS: [&str; 5] = ["glass-rim-0", "glass-rim-1", "glass-rim-2", "glass-rim-3", "glass-rim-4"];
 
-/// The icon-array key of a theme's Lucent capsule (`capsule_png`).
-pub fn capsule_key(theme: &str) -> String {
-    format!("lucent:{theme}")
+/// The icon-array key of a picture (`png`).
+pub fn key(id: &str) -> String {
+    format!("brand:{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_buttons_pictures_decode() {
+        for id in GLASS_RIMS.into_iter().chain([MARK]) {
+            assert!(png(id).and_then(crate::ui::icons::icon_mips).is_some(), "{id}");
+        }
+    }
 }

@@ -67,7 +67,7 @@ c.commit()
     Start-Process $old "--hide-taskbar"
     Start-Sleep 20
     Save-Screen "1-lucent-obsidian"
-    Check "Lucent Obsidian runs, the Windows taskbar hidden" (((Main-Process "lucent-obsidian").Count -eq 1) -and -not [Tray]::Visible())
+    Check "Lucent Obsidian runs, the Windows taskbar hidden" ((@(Main-Process "lucent-obsidian").Count -eq 1) -and -not [Tray]::Visible())
     Check "it starts with the session" ((Get-Item $run).Property -contains "LucentObsidian")
 } elseif ($From -eq "nsis") {
     Invoke-WebRequest "$release/Lucent_2.1.6_x64-setup.exe" -OutFile old.exe -UseBasicParsing
@@ -117,7 +117,7 @@ Save-Screen "2-airybar"
 
 $new = "$env:LOCALAPPDATA\Airybar\airybar.exe"
 Check "Airybar is installed" (Test-Path $new)
-Check "one copy of Airybar runs" ((Main-Process "airybar").Count -eq 1)
+Check "one copy of Airybar runs" (@(Main-Process "airybar").Count -eq 1)
 Check "no former version left running" (@(Get-Process lucent, lucent-obsidian -ErrorAction SilentlyContinue).Count -eq 0)
 Check "the Windows taskbar is hidden" (-not [Tray]::Visible())
 Check "its Start menu shortcut exists" (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Airybar.lnk")
@@ -143,16 +143,16 @@ if ($From -eq "obsidian") {
     $p = Start-Process $setup "/S /RELAUNCH" -PassThru
     Check "a second install ends" ($p.WaitForExit(180000))
     Start-Sleep 20
-    Check "still one copy" ((Main-Process "airybar").Count -eq 1)
+    Check "still one copy" (@(Main-Process "airybar").Count -eq 1)
     Check "the settings are still there" ([bool]((Read-Settings "airybar") -match '"dockRadius": ?21'))
     Check "the Windows taskbar is hidden again" (-not [Tray]::Visible())
 
     # Ended by force: the guardian gives the Windows taskbar back.
-    Stop-Process -Id (Main-Process "airybar")[0].ProcessId -Force
+    Stop-Process -Id @(Main-Process "airybar")[0].ProcessId -Force
     Check "the Windows taskbar comes back after a crash" (Wait-For 15 { [Tray]::Visible() })
     Start-Process $new "--hide-taskbar"
     Start-Sleep 15
-    Check "it starts again" (((Main-Process "airybar").Count -eq 1) -and -not [Tray]::Visible())
+    Check "it starts again" ((@(Main-Process "airybar").Count -eq 1) -and -not [Tray]::Visible())
 }
 if ($From -in "nsis", "msi") {
     Check "the old exe is gone" (-not (Test-Path $old))

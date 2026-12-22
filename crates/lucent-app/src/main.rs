@@ -452,8 +452,8 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
             // Tray icons and clipboard thumbnails come as PNG data URLs: the key is the image itself.
             let mips = if let Some(name) = key.strip_prefix("lucide:") {
                 ui::icons::lucide_mips(name)
-            } else if let Some(theme) = key.strip_prefix("lucent:") {
-                widgets::brand::capsule_png(theme).and_then(ui::icons::icon_mips)
+            } else if let Some(id) = key.strip_prefix("brand:") {
+                widgets::brand::png(id).and_then(ui::icons::icon_mips)
             } else if let Some(path) = key.strip_prefix("file:") {
                 // An image or .ico read as is (Gaming Hub: Steam and Riot ship their game icons as files), else the picture
                 // Windows shows for that file: some .ico files are not ones the decoder reads.

@@ -24,7 +24,7 @@ Wi-Fi networks|Wi-Fi 网络
 Bluetooth devices|蓝牙设备
 More settings|更多设置
 Old themes|旧主题
-The brighter colors and Start button from older versions.|旧版本里更鲜艳的颜色和开始按钮。
+The brighter colors from older versions.|旧版本里更鲜艳的颜色。
 Music|音乐
 Volume step of the mouse wheel|鼠标滚轮音量步长
 In-game performance|游戏性能
