@@ -1914,9 +1914,9 @@ impl DockWidget for StartMenu {
     fn needs(&self, open: bool) -> Vec<Need> {
         match (open, self.radio_list) {
             (false, _) => Vec::new(),
-            (true, Some(0)) => vec![Need::Telemetry, Need::AppIndex, Need::Wifi],
-            (true, Some(_)) => vec![Need::Telemetry, Need::AppIndex, Need::Bluetooth],
-            (true, None) => vec![Need::Telemetry, Need::AppIndex],
+            (true, Some(0)) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex, Need::Wifi],
+            (true, Some(_)) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex, Need::Bluetooth],
+            (true, None) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex],
         }
     }
 

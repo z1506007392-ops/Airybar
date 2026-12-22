@@ -33,7 +33,7 @@
 //!   the glass (frames that must be taken then, on open / move, get the pointer box painted over).
 //! * « Verre liquide sur tous les écrans » (off by default): each extra dock (`dock-1`…, one per other
 //!   monitor) gets its own thread, D3D device and duplication of its own output (`extra_loop`), excluded
-//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 30 fps (15 in eco mode); it polls
+//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 15 fps; it polls
 //!   every 250 ms instead of parking while its dock is hidden. Snapshot mode: one still of its screen edge. Off: threads end, exclusions are dropped.
 
 use std::collections::{HashMap, VecDeque};
@@ -122,14 +122,16 @@ static PANEL_DONE: AtomicBool = AtomicBool::new(false);
 static PANEL_EXCLUDED_AT: Lazy<Mutex<Instant>> = Lazy::new(|| Mutex::new(Instant::now()));
 /// Settings frames are downsampled by this factor (seen through blurred, distorted glass).
 const PANEL_SCALE: usize = 2;
-/// Settings refreshes at most this often; the dock keeps MAX_FPS.
-const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(66);
+/// Settings refreshes at most this often: just under one `FRAME_BUDGET`, so a pass is not skipped for a millisecond.
+const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(60);
 /// Box painted over a baked-in pointer, physical px from its hotspot (covers large accessibility cursors).
 const POINTER_BOX: (i32, i32, i32, i32) = (-16, -16, 112, 112);
 
-const MAX_FPS: u64 = 30;
-/// « Mode économie » or Windows battery saver: the dock's glass refreshes at most this often.
-const ECO_MAX_FPS: u64 = 15;
+/// The glass follows what moves behind it at most 15 times a second: each picture is read back, blurred and drawn again,
+/// by far the most Lucent costs. The bar's own animations are drawn at the screen's rate over the last picture.
+const FRAME_BUDGET: Duration = Duration::from_millis(1000 / 15);
+/// A bar that moved or changed size gets its picture sooner.
+const FORCED_BUDGET: Duration = Duration::from_millis(1000 / 30);
 /// Extra desktop captured around the pill (physical px, clamped to the monitor) so the blur can
 /// pull in colour from outside the pill instead of smearing its own edge pixels.
 const BLUR_MARGIN: i32 = 64;
@@ -137,6 +139,18 @@ const BLUR_MARGIN: i32 = 64;
 const PARK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long AcquireNextFrame blocks (in the kernel) waiting for the desktop to change.
 const ACQUIRE_TIMEOUT_MS: u32 = 250;
+
+/// Sleep until `FRAME_BUDGET` after `started`, less when a new place is waiting for its picture (`forced`).
+fn pace(started: Instant, forced: impl Fn() -> bool) {
+    loop {
+        let spent = started.elapsed();
+        if spent >= FRAME_BUDGET || (spent >= FORCED_BUDGET && forced()) {
+            return;
+        }
+        let next = if spent < FORCED_BUDGET { FORCED_BUDGET } else { FRAME_BUDGET };
+        std::thread::sleep((next - spent).min(Duration::from_millis(17)));
+    }
+}
 
 /// Run `f` on the latest frame, if there is one.
 pub fn with_latest<T>(f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
@@ -575,13 +589,8 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
             }
         }
         drop(frame);
-        // Extra docks follow the desktop at 30 fps like the main one (frames identical to the last are still dropped,
-        // so a still wallpaper costs nothing); eco mode keeps them at 15 (an animated wallpaper re-reads, sends and
-        // re-blurs a frame every tick: ~40 % of one core at 30 fps in a debug build).
-        let budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
-        if let Some(rest) = budget.checked_sub(started.elapsed()) {
-            std::thread::sleep(rest);
-        }
+        // Same rate as the main one; frames identical to the last are dropped, so a still wallpaper costs nothing.
+        pace(started, || slot.force.load(Ordering::SeqCst));
     }
 }
 
@@ -1110,7 +1119,7 @@ impl Capture {
     /// The identity check is what keeps the capture idle: the dock repainting its own glass makes
     /// DWM report the dock rect as dirty even though the dock is excluded from the captured image,
     /// so without it every published frame would trigger a repaint, which triggers a "changed"
-    /// frame, and so on at `MAX_FPS` forever.
+    /// frame, and so on forever.
     fn read_region(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], slot: usize, target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
         let w = (local.right - local.left) as u32;
         let h = (local.bottom - local.top) as u32;
@@ -1454,14 +1463,10 @@ pub fn start(sink: Sink) {
                     }
                 }
                 drop(frame);
-                // Cap the loop at MAX_FPS whether or not a region changed: changes elsewhere on screen
+                // Cap the loop at 15 fps whether or not a region changed: changes elsewhere on screen
                 // (video, scrolling) would otherwise wake this thread at the refresh rate. DXGI
                 // accumulates dirty rects across the frames skipped meanwhile.
-                let frame_budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
-                let spent = started.elapsed();
-                if spent < frame_budget {
-                    std::thread::sleep(frame_budget - spent);
-                }
+                pace(started, || FORCE_FULL.load(Ordering::SeqCst) || PANEL_FORCE.load(Ordering::SeqCst));
             }
         })
         .expect("spawn DXGI capture thread");

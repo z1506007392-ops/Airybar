@@ -485,7 +485,18 @@ impl DockWidget for Metric {
     }
 
     fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Telemetry, Need::Details] } else { vec![Need::Telemetry] }
+        let mut v = vec![Need::Telemetry];
+        // A click opens the system monitor, whose last minute is already there.
+        if self.kind != Kind::Battery {
+            v.push(Need::TelemetryMonitor);
+        }
+        if self.kind == Kind::Temp {
+            v.push(Need::TelemetryTemp);
+        }
+        if open {
+            v.push(Need::Details);
+        }
+        v
     }
 }
 
@@ -579,7 +590,7 @@ impl DockWidget for Top {
     }
 
     fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::TopProcesses, Need::Telemetry, Need::Details] } else { vec![Need::TopProcesses] }
+        if open { vec![Need::TopProcesses, Need::Telemetry, Need::TelemetryMonitor, Need::Details] } else { vec![Need::TopProcesses] }
     }
 }
 
@@ -652,6 +663,8 @@ struct Toggles {
     /// A clicked position, held until a sample agrees or 15 s passed (the radios are re-read every 5th sample).
     held: [Option<(bool, Instant)>; 3],
     dnd: Option<bool>,
+    /// « Mic » is one of the switches shown: it is read only then.
+    mic: bool,
     /// Mic, battery saver, dark mode: the clicked position until the system agrees (3 s at most).
     pending: [Option<(bool, Instant)>; 3],
     /// Dark mode, re-read at most once a second (a registry value).
@@ -745,6 +758,7 @@ impl DockWidget for Toggles {
         let net = last.map_or("wifi", |s| text(s, "networkType"));
         let dnd = self.dnd.unwrap_or(cx.settings.do_not_disturb);
         let chosen = chosen_toggles(cx.settings, cx.instance);
+        self.mic = chosen.contains(&"mic");
         let pills: Vec<(char, &str, Option<bool>, &str)> = chosen
             .iter()
             .map(|id| match *id {
@@ -863,9 +877,10 @@ impl DockWidget for Toggles {
     }
 
     fn needs(&self, open: bool) -> Vec<Need> {
-        // shortcut: Mic is always polled (1 s) for the tile, cheap but not free; read it only when « mic » is chosen
-        // if Need ever learns the settings.
-        let mut v = vec![Need::Telemetry, Need::Mic];
+        let mut v = vec![Need::Telemetry, Need::TelemetryRadios];
+        if self.mic {
+            v.push(Need::Mic);
+        }
         if open {
             v.push(if self.panel == Radio::Wifi { Need::Wifi } else { Need::Bluetooth });
         }
@@ -968,7 +983,7 @@ impl DockWidget for Wifi {
 
     fn needs(&self, _open: bool) -> Vec<Need> {
         // The list gives the network in use and its signal for the tile too.
-        vec![Need::Telemetry, Need::Wifi]
+        vec![Need::Telemetry, Need::TelemetryRadios, Need::Wifi]
     }
 }
 

@@ -430,6 +430,8 @@ pub struct Dock {
     pub preview: Option<Preview>,
     preview_alpha: f32,
     hover_app: Option<(String, f32)>,
+    /// How long nothing was drawn before the next frame (s), on top of its own step: a hover delay goes on meanwhile.
+    pub rested: f32,
     preview_press: Option<PreviewPress>,
     preview_stale: bool,
     /// The jump list rows of the open app menu.
@@ -564,6 +566,7 @@ impl Dock {
             preview: None,
             preview_alpha: 0.0,
             hover_app: None,
+            rested: 0.0,
             preview_press: None,
             jump: Vec::new(),
             preview_stale: false,
@@ -1773,19 +1776,20 @@ impl Dock {
             // « Icons grow on hover » off: the icons stay put, the name label and the droplet still follow the cursor.
             st.slots.fill(SlotMotion { shift: 0.0, scale: 1.0, lift: 0.0 });
         }
-        moving |= st.moving;
+        moving |= st.moving && (self.settings.icon_magnify || self.settings.glass_bulge);
         self.motion = st.slots;
         self.best = st.best;
         self.over_strip = st.radius.is_some();
         // The droplet swells toward the screen centre: a top dock's cursor is mirrored.
         let cy = if self.top() { pill[3] - cy } else { cy };
         let radius = st.radius.or_else(|| self.bulge_radius(self.cursor));
-        moving |= self.droplet.step(dt, (cx, cy), over && !self.side(), self.size.height, radius);
+        moving |= self.droplet.step(dt, (cx, cy), over && !self.side() && self.settings.glass_bulge, self.size.height, radius);
 
         // Window preview card: after `DELAY` on an app icon with windows, at once when moving from one card's icon to
         // another; closed once the pointer leaves the icon, the bridge and the card.
         let hovered = if over && self.drag.is_none() && self.pin_slot.is_none() { self.key_at(self.cursor) } else { None };
         let mut wake = None;
+        let rested = std::mem::take(&mut self.rested);
         let quiet = calm && self.press.is_none() && self.slide_target == 0.0;
         let on_app = match &hovered {
             Some(Key::App(id)) if quiet => self.apps.iter().find(|a| &a.id == id && !a.windows.is_empty()).map(|a| a.id.clone()),
@@ -1801,7 +1805,7 @@ impl Dock {
         } else if let Some(id) = on_app {
             let t = match &mut self.hover_app {
                 Some((h, t)) if *h == id => {
-                    *t += dt;
+                    *t += dt + rested;
                     *t
                 }
                 _ => {
@@ -2369,6 +2373,33 @@ impl Dock {
     // ---------------------------------------------------------------------------------------------
     // Pointer
     // ---------------------------------------------------------------------------------------------
+
+    /// `pointer_move`, and whether the bar can look any different for it: not when the pointer only crosses the space
+    /// around the bar, nor over one same button while nothing on the bar follows the pointer.
+    pub fn pointer_moved(&mut self, p: (f32, f32)) -> bool {
+        let before = self.pointer_spot();
+        self.pointer_move(p);
+        let after = self.pointer_spot();
+        after.is_none() || before != after
+    }
+
+    /// What the pointer is on, scroll bar included. None: drawn again at every move (something is open or held, the
+    /// droplet or the icons follow the pointer, a widget has parts of its own).
+    fn pointer_spot(&self) -> Option<(Option<Key>, Option<usize>)> {
+        if self.holds() {
+            return None;
+        }
+        let bar = self.on_sbar(self.cursor);
+        if !in_capsule(self.pill(), self.radius(), self.cursor) {
+            return Some((None, bar));
+        }
+        let follows = !self.side() && (self.settings.glass_bulge || self.settings.icon_magnify);
+        match self.key_at(self.cursor) {
+            _ if follows => None,
+            Some(Key::Widget(_)) | None => None,
+            key => Some((key, bar)),
+        }
+    }
 
     pub fn pointer_move(&mut self, p: (f32, f32)) {
         self.cursor = self.unfold(p);
@@ -4122,6 +4153,28 @@ mod tests {
             d.set_apps(vec![app("a", &[]), app("b", &[]), app("c", &[])]);
             assert_eq!(d.apps.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["b", "c", "a"]);
         }
+    }
+
+    #[test]
+    fn a_pointer_that_changes_nothing_on_the_bar_does_not_redraw_it() {
+        let mut d = dock(Lang::En);
+        d.settings.glass_bulge = false;
+        d.settings.icon_magnify = false;
+        d.frame(1.0 / 60.0, &mut Fixed, 1.0);
+        let pill = d.pill();
+        let (a, b) = (centre(&d, "a"), centre(&d, "b"));
+        assert!(!d.pointer_moved((pill[0], pill[1] - 20.0)) && !d.pointer_moved((pill[0] + 30.0, pill[1] - 24.0)), "beside the bar");
+        assert!(d.pointer_moved(a), "onto an icon");
+        assert!(!d.pointer_moved((a.0 + 3.0, a.1 + 2.0)), "still the same icon");
+        assert!(d.pointer_moved(b) && d.pointer_moved((pill[0], pill[1] - 20.0)), "another icon, then off the bar");
+        // The droplet follows the pointer: every move counts, except beside the bar.
+        d.settings.glass_bulge = true;
+        assert!(!d.pointer_moved((pill[0] + 5.0, pill[1] - 20.0)));
+        assert!(d.pointer_moved(a) && d.pointer_moved((a.0 + 3.0, a.1)));
+        // A press holds the pointer whatever is under it.
+        d.settings.glass_bulge = false;
+        d.pointer_down(Button::Left, a, None);
+        assert!(d.pointer_moved((a.0 + 1.0, a.1)));
     }
 
     #[test]

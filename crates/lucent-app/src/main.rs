@@ -94,6 +94,10 @@ use widgets::{Act, Need};
 
 /// Eased-luminance time constant (s), as `LUM_TAU` in LiquidGlassCanvas.
 const LUM_TAU: f32 = 0.35;
+/// The glass's slow fades (its brightness, its ink) alone are drawn this often, not at every refresh of the screen.
+const FADE_STEP: Duration = Duration::from_millis(33);
+/// While pictures keep coming (`dxgi_capture`: up to 15 a second), each draws a step of the fades: longer than their gap.
+const FADE_WITH_PICTURES: Duration = Duration::from_millis(90);
 /// Cursor polling: fast while it is near the dock (or a menu is open), slow otherwise.
 /// How long after a keyboard flyout opened the keyboard is asked for again when another window has it.
 const FOCUS_SETTLE: Duration = Duration::from_millis(600);
@@ -102,10 +106,15 @@ const CARD_FROST: f32 = 0.55;
 const CARD_GLASS_IN: f32 = 0.12;
 const POLL_NEAR: Duration = Duration::from_millis(8);
 const POLL_FAR: Duration = Duration::from_millis(100);
+/// Its dock is hidden behind a fullscreen app.
+const POLL_AWAY: Duration = Duration::from_millis(400);
 /// How close (physical px) the cursor must come to the window for fast polling.
 const NEAR_PX: i32 = 48;
 /// App list refresh (the Tauri dock polls every 1.5 s, plus a refresh after each foreground change it hears of).
 const APPS_POLL: Duration = Duration::from_millis(1000);
+/// While every dock is behind a fullscreen app: the list is read at once when one comes back.
+const APPS_POLL_AWAY: Duration = Duration::from_secs(4);
+static DOCKS_AWAY: AtomicBool = AtomicBool::new(false);
 /// The Start picture is decoded at most this tall (px): crisp on a 58 px bar at 200 %.
 const MEDIA_MAX_H: u32 = 128;
 /// Room the widget drop may travel above / below the capsule (CSS px).
@@ -284,6 +293,8 @@ struct Shared {
     keyboard: AtomicBool,
     /// Cleared when the dock is dropped (monitor change): its cursor thread ends.
     gone: AtomicBool,
+    /// The dock is hidden behind a fullscreen app: nothing for the pointer to touch.
+    away: AtomicBool,
 }
 
 impl Shared {
@@ -394,7 +405,8 @@ fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: A
             } else {
                 (was_down, was_esc, front) = (true, true, None);
             }
-            std::thread::sleep(if in_window || menu { POLL_NEAR } else { POLL_FAR });
+            let away = shared.away.load(Ordering::Relaxed) && !menu;
+            std::thread::sleep(if away { POLL_AWAY } else if in_window || menu { POLL_NEAR } else { POLL_FAR });
         }
     });
 }
@@ -415,7 +427,7 @@ fn start_apps_thread(proxy: EventLoopProxy<UserEvent>, wake: Receiver<()>) {
                     return;
                 }
             }
-            match wake.recv_timeout(APPS_POLL) {
+            match wake.recv_timeout(if DOCKS_AWAY.load(Ordering::Relaxed) { APPS_POLL_AWAY } else { APPS_POLL }) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 // Woken by an action: give the window a moment to change state.
                 Ok(()) => std::thread::sleep(Duration::from_millis(150)),
@@ -631,6 +643,12 @@ struct Bar {
     rel_lum_target: f32,
     ink: f32,
     last_frame: Option<Instant>,
+    /// When the last frame was drawn, settled or not.
+    last_draw: Option<Instant>,
+    /// The last frame of a fade (`FADE_STEP`) still going on.
+    last_fade: Option<Instant>,
+    /// When the capture's last picture came, and whether it came right after another (`FADE_WITH_PICTURES`).
+    pictured: Option<(Instant, bool)>,
     /// ShowWindow done (a hidden window's swapchain only ever reports Occluded).
     shown: bool,
     /// Hidden behind a fullscreen app on its monitor / slid away by auto-hide.
@@ -784,11 +802,13 @@ impl Bar {
         if self.main() && self.live() {
             graphics::set_paused(false);
         }
+        self.shared.away.store(false, Ordering::Relaxed);
         self.redraw();
     }
 
     fn hide(&mut self) {
         self.shown = false;
+        self.shared.away.store(self.full, Ordering::Relaxed);
         overlay::hide(self.hwnd);
         if self.main() && self.live() {
             graphics::set_paused(true);
@@ -839,6 +859,8 @@ impl Bar {
             }
             (self.origin, self.frame_size, self.lum_target, self.rel_lum_target) = (Some(origin), size, lum, rel_lum);
             self.card_lum = card_lum.unwrap_or(self.card_lum);
+            let now = Instant::now();
+            self.pictured = Some((now, self.pictured.is_some_and(|(t, _)| now - t < FADE_WITH_PICTURES * 2)));
             self.force();
         }
     }
@@ -943,7 +965,11 @@ impl Bar {
         }
         let now = Instant::now();
         let dt = self.last_frame.map_or(1.0 / 60.0, |t| (now - t).as_secs_f32()).min(0.1);
-        self.last_frame = Some(now);
+        if self.last_frame.replace(now).is_none() {
+            self.dock.rested = self.last_draw.map_or(0.0, |t| ((now - t).as_secs_f32() - dt).max(0.0));
+        }
+        self.last_draw = Some(now);
+        let fade_dt = self.last_fade.take().map_or(dt, |t| (now - t).as_secs_f32().min(0.1));
         let s = self.scale as f32;
         self.sync_stone();
         // The open card turns to glass once the capture reaches behind it.
@@ -954,7 +980,7 @@ impl Bar {
         let shown = g.shown;
         // The bar's writing eases to dark ink over a bright desktop (the first frame jumps straight to it).
         let ink_goal = if self.live() { ink_target(self.rel_lum_target, self.ink) } else { 0.0 };
-        self.ink = if self.ink < 0.0 { ink_goal } else { self.ink + (ink_goal - self.ink) * (1.0 - (-dt / LUM_TAU).exp()) };
+        self.ink = if self.ink < 0.0 { ink_goal } else { self.ink + (ink_goal - self.ink) * (1.0 - (-fade_dt / LUM_TAU).exp()) };
         self.dock.glass_ink = if self.live() { self.ink } else { 0.0 };
         let frame = self.dock.frame(dt, self.renderer.text(), s);
         let r = self.dock.placement(self.base, self.scale);
@@ -981,8 +1007,9 @@ impl Bar {
             return false;
         }
         // Adaptive luminance, eased like the WebGL version (the first frame jumps straight to it).
-        self.lum = if self.lum < 0.0 { self.lum_target } else { self.lum + (self.lum_target - self.lum) * (1.0 - (-dt / LUM_TAU).exp()) };
-        let moving = frame.moving || (self.lum_target - self.lum).abs() > 0.004 || (ink_goal - self.ink).abs() > 0.002 || (captured && shown < 1.0);
+        self.lum = if self.lum < 0.0 { self.lum_target } else { self.lum + (self.lum_target - self.lum) * (1.0 - (-fade_dt / LUM_TAU).exp()) };
+        let fading = (self.lum_target - self.lum).abs() > 0.004 || (ink_goal - self.ink).abs() > 0.002;
+        let quick = frame.moving || (captured && shown < 1.0);
 
         self.card_area = frame.cards.iter().map(|c| Self::rect_of(self.to_screen(c.0))).fold(self.card_area.filter(|_| !frame.cards.is_empty()), |area, r| {
             let a = area.unwrap_or(r);
@@ -1090,13 +1117,20 @@ impl Bar {
             let retry = now + Duration::from_millis(120);
             self.wake_at = Some(self.wake_at.map_or(retry, |w| w.min(retry)));
         }
-        if moving && !self.dirty {
+        if fading {
+            self.last_fade = Some(now);
+        }
+        if quick && !self.dirty {
             self.redraw();
         } else {
             // Settled: the next animation starts with a fresh dt instead of the idle gap.
             self.last_frame = None;
+            if fading && !self.dirty {
+                let step = if self.pictured.is_some_and(|(t, stream)| stream && now - t < FADE_WITH_PICTURES * 2) { FADE_WITH_PICTURES } else { FADE_STEP };
+                self.wake_at = Some(self.wake_at.map_or(now + step, |w| w.min(now + step)));
+            }
         }
-        !moving
+        !(quick || fading)
     }
 
     /// The preview card's live DWM thumbnails follow it (registered once it has faded in, dropped when it closes).
@@ -1394,6 +1428,10 @@ impl App {
 
     /// Start what the visible widgets read and stop polling what they no longer read (a hidden dock reads nothing).
     fn sync_demand(&mut self) {
+        let away = !self.bars.is_empty() && self.bars.iter().all(|b| b.full && !b.peek);
+        if DOCKS_AWAY.swap(away, Ordering::Relaxed) && !away {
+            let _ = self.wake.send(());
+        }
         let mut needs: Vec<Need> = self.bars.iter().filter(|b| b.visible()).flat_map(|b| b.dock.widgets.needs()).collect();
         if dock::tray_pins::enabled(&self.settings.app_order) && self.bars.iter().any(Bar::visible) && !needs.contains(&Need::Tray) {
             needs.push(Need::TrayPinned);
@@ -1411,12 +1449,16 @@ impl App {
         if needs == self.demand {
             return;
         }
+        telemetry::set_demand(needs.contains(&Need::Telemetry).then(|| telemetry::Parts {
+            monitor: needs.contains(&Need::TelemetryMonitor),
+            temp: needs.contains(&Need::TelemetryTemp),
+            radios: needs.contains(&Need::TelemetryRadios),
+        }));
         for &n in &needs {
             if self.started.insert(n) {
                 self.start_service(n);
             }
         }
-        telemetry::set_demand(MAIN, needs.contains(&Need::Telemetry));
         telemetry::set_dock_hidden(!self.bars.iter().any(Bar::visible));
         self.poller.demand(needs.clone());
         self.demand = needs;
@@ -1706,6 +1748,9 @@ impl App {
             rel_lum_target: 0.0,
             ink: -1.0,
             last_frame: None,
+            last_draw: None,
+            last_fade: None,
+            pictured: None,
             shown: false,
             // Rebuilt while a game is in front (it switched resolution): born hidden, never flashed over it.
             full: self.settings.hide_on_fullscreen && watch::fullscreen_in_front(full),
@@ -3307,10 +3352,12 @@ impl ApplicationHandler<UserEvent> for App {
                 let Some(bar) = self.bars.get_mut(i) else { return };
                 bar.cursor = (x, y);
                 let p = bar.cursor_local();
-                bar.dock.pointer_move(p);
+                let changed = bar.dock.pointer_moved(p);
                 bar.window.set_cursor(if bar.dock.resize_cursor() { winit::window::CursorIcon::EwResize } else { winit::window::CursorIcon::Default });
                 bar.sync_hit(i, &self.watch);
-                bar.redraw();
+                if changed {
+                    bar.redraw();
+                }
             }
             UserEvent::PreviewActions { bar, target, actions, result } => {
                 if let Some(i) = self.bar_of(bar) {
@@ -3813,9 +3860,11 @@ impl ApplicationHandler<UserEvent> for App {
                 let bar = &mut self.bars[i];
                 bar.cursor = (bar.window_rect.left + position.x as i32, bar.window_rect.top + position.y as i32);
                 let p = bar.cursor_local();
-                bar.dock.pointer_move(p);
+                let changed = bar.dock.pointer_moved(p);
                 bar.sync_hit(i, &self.watch);
-                bar.redraw();
+                if changed {
+                    bar.redraw();
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {

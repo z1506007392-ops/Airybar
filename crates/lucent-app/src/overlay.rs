@@ -40,8 +40,6 @@ pub fn prepare(hwnd: HWND, exclude_from_capture: bool) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
         }
         let _ = SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA);
-        // A theming tool sets its blur whenever it notices the window: cleared again every second (`overlay_proc`).
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), OVERLAY_SUBCLASS, 1000, None);
         // Right away, before the first present: DXGI must see the desktop behind the glass, never the glass.
         if exclude_from_capture {
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
@@ -127,6 +125,8 @@ pub fn restore_if_minimized(hwnd: HWND, r: RECT) -> bool {
 }
 
 const OVERLAY_SUBCLASS: usize = 0x4C44; // "LD"
+/// Seconds after it shows that a window's foreign blur is looked for every second.
+const BLUR_CHECKS: u32 = 10;
 
 /// Takes off any blur Windows paints behind this window. Lucent never asks for one, but theming tools give acrylic to
 /// every window, and the dock's is screen-wide and mostly empty: half the screen was blurred. Cutting the window with
@@ -175,15 +175,34 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: windows::Wi
     if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE {
         return unsafe { DefSubclassProc(hwnd, msg, wparam, windows::Win32::Foundation::LPARAM(-1)) };
     }
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, WM_SHOWWINDOW, WM_TIMER};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, KillTimer, SetCoalescableTimer, SetTimer, WM_SHOWWINDOW, WM_TIMER};
+    // A theming tool sets its blur whenever it notices the window, mostly as it shows: cleared every second right after,
+    // then now and then. Each time makes Windows compose the window again, which live glass would take for a change.
+    thread_local!(static SHOWN: std::cell::RefCell<std::collections::HashMap<isize, u32>> = Default::default());
+    let key = hwnd.0 as isize;
     if msg == WM_TIMER && wparam.0 == OVERLAY_SUBCLASS {
-        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            clear_foreign_blur(hwnd);
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            let _ = unsafe { KillTimer(Some(hwnd), OVERLAY_SUBCLASS) };
+            return Default::default();
+        }
+        clear_foreign_blur(hwnd);
+        let n = SHOWN.with_borrow_mut(|s| {
+            let n = s.entry(key).or_default();
+            *n += 1;
+            *n
+        });
+        if n == BLUR_CHECKS {
+            unsafe { SetCoalescableTimer(Some(hwnd), OVERLAY_SUBCLASS, 15_000, None, 5_000) };
         }
         return Default::default();
     }
     if msg == WM_SHOWWINDOW && wparam.0 != 0 {
         clear_foreign_blur(hwnd);
+        SHOWN.with_borrow_mut(|s| s.insert(key, 0));
+        unsafe { SetTimer(Some(hwnd), OVERLAY_SUBCLASS, 1000, None) };
+    }
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+        SHOWN.with_borrow_mut(|s| s.remove(&key));
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }

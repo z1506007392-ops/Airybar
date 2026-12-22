@@ -44,26 +44,35 @@ impl Droplet {
         // Entering from rest: start under the cursor instead of sweeping in from afar. (magnify.ts tests this after
         // the envelope grew, so at 60 Hz it never fired; checked before, as its comment intends.)
         let from_rest = self.glass < 0.02 && target > 0.0;
+        let lift_dir = -1.0;
+        let half = (pill_h / 2.0).max(1.0);
+        let gy = (((cursor.1 - half) / half) * lift_dir).clamp(-1.0, 1.0);
+        if target == 0.0 && self.glass < 0.003 {
+            // Off: it follows the cursor unseen, and nothing has to be drawn for it.
+            *self = Droplet { glass: 0.0, x: cursor.0, vel: 0.0, y: gy, radius: radius_target };
+            return false;
+        }
         self.glass += (target - self.glass) * k;
         self.radius += (radius_target - self.radius) * k;
         let mut moving = (target - self.glass).abs() > 0.003 || (radius_target - self.radius).abs() > 0.05;
-        // Entering from rest, or fully off: sit under the cursor (an invisible spring chase would keep redrawing).
-        if from_rest || (self.glass < 0.003 && target == 0.0) {
+        // Entering from rest: sit under the cursor.
+        if from_rest {
             (self.x, self.vel) = (cursor.0, 0.0);
         } else {
             (self.x, self.vel) = spring_step(self.x, self.vel, cursor.0, GLASS_OMEGA, dt);
         }
         moving |= self.vel.abs() > 2.0;
-        let lift_dir = -1.0;
-        let half = (pill_h / 2.0).max(1.0);
-        let gy = (((cursor.1 - half) / half) * lift_dir).clamp(-1.0, 1.0);
         self.y += (gy - self.y) * k;
         moving |= (gy - self.y).abs() > 0.003;
         moving
     }
 
     pub fn hover(&self) -> Hover {
-        Hover { active: if self.glass < 0.003 { 0.0 } else { self.glass }, x: self.x, vel: self.vel, y: self.y, radius: self.radius, ..Hover::default() }
+        if self.glass < 0.003 {
+            // Off, wherever the cursor is: the same picture.
+            return Hover::default();
+        }
+        Hover { active: self.glass, x: self.x, vel: self.vel, y: self.y, radius: self.radius, ..Hover::default() }
     }
 }
 
@@ -99,5 +108,9 @@ mod tests {
             assert!(frames < 120, "settles after leaving");
         }
         assert_eq!(d.hover().active, 0.0);
+        // Off, it is the same picture wherever the cursor goes, and asks for no frame.
+        let off = d.hover();
+        assert!(!d.step(1.0 / 60.0, (900.0, 10.0), false, 48.0, None));
+        assert_eq!(d.hover(), off);
     }
 }

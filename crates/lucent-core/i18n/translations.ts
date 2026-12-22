@@ -383,7 +383,7 @@ const en = {
   "settings.autoHideDockHint": "Hides the bar when the cursor moves away and shows it again at the very edge of the screen",
   "settings.launchAtLogin": "Launch at sign-in",
   "settings.ecoMode": "Eco mode (low-end PC)",
-  "settings.ecoModeHint": "Live glass refreshes at 15 fps and hardware tiles update every 2 seconds. Turns on by itself with Windows battery saver",
+  "settings.ecoModeHint": "Hardware tiles update every 2 seconds instead of every second. Turns on by itself with Windows battery saver",
   "settings.taskbar": "Windows taskbar",
   "settings.taskbarDesc": "Lucent always restores the original taskbar on exit, crash or sign-out. Emergency hotkey: Ctrl + Alt + Shift + R.",
   "settings.nativeTaskbar": "Native taskbar",

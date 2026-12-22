@@ -269,8 +269,11 @@ fn detached(raw: &str, shown: &[Item]) -> Vec<Item> {
 /// Data a widget reads beyond the core's push events: what main.rs starts or polls while it is on the dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Need {
-    /// `telemetry:sample` (1 Hz while shown, parked otherwise).
+    /// `telemetry:sample` (1 Hz while shown, parked otherwise), and its costly parts (`telemetry::Parts`).
     Telemetry,
+    TelemetryMonitor,
+    TelemetryTemp,
+    TelemetryRadios,
     Audio,
     /// The per-app mixer (only while the volume flyout is open).
     Mixer,

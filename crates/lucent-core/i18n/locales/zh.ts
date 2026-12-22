@@ -355,7 +355,7 @@ export const zh: Dictionary = {
   "settings.autoHideDockHint": "光标移开时隐藏任务条，移到屏幕边缘时重新显示",
   "settings.launchAtLogin": "登录时启动",
   "settings.ecoMode": "节能模式（低配电脑）",
-  "settings.ecoModeHint": "实时玻璃以 15 fps 刷新，硬件磁贴每 2 秒更新一次。开启 Windows 节电模式时自动启用",
+  "settings.ecoModeHint": "硬件小组件每 2 秒更新一次（平时每秒一次）。开启 Windows 节电模式时自动启用",
   "settings.taskbar": "Windows 任务栏",
   "settings.taskbarDesc": "Lucent 在退出、崩溃或注销时总会恢复原来的任务栏。紧急快捷键：Ctrl + Alt + Shift + R。",
   "settings.nativeTaskbar": "原生任务栏",
