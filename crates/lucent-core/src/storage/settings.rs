@@ -195,8 +195,6 @@ pub struct Settings {
     pub app_order: Vec<String>,
     /// How many app icons the dock shows (0 = all).
     pub apps_max: u32,
-    /// Percent per wheel notch over a dock app icon (that app's mixer volume): 1, 2 or 5.
-    pub app_volume_step: u32,
     /// A lone Windows key press opens Lucent search instead of Start (off by default).
     pub win_key_search: bool,
     /// A lone Windows key press opens Lucent's Start menu instead of Windows' (on by default, Windows Start stays one more press away; wins over search).
@@ -354,7 +352,6 @@ impl Default for Settings {
             apps_scope: "all".into(),
             app_order: Vec::new(),
             apps_max: 0,
-            app_volume_step: 5,
             win_key_search: false,
             alt_tab: true,
             alt_tab_hover: true,
@@ -518,9 +515,6 @@ impl Settings {
         settings.floating_dock_anchor = settings.floating_dock_anchor.filter(|p| p.x.is_finite() && p.y.is_finite()).map(|p| DockAnchor { x: p.x.clamp(0.0, 1.0), y: p.y.clamp(0.0, 1.0) });
         settings.window_gap = if settings.window_gap.is_finite() { settings.window_gap.clamp(0.0, MAX_DOCK_OFFSET) } else { 0.0 };
         settings.dock_offset = if settings.dock_offset.is_finite() { settings.dock_offset.clamp(0.0, MAX_DRAG_OFFSET) } else { DEFAULT_DOCK_OFFSET };
-        if !matches!(settings.app_volume_step, 1 | 2 | 5) {
-            settings.app_volume_step = 5;
-        }
         if !matches!(settings.time_format.as_str(), "12h" | "24h") {
             settings.time_format = "auto".into();
         }
@@ -766,10 +760,8 @@ mod tests {
         assert_eq!((s.time_format.as_str(), d.time_format.as_str()), ("auto", "auto"));
         assert!(!d.show_seconds);
         assert!(Settings::parse(r#"{"showSeconds":true}"#).0.show_seconds);
-        assert_eq!(Settings::parse(r#"{"appVolumeStep":1}"#).0.app_volume_step, 1);
-        assert_eq!(Settings::parse(r#"{"appVolumeStep":2}"#).0.app_volume_step, 2);
-        assert_eq!(Settings::parse(r#"{"appVolumeStep":0}"#).0.app_volume_step, 5);
-        assert_eq!(Settings::parse(r#"{"appVolumeStep":99}"#).0.app_volume_step, 5);
+        // A setting removed since (the wheel volume over app icons) is ignored, the rest still loads.
+        assert!(Settings::parse(r#"{"appVolumeStep":2,"showSeconds":true}"#).0.show_seconds);
     }
 
     #[test]

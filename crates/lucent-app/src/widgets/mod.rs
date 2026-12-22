@@ -519,11 +519,6 @@ impl Widgets {
     }
 
     /// Open or close the Start menu; true = now open.
-    /// An action from outside the widgets (the wheel over an app icon), sent with the next frame.
-    pub fn push_act(&mut self, a: Act) {
-        self.pending.push(a);
-    }
-
     pub fn toggle_menu(&mut self) -> bool {
         let i = self.menu_index();
         let mut acts = Vec::new();

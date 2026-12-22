@@ -58,8 +58,6 @@ const MENU_ICON: f32 = 15.0;
 /// An app menu's header: its icon (10 px from the edge) and where its name starts, after an 8 px gap.
 const TITLE_ICON: f32 = 18.0;
 const TITLE_LABEL_X: f32 = 10.0 + TITLE_ICON + 8.0;
-/// How long the app label shows the volume after a wheel notch on the icon (s).
-const VOL_SHOWN: f32 = 1.4;
 
 /// The app-name label's gap above the capsule (clears the magnified icon and the glass bulge).
 const LABEL_GAP: f32 = 12.0;
@@ -404,9 +402,6 @@ pub struct Dock {
     /// Window size, CSS px.
     window: (f32, f32),
     cursor: (f32, f32),
-    /// The wheel over an app icon: last volume sent (pid, %, when) and the last notch (fast spins).
-    app_vol: Option<(u32, f64, std::time::Instant, String)>,
-    app_vol_wheel: Option<std::time::Instant>,
     pill_w: f32,
     layout: DockLayout,
     /// Animated item centres, relative to the pill centre.
@@ -552,8 +547,6 @@ impl Dock {
             menu: None,
             window: (1.0, 1.0),
             cursor: (-1.0e4, -1.0e4),
-            app_vol: None,
-            app_vol_wheel: None,
             pill_w: 0.0,
             search_w: 0.0,
             layout: DockLayout { width: 0.0, items: Vec::new() },
@@ -793,8 +786,8 @@ impl Dock {
     }
 
     /// Wheel delta over the dock (`dx`: horizontal, where winit negates Win32 `WM_MOUSEHWHEEL` so right < 0;
-    /// `dy`: vertical, + = away from the user). Horizontal touchpad/wheel input scrolls the strip directly without
-    /// changing app or widget volume; vertical input keeps its existing routing.
+    /// `dy`: vertical, + = away from the user). Horizontal touchpad/wheel input scrolls the strip directly; vertical
+    /// input scrolls a strip or goes to the widget under the pointer.
     pub fn wheel(&mut self, dx: f32, dy: f32) {
         if dx != 0.0 && dx.abs() >= dy.abs() {
             if !in_capsule(self.pill(), self.radius(), self.cursor) || self.widgets.flyout_rect().is_some_and(|r| inside(r, self.cursor)) {
@@ -816,12 +809,6 @@ impl Dock {
         if dy == 0.0 {
             return;
         }
-        // Over an app that plays sound the vertical wheel sets its volume; elsewhere on a scrolling strip it scrolls it.
-        if let Some(Key::App(id)) = self.key_at(self.cursor) {
-            if self.app_volume(&id, dy) {
-                return;
-            }
-        }
         for k in 0..2 {
             let Some((x, w)) = self.strip_window(k) else { continue };
             if self.cursor.0 < x || self.cursor.0 > x + w || !in_capsule(self.pill(), self.radius(), self.cursor) {
@@ -837,29 +824,6 @@ impl Dock {
             return;
         }
         self.widgets.input.wheel += dy;
-    }
-
-    /// The wheel over an app icon sets that app's own volume (its mixer session, matched by exe). False when the
-    /// app plays no sound (no session): the wheel then does what it did before.
-    fn app_volume(&mut self, id: &str, lines: f32) -> bool {
-        use lucent_core::win32::apps_enum::{exe_key, same_app};
-        let Some(app) = self.apps.iter().find(|a| a.id == id) else { return false };
-        let key = exe_key(app.exe_path.as_deref().unwrap_or(&app.id));
-        let mixer = self.widgets.data.get("mixer");
-        let Some(s) = mixer.as_array().into_iter().flatten().find(|s| !s.get("isSystem").and_then(serde_json::Value::as_bool).unwrap_or(false) && same_app(&key, &exe_key(s.get("exe").and_then(serde_json::Value::as_str).unwrap_or("")))) else {
-            return false;
-        };
-        let pid = s.get("pid").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
-        let real = s.get("volume").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-        // Several notches before the mixer reports back: build on the last value sent.
-        let current = match self.app_vol {
-            Some((p, v, at, _)) if p == pid && at.elapsed().as_secs_f32() < 2.0 => v,
-            _ => real,
-        };
-        let v = (current + crate::widgets::audio::wheel_step(lines, &mut self.app_vol_wheel, self.settings.app_volume_step as f64) as f64).clamp(0.0, 100.0);
-        self.app_vol = Some((pid, v, std::time::Instant::now(), id.to_string()));
-        self.widgets.push_act(crate::widgets::Act::AppVolume(pid, v.round() as u32));
-        true
     }
 
     /// A key for the focused widget.
@@ -1886,13 +1850,6 @@ impl Dock {
             moving |= approach(&mut self.preview_alpha, 1.0, 1.0 - (-dt * PREVIEW_RATE).exp(), 0.003);
         }
 
-        // The volume shown in the label goes back to the name on its own.
-        if let Some((_, _, at, _)) = &self.app_vol {
-            let left = VOL_SHOWN - at.elapsed().as_secs_f32();
-            if left > 0.0 {
-                wake = Some(wake.map_or(left, |o: f32| o.min(left)));
-            }
-        }
         // App-name label over the largest icon (not under an open preview card).
         let label_on = !self.side() && self.over_strip && calm && self.press.is_none() && self.preview.is_none() && self.widgets.flyout.is_none();
         if label_on {
@@ -2016,10 +1973,6 @@ impl Dock {
         self.reserve_popup_space();
         self.widgets.end_frame();
         self.paint_sbars(&mut p);
-        match self.strip_window(0) {
-            Some((x, w)) => p.clipped([x, pill[1] - 200.0, w, pill[3] + 400.0], |p| self.paint_icon_volume(p, m, &slots)),
-            None => self.paint_icon_volume(&mut p, m, &slots),
-        }
         // From here on, a layer of its own: these cards hide the texts of an open flyout under them.
         // Tooltips, previews and context menus sit on `menu` cards: `base_theme`, without the bar's own ink.
         let (mut quads, mut texts) = (std::mem::take(&mut p.quads), std::mem::take(&mut p.texts));
@@ -2238,27 +2191,6 @@ impl Dock {
             let (w, h) = (2.0, r[3] * 0.4);
             p.quad(Quad::new(r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h, t.faint).radius(1.0));
         }
-    }
-
-    /// Right after a wheel notch on an app icon: its volume on the icon, a dark disc with the number.
-    fn paint_icon_volume(&self, p: &mut Painter, m: &mut dyn Measure, slots: &[(usize, f32, f32)]) {
-        let Some((_, v, at, id)) = &self.app_vol else { return };
-        let left = VOL_SHOWN - at.elapsed().as_secs_f32();
-        if left <= 0.0 {
-            return;
-        }
-        let Some(si) = slots.iter().position(|&(i, _, _)| self.apps.get(i).is_some_and(|a| &a.id == id)) else { return };
-        let (_, _, w) = slots[si];
-        let r = self.rect_of(&Key::App(id.clone()), w);
-        let shift = self.motion.get(si).map_or(0.0, |mo| mo.shift);
-        let a = (left / 0.25).min(1.0);
-        let side = self.size.icon.min(r[3]);
-        let (cx, cy) = (r[0] + shift + w / 2.0, r[1] + r[3] / 2.0);
-        p.quad(Quad::new(cx - side / 2.0, cy - side / 2.0, side, side, [0.0, 0.0, 0.0, 0.62]).radius(side * 0.28).opacity(a));
-        let label = format!("{}", v.round());
-        let size = (side * 0.42).max(10.0);
-        let tw = m.measure(&label, TextStyle { size: size * p.s, weight: 700, icons: false })[0] / p.s;
-        p.text(m, &label, size, 700, false, cx - tw / 2.0, cy, false, [1.0, 1.0, 1.0, a]);
     }
 
     fn paint_label(&self, p: &mut Painter, m: &mut dyn Measure, slots: &[(usize, f32, f32)]) {
@@ -4377,20 +4309,6 @@ mod tests {
     }
 
     #[test]
-    fn app_volume_wheel_uses_app_volume_step() {
-        let mut d = dock(Lang::En);
-        d.widgets.data.apply("mixer", serde_json::json!([{ "pid": 42, "exe": "b.exe", "volume": 50.0, "isSystem": false }]));
-        d.settings.volume_step = 10.0;
-        for step in [1u32, 2, 5] {
-            d.settings.app_volume_step = step;
-            d.app_vol = None;
-            d.app_vol_wheel = None;
-            assert!(d.app_volume("b", 1.0));
-            assert_eq!(d.app_vol.as_ref().map(|x| (x.0, x.1)), Some((42, 50.0 + step as f64)));
-        }
-    }
-
-    #[test]
     fn toggle_search_opens_search_widget_or_falls_back_to_start() {
         let mut d = dock(Lang::En);
         d.reload_layout(vec![widgets::Item { instance: "search-1".into(), widget: "search".into(), span: widgets::Span::One }]);
@@ -4407,7 +4325,7 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_wheel_scrolls_crowded_app_strip_without_changing_app_volume() {
+    fn the_wheel_scrolls_a_crowded_app_strip() {
         for lang in [Lang::En, Lang::Zh] {
             let mut d = Dock::new(Settings::default(), lang);
             d.set_window(420.0, d.window_height());
@@ -4419,7 +4337,6 @@ mod tests {
                 })
                 .collect();
             d.set_apps(apps);
-            d.widgets.data.apply("mixer", serde_json::json!([{ "pid": 42, "exe": "app0.exe", "volume": 50.0, "isSystem": false }]));
             d.frame(1.0 / 60.0, &mut Fixed, 1.0);
             assert!(d.max_scroll(0) > 0.0, "app strip overflows");
 
@@ -4429,14 +4346,15 @@ mod tests {
             let forward = if d.rtl() { 1.0 } else { -1.0 };
             d.wheel(forward, 0.0);
             assert!(d.scroll[0] > 0.0, "horizontal wheel scrolls the app strip ({lang:?})");
-            assert!(d.app_vol.is_none(), "horizontal wheel must not change per-app volume");
 
             d.wheel(-forward, 0.0);
             assert_eq!(d.scroll[0], 0.0, "opposite horizontal wheel scrolls back to start");
 
-            // Vertical wheel over app0 still adjusts its volume.
+            // Vertical wheel over app0 scrolls the strip too (no per-app volume any more).
+            d.wheel(0.0, -1.0);
+            assert!(d.scroll[0] > 0.0, "vertical wheel over an app scrolls the strip");
             d.wheel(0.0, 1.0);
-            assert!(d.app_vol.is_some(), "vertical wheel over an audio-playing app still sets its volume");
+            assert_eq!(d.scroll[0], 0.0);
 
             // Horizontal wheel over Start (outside strip_window(0) but inside the capsule) still scrolls the strip.
             let start = d.rect_of(&Key::Start, layout::start_tile(&d.size));

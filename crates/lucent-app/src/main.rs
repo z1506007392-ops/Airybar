@@ -1481,8 +1481,6 @@ impl App {
     /// What is read whatever the docks show (pinned widgets, picker).
     fn extra_needs(&self, needs: &mut Vec<Need>) {
         // Pinned widgets read what they read on the bar.
-        // The wheel over app icons sets their volume: the mixer is always read.
-        needs.push(Need::Mixer);
         needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
         if let Some(p) = &self.picker {
             needs.extend(p.needs());

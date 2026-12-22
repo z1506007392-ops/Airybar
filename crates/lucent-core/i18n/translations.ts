@@ -687,8 +687,6 @@ const en = {
   "settings.appsMax": "Apps on the dock",
   "settings.appsMaxHint": "How many app icons the dock shows",
   "settings.appsMax.all": "All",
-  "settings.appVolumeStep": "App volume step",
-  "settings.appVolumeStepHint": "Turn the wheel over an app icon on the dock to change that app's volume",
 
   "recipes.title": "Recipes",
   "recipes.desc": "A recipe is a dock layout and look in one file. Apply a starter or share yours.",

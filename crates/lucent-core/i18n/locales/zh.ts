@@ -660,8 +660,6 @@ export const zh: Dictionary = {
   "settings.appsMax": "程序坞中的应用",
   "settings.appsMaxHint": "程序坞显示多少个应用图标",
   "settings.appsMax.all": "全部",
-  "settings.appVolumeStep": "应用音量步长",
-  "settings.appVolumeStepHint": "在程序坞的应用图标上滚动滚轮，即可调节该应用的音量",
 
   "recipes.title": "配方",
   "recipes.desc": "配方就是把程序坞的布局和外观存成一个文件。应用一个入门配方，或分享你自己的。",

@@ -327,8 +327,8 @@ Six things worth knowing before you start.|开始前值得了解的六件事。
 Gives the Windows taskbar back at any time.|随时恢复 Windows 任务栏。
 Pin by dragging|拖动即可固定
 Drag a shortcut, a program or a folder from the desktop or Explorer onto the bar.|把快捷方式、程序或文件夹从桌面或资源管理器拖到栏上。
-Volume with the wheel|用滚轮调音量
-Scroll over an app's icon or over the music to change that app's volume only.|在应用图标或音乐上滚动滚轮，只调整该应用的音量。
+Window switcher|窗口切换器
+Alt + Tab shows every open window with a live preview.|按 Alt + Tab 可查看所有打开的窗口和实时预览。
 Right-click the bar|右键单击栏
 Add widgets, open Settings or undo your last change.|添加小组件、打开设置或撤销上一次更改。
 Windows tools|Windows 工具

@@ -52,7 +52,7 @@ const HEADS: [(&str, &str); STEPS] = [
 const TIPS: [(char, &str, &str); 6] = [
     (glyph::KEYBOARD, "Ctrl + Alt + Shift + R", "setup.tip.restore"),
     (glyph::PIN, "setup.tip.pinTitle", "setup.tip.pin"),
-    ('\u{E995}', "setup.tip.volumeTitle", "setup.tip.volume"),
+    ('\u{E7C4}', "setup.tip.switcherTitle", "setup.tip.switcher"),
     (glyph::SETTINGS, "setup.tip.menuTitle", "setup.tip.menu"),
     ('\u{E90F}', "setup.tip.toolsTitle", "setup.tip.tools"),
     (glyph::LAYERS, "setup.tip.modulesTitle", "setup.tip.modules"),
