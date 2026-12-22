@@ -335,7 +335,7 @@ impl Switcher {
 
     /// Returns the icons still to load.
     pub fn draw(&mut self, style: &Style, data: &Data) -> Vec<String> {
-        self.rtl = style.lang.is_rtl();
+        self.rtl = false;
         let (wins, grid, sel, rtl) = (&self.wins, self.grid, self.sel, self.rtl);
         let frame = self.panel.draw(style, data, |ui, card| {
             let (text, muted, accent, fill, track) = (ui.t().text, ui.t().muted, ui.t().accent, ui.t().card_hover, ui.t().card);

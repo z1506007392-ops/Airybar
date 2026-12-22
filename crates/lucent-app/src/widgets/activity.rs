@@ -98,7 +98,7 @@ impl DockWidget for ScreenTime {
         y += 26.0;
         hour_bars(ui, [r[0], y, r[2], 44.0], &hourly(day), 0, cx.now.hour() as usize, 0.05);
         y += 48.0;
-        let suffix = if cx.lang == lucent_core::i18n::Lang::Fr { " h" } else { ":00" };
+        let suffix = ":00";
         for (h, align) in [(0, Align::Start), (12, Align::Center), (23, Align::End)] {
             ui.label_ltr(&format!("{h}{suffix}"), small - 1.0, 400, r[0], r[2], y + 6.0, align, faint);
         }

@@ -460,12 +460,12 @@ mod tests {
         assert_eq!(actions(app_entries(Lang::En, 0, true, false)), [Action::Open, Action::RunAsAdmin, Action::Pin, Action::Uninstall]);
         assert_eq!(actions(app_entries(Lang::En, 2, true, true)), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::EndTask, Action::Unpin, Action::Uninstall]);
         assert_eq!(app_entries(Lang::En, 2, true, true)[2].label, "Close all windows");
-        assert_eq!(app_entries(Lang::Fr, 0, true, false)[0].label, "Ouvrir");
+        assert_eq!(app_entries(Lang::Zh, 0, true, false)[0].label, "打开");
         // An app that is a file on disk also shows its folder.
         assert_eq!(actions(app_entries_with(Lang::En, 1, true, true, true, None))[..3], [Action::NewWindow, Action::RunAsAdmin, Action::Reveal]);
         // Nothing can start it again (web app with no Start entry): Open and Pin are greyed out.
         assert!(app_entries(Lang::En, 0, false, false).iter().all(|e| !e.enabled));
-        assert_eq!(dock_entries(Lang::Ar)[4].label, "استعادة شريط المهام والخروج");
+        assert_eq!(dock_entries(Lang::Zh)[4].label, "还原任务栏并退出");
     }
 
     #[test]
@@ -475,7 +475,7 @@ mod tests {
             e.iter().map(|x| x.action).collect::<Vec<_>>(),
             [Action::Open, Action::Reveal, Action::RunAsAdmin, Action::CopyPath, Action::Properties, Action::Close, Action::Unpin]
         );
-        assert_eq!(shell_entries(Lang::De, 0, true, true, false)[4].label, "Eigenschaften");
+        assert_eq!(shell_entries(Lang::Zh, 0, true, true, false)[4].label, "属性");
         // A web app with no Start entry and no exe: every shell row is greyed out, the pin too.
         assert!(shell_entries(Lang::En, 0, false, false, false).iter().take(5).all(|x| !x.enabled));
     }
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(m.row_at((150.0, m.rows[4][1] + 3.0)), Some(4));
         assert!(m.row_at((150.0, m.seps[0][1])).is_none(), "separators are not rows");
         // Right to left: opens toward the left; near the edge it is pushed back inside.
-        let rtl = Menu::new(Target::Dock, dock_entries(Lang::Ar), 150.0, (1000.0, 260.0), (1920.0, 311.0), true);
+        let rtl = Menu::new(Target::Dock, dock_entries(Lang::En), 150.0, (1000.0, 260.0), (1920.0, 311.0), true);
         assert_eq!(rtl.rect[0] + rtl.rect[2], 1000.0);
         let edge = Menu::new(Target::Dock, dock_entries(Lang::En), 150.0, (1900.0, 20.0), (1920.0, 311.0), false);
         assert_eq!((edge.rect[0] + edge.rect[2], edge.rect[1]), (1912.0, 8.0));

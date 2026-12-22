@@ -343,7 +343,7 @@ fn parse(q: &str) -> Said {
 /// The rows for a query: its commands, then a web search it asks for. The menus ask on every frame: the last answer is
 /// kept.
 pub fn rows(q: &str, lang: Lang) -> Vec<Say> {
-    thread_local!(static LAST: RefCell<(String, Lang, Vec<Say>)> = const { RefCell::new((String::new(), Lang::Fr, Vec::new())) });
+    thread_local!(static LAST: RefCell<(String, Lang, Vec<Say>)> = const { RefCell::new((String::new(), Lang::En, Vec::new())) });
     LAST.with_borrow_mut(|last| {
         if last.0 != q || last.1 != lang {
             *last = (q.to_string(), lang, says(q, lang).into_iter().chain(web(q, lang)).collect());
@@ -361,7 +361,7 @@ fn says(q: &str, lang: Lang) -> Vec<Say> {
     }
     let l = |f: &'static str, e: &'static str| bi(lang, f, e).to_string();
     let k = |key: &'static str| ui(lang, key).to_string();
-    let colon = if lang == Lang::Fr { " : " } else { ": " };
+    let colon = ": ";
     let one = |title: String, act: Act| vec![Say { title, act, confirm: false }];
     let state = |on: bool| ui(lang, if on { "sysmenu.on" } else { "sysmenu.off" });
     let flag = |label: &str, act: &dyn Fn(bool) -> Act| match s.on_off() {
@@ -502,9 +502,8 @@ fn says(q: &str, lang: Lang) -> Vec<Say> {
     Vec::new()
 }
 
-fn percent(lang: Lang, v: i32, step: bool) -> String {
-    let sp = if lang == Lang::Fr { " " } else { "" };
-    if step { format!("{v:+}{sp}%") } else { format!("{v}{sp}%") }
+fn percent(_lang: Lang, v: i32, step: bool) -> String {
+    if step { format!("{v:+}%") } else { format!("{v}%") }
 }
 
 /// What an « open … » / « find … » sentence is about (« ouvre moi spotify stp » -> spotify), as typed, and whether it
@@ -598,7 +597,7 @@ mod tests {
     use super::*;
 
     fn act(q: &str) -> Option<Act> {
-        says(q, Lang::Fr).into_iter().next().map(|s| s.act)
+        says(q, Lang::En).into_iter().next().map(|s| s.act)
     }
 
     fn all(want: Act, qs: &[&str]) {
@@ -645,8 +644,8 @@ mod tests {
         all(Act::Power(PowerAction::Restart), &["redemarre le pc", "redemare lordinateur", "restart", "reinicia el pc", "перезагрузи компьютер", "再起動"]);
         all(Act::Power(PowerAction::Sleep), &["mets le pc en veille", "go to sleep"]);
         all(Act::Power(PowerAction::Lock), &["verouille le pc", "lock my computer", "sperre den bildschirm"]);
-        assert!(says("éteins le pc", Lang::Fr)[0].confirm && says("restart", Lang::En)[0].confirm);
-        assert_eq!(says("темный режим", Lang::Ru)[0].title, "Тёмный режим");
+        assert!(says("éteins le pc", Lang::En)[0].confirm && says("restart", Lang::En)[0].confirm);
+        assert_eq!(says("深色模式", Lang::Zh)[0].title, "深色模式");
         all(Act::OpenTarget("downloads".into()), &["ouvre mes telechargement", "open downloads", "dossier téléchargements"]);
         all(Act::Open("ms-screenclip:".into()), &["capture d'écran", "fais une capture decran", "take a screenshot"]);
         all(Act::ClearRam, &["vide la ram", "libère la mémoire", "free up memory"]);
@@ -670,8 +669,8 @@ mod tests {
         assert_eq!(s("ouvre cv.pdf").as_deref(), Some("cv.pdf"));
         assert_eq!(s("spotify"), None);
         assert_eq!(s("ouvre"), None);
-        let w = web("cherche recette de crepes sur youtube", Lang::Fr).unwrap();
+        let w = web("cherche recette de crepes sur youtube", Lang::En).unwrap();
         assert_eq!(w.act, Act::Open("https://www.youtube.com/results?search_query=recette%20de%20crepes".into()));
-        assert!(web("ouvre spotify", Lang::Fr).is_none());
+        assert!(web("ouvre spotify", Lang::En).is_none());
     }
 }

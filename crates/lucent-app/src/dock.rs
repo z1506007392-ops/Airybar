@@ -873,7 +873,7 @@ impl Dock {
     }
 
     pub fn rtl(&self) -> bool {
-        self.lang.is_rtl()
+        false
     }
 
     /// The window's height, CSS px.
@@ -3721,7 +3721,7 @@ mod tests {
     #[test]
     fn cmd_in_start_and_search_shows_admin_and_only_elevates_on_request() {
         let target = r"C:\Windows\System32\cmd.exe";
-        for (start, lang) in [(true, Lang::Fr), (false, Lang::En)] {
+        for (start, lang) in [(true, Lang::Zh), (false, Lang::En)] {
             for elevated in [true, false] {
                 let mut d = dock(lang);
                 d.set_window(1920.0, 1080.0);
@@ -4210,7 +4210,7 @@ mod tests {
 
     #[test]
     fn explorer_pin_marker_tracks_the_gap_on_every_edge() {
-        for lang in [Lang::En, Lang::Ar] {
+        for lang in [Lang::En, Lang::Zh] {
             for position in ["bottom", "top", "left", "right"] {
                 let mut d = dock(lang);
                 d.apply_settings(Settings { position: position.into(), ..d.settings.clone() }, lang);
@@ -4252,13 +4252,13 @@ mod tests {
 
     #[test]
     fn dragging_reorders_and_saves_the_order() {
-        for lang in [Lang::En, Lang::Ar] {
+        for lang in [Lang::En, Lang::Zh] {
             let mut d = dock(lang);
             let (a, c) = (centre(&d, "a"), centre(&d, "c"));
             d.pointer_move(a);
             d.pointer_down(Button::Left, a, None);
             // Past c's centre, in steps (the drag starts after 6 px).
-            let dir = if lang.is_rtl() { -1.0 } else { 1.0 };
+            let dir = 1.0;
             for k in 1..=20 {
                 let x = a.0 + (c.0 - a.0 + dir * 6.0) * k as f32 / 20.0;
                 d.pointer_move((x, a.1));
@@ -4377,24 +4377,6 @@ mod tests {
     }
 
     #[test]
-    fn right_to_left_puts_start_on_the_right_and_settles() {
-        let mut d = dock(Lang::Ar);
-        let start = d.rect_of(&Key::Start, layout::start_tile(&d.size));
-        assert!(start[0] > centre(&d, "a").0 && centre(&d, "a").0 > centre(&d, "c").0);
-        // Hover then leave: animations stop, so the app stops drawing.
-        d.pointer_move(centre(&d, "b"));
-        for _ in 0..60 {
-            d.frame(1.0 / 60.0, &mut Fixed, 1.0);
-        }
-        d.pointer_move((10.0, 10.0));
-        let mut frames = 0;
-        while d.frame(1.0 / 60.0, &mut Fixed, 1.5).moving {
-            frames += 1;
-            assert!(frames < 120, "settles");
-        }
-    }
-
-    #[test]
     fn app_volume_wheel_uses_app_volume_step() {
         let mut d = dock(Lang::En);
         d.widgets.data.apply("mixer", serde_json::json!([{ "pid": 42, "exe": "b.exe", "volume": 50.0, "isSystem": false }]));
@@ -4426,7 +4408,7 @@ mod tests {
 
     #[test]
     fn horizontal_wheel_scrolls_crowded_app_strip_without_changing_app_volume() {
-        for lang in [Lang::En, Lang::Ar] {
+        for lang in [Lang::En, Lang::Zh] {
             let mut d = Dock::new(Settings::default(), lang);
             d.set_window(420.0, d.window_height());
             let apps: Vec<AppEntry> = (0..12)

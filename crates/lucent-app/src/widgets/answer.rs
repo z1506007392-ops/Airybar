@@ -366,7 +366,7 @@ fn time_in(q: &str, lang: Lang, now: DateTime<Utc>) -> Option<Answer> {
     let off = t.offset().fix().local_minus_utc();
     let utc = if off % 3600 == 0 { format!("UTC{:+}", off / 3600) } else { format!("UTC{:+}:{:02}", off / 3600, (off.abs() % 3600) / 60) };
     let name = tz.name().rsplit('/').next().unwrap_or("").replace('_', " ");
-    let day = if lang == Lang::Fr { t.format("%d/%m").to_string() } else { super::format::month_day(lang, t.date_naive()) };
+    let day = super::format::month_day(lang, t.date_naive());
     let hm = t.format("%H:%M").to_string();
     Some(Answer::Value { title: hm.clone(), sub: format!("{name} · {day} · {utc}"), copy: hm })
 }
@@ -410,7 +410,7 @@ fn tweak(q: &str, lang: Lang) -> Vec<Answer> {
     let has = |words: &[&str]| words.iter().any(|w| f.contains(w));
     let mut out = Vec::new();
     let t = |title: String, sub: &str, tweak: Tweak| Answer::Tweak { title, sub: sub.into(), tweak };
-    let colon = if lang == Lang::Fr { " : " } else { ": " };
+    let colon = ": ";
     let sub = bi(lang, "Réglage de Lucent", "Lucent setting");
     if has(&["dock size", "taille du dock", "taille dock", "bar size", "taille de la barre", "dock height", "hauteur du dock"]) {
         let size = match number(&f) {
@@ -559,7 +559,7 @@ mod tests {
 
     fn first_value(q: &str) -> Option<String> {
         let rates: HashMap<String, f64> = [("EUR".to_string(), 1.0), ("USD".to_string(), 1.25)].into_iter().collect();
-        answers(q, Lang::Fr, Utc::now(), Some(&rates)).into_iter().find_map(|a| match a {
+        answers(q, Lang::En, Utc::now(), Some(&rates)).into_iter().find_map(|a| match a {
             Answer::Value { copy, .. } => Some(copy),
             _ => None,
         })
@@ -588,7 +588,7 @@ mod tests {
         let now: DateTime<Utc> = "2026-01-15T12:00:00Z".parse().unwrap();
         let a = answers("time in tokyo", Lang::En, now, None);
         assert!(matches!(&a[0], Answer::Value { title, sub, .. } if title == "21:00" && sub.contains("UTC+9")), "{a:?}");
-        let a = answers("heure à new york", Lang::Fr, now, None);
+        let a = answers("heure à new york", Lang::En, now, None);
         assert!(matches!(&a[0], Answer::Value { title, .. } if title == "07:00"), "{a:?}");
         assert!(answers("time in nowhereville", Lang::En, now, None).iter().all(|a| !matches!(a, Answer::Value { .. })));
     }
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(tw("theme cobalt"), vec![Tweak::Theme("cobalt")]);
         assert_eq!(tw("game mode off"), vec![Tweak::Flag("game", false)]);
         assert!(tw("chrome").is_empty());
-        assert!(matches!(pages("display", Lang::Fr).first(), Some(Answer::Page { uri: "ms-settings:display", .. })));
-        assert!(matches!(pages("sound", Lang::Ru).first(), Some(Answer::Page { title, .. }) if title == "Звук"));
+        assert!(matches!(pages("display", Lang::Zh).first(), Some(Answer::Page { uri: "ms-settings:display", .. })));
+        assert!(matches!(pages("sound", Lang::Zh).first(), Some(Answer::Page { title, .. }) if title == "声音"));
     }
 }

@@ -1,7 +1,7 @@
 //! SettingsModal: Lucent's settings in a glass Panel of its own, opened from the dock menu, the Start menu
 //! (« Paramètres Lucent ») or `--open-settings`. A sidebar (smart search over every setting, in the current language
 //! and English, then the ten tabs) beside a scrolled pane of sections. Every change is saved at once and reaches every
-//! dock live (main.rs `apply_settings`): theme, size, language with its right-to-left flip, glass, modules.
+//! dock live (main.rs `apply_settings`): theme, size, language, glass, modules.
 //!
 //! Text fields commit on Enter, Tab or a click elsewhere; Escape drops the edit first, a second Escape closes. Keys
 //! go straight to the DPAPI store (`Act::Secret`) and are never shown back.
@@ -180,21 +180,7 @@ impl Label {
 /// Hidden icons panel size: 0 label, 1 small, 2 medium, 3 large.
 fn tray_size_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 4] = match lang {
-        Lang::Fr => ["Taille des icônes cachées", "Petit", "Moyen", "Grand"],
-        Lang::Es => ["Tamaño de iconos ocultos", "Pequeño", "Mediano", "Grande"],
-        Lang::De => ["Größe versteckter Symbole", "Klein", "Mittel", "Groß"],
-        Lang::Tr => ["Gizli simge boyutu", "Küçük", "Orta", "Büyük"],
-        Lang::Ar => ["حجم الأيقونات المخفية", "صغير", "متوسط", "كبير"],
-        Lang::Ja => ["隠れたアイコンのサイズ", "小", "中", "大"],
-        Lang::Pt => ["Tamanho dos ícones ocultos", "Pequeno", "Médio", "Grande"],
-        Lang::It => ["Dimensione icone nascoste", "Piccolo", "Medio", "Grande"],
-        Lang::Ru => ["Размер скрытых иконок", "Маленький", "Средний", "Большой"],
-        Lang::Uk => ["Розмір прихованих іконок", "Малий", "Середній", "Великий"],
-        Lang::Ko => ["숨겨진 아이콘 크기", "작게", "보통", "크게"],
         Lang::Zh => ["隐藏图标大小", "小", "中", "大"],
-        Lang::Nl => ["Grootte verborgen pictogrammen", "Klein", "Normaal", "Groot"],
-        Lang::Fa => ["اندازهٔ آیکون‌های مخفی", "کوچک", "متوسط", "بزرگ"],
-        Lang::Pl => ["Rozmiar ukrytych ikon", "Mały", "Średni", "Duży"],
         _ => ["Hidden icons size", "Small", "Medium", "Large"],
     };
     t[which]
@@ -203,22 +189,7 @@ fn tray_size_text(lang: Lang, which: usize) -> &'static str {
 /// Hidden icons card scale: 0 the switch « follows the bar », 1 the size slider, 2 the switch's hint.
 fn tray_flyout_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 3] = match lang {
-        Lang::Fr => ["La carte des icônes cachées suit la taille de la barre", "Taille de la carte des icônes cachées", "Désactivé : la carte garde sa propre taille quand vous redimensionnez la barre"],
-        Lang::Es => ["El panel de iconos ocultos sigue el tamaño de la barra", "Tamaño del panel de iconos ocultos", "Desactivado: el panel mantiene su propio tamaño al cambiar el de la barra"],
-        Lang::De => ["Bereich versteckter Symbole folgt der Leistengröße", "Größe des Bereichs versteckter Symbole", "Aus: Der Bereich behält seine eigene Größe, wenn du die Leiste änderst"],
-        Lang::Tr => ["Gizli simgeler paneli çubuk boyutunu izler", "Gizli simgeler paneli boyutu", "Kapalı: çubuğu yeniden boyutlandırdığınızda panel kendi boyutunu korur"],
-        Lang::Ar => ["لوحة الأيقونات المخفية تتبع حجم الشريط", "حجم لوحة الأيقونات المخفية", "عند الإيقاف: تحتفظ اللوحة بحجمها عند تغيير حجم الشريط"],
-        Lang::Ja => ["隠れたアイコンのパネルをバーのサイズに合わせる", "隠れたアイコンのパネルのサイズ", "オフ: バーのサイズを変えてもパネルは独自のサイズを保ちます"],
-        Lang::Pt => ["O painel de ícones ocultos segue o tamanho da barra", "Tamanho do painel de ícones ocultos", "Desligado: o painel mantém o próprio tamanho quando você redimensiona a barra"],
-        Lang::It => ["Il pannello delle icone nascoste segue la dimensione della barra", "Dimensione del pannello icone nascoste", "Disattivato: il pannello mantiene la propria dimensione quando ridimensioni la barra"],
-        Lang::Ru => ["Окно скрытых иконок меняется вместе с панелью", "Размер окна скрытых иконок", "Выкл.: окно сохраняет свой размер при изменении размера панели"],
-        Lang::Uk => ["Вікно прихованих іконок змінюється разом із панеллю", "Розмір вікна прихованих іконок", "Вимк.: вікно зберігає свій розмір під час зміни розміру панелі"],
-        Lang::Ko => ["숨겨진 아이콘 창이 바 크기를 따름", "숨겨진 아이콘 창 크기", "끄면: 바 크기를 바꿔도 창은 자체 크기를 유지합니다"],
         Lang::Zh => ["隐藏图标弹窗跟随任务栏大小", "隐藏图标弹窗大小", "关闭后，调整任务栏大小时弹窗保持自己的大小"],
-        Lang::Nl => ["Paneel verborgen pictogrammen volgt de balkgrootte", "Grootte paneel verborgen pictogrammen", "Uit: het paneel houdt zijn eigen grootte als je de balk aanpast"],
-        Lang::Fa => ["پنل آیکون‌های مخفی از اندازهٔ نوار پیروی می‌کند", "اندازهٔ پنل آیکون‌های مخفی", "خاموش: پنل هنگام تغییر اندازهٔ نوار، اندازهٔ خود را حفظ می‌کند"],
-        Lang::Pl => ["Panel ukrytych ikon dopasowuje się do rozmiaru paska", "Rozmiar panelu ukrytych ikon", "Wył.: panel zachowuje własny rozmiar przy zmianie rozmiaru paska"],
-        Lang::He => ["חלונית הסמלים המוסתרים עוקבת אחר גודל הסרגל", "גודל חלונית הסמלים המוסתרים", "כבוי: החלונית שומרת על גודלה כשמשנים את גודל הסרגל"],
         _ => ["Hidden icons card follows the bar size", "Hidden icons card size", "Off: the card keeps its own size when you resize the bar"],
     };
     t[which]
@@ -227,22 +198,7 @@ fn tray_flyout_text(lang: Lang, which: usize) -> &'static str {
 /// Per-screen bars: 0 the section, 1 the switch, 2 « All bars », 3 « Screen » (followed by its number).
 fn screens_text(lang: Lang, which: usize) -> &'static str {
     let t: [&str; 4] = match lang {
-        Lang::Fr => ["Barres par écran", "Une barre différente sur chaque écran", "Toutes les barres", "Écran"],
-        Lang::Es => ["Barras por pantalla", "Una barra distinta en cada pantalla", "Todas las barras", "Pantalla"],
-        Lang::De => ["Leisten je Bildschirm", "Eine eigene Leiste auf jedem Bildschirm", "Alle Leisten", "Bildschirm"],
-        Lang::Tr => ["Ekran başına çubuklar", "Her ekranda farklı bir çubuk", "Tüm çubuklar", "Ekran"],
-        Lang::Ar => ["شريط لكل شاشة", "شريط مختلف على كل شاشة", "كل الأشرطة", "الشاشة"],
-        Lang::Ja => ["画面ごとのバー", "画面ごとに別のバー", "すべてのバー", "画面"],
-        Lang::Pt => ["Barras por ecrã", "Uma barra diferente em cada ecrã", "Todas as barras", "Ecrã"],
-        Lang::It => ["Barre per schermo", "Una barra diversa su ogni schermo", "Tutte le barre", "Schermo"],
-        Lang::Ru => ["Панели по экранам", "Своя панель на каждом экране", "Все панели", "Экран"],
-        Lang::Uk => ["Панелі за екранами", "Окрема панель на кожному екрані", "Усі панелі", "Екран"],
-        Lang::Ko => ["화면별 바", "화면마다 다른 바", "모든 바", "화면"],
         Lang::Zh => ["每个屏幕的栏", "每个屏幕使用不同的栏", "所有栏", "屏幕"],
-        Lang::Nl => ["Balken per scherm", "Een andere balk op elk scherm", "Alle balken", "Scherm"],
-        Lang::Fa => ["نوار برای هر صفحه", "نواری متفاوت روی هر صفحه", "همهٔ نوارها", "صفحه"],
-        Lang::Pl => ["Paski na ekran", "Inny pasek na każdym ekranie", "Wszystkie paski", "Ekran"],
-        Lang::He => ["סרגל לכל מסך", "סרגל אחר בכל מסך", "כל הסרגלים", "מסך"],
         _ => ["Bars per screen", "A different bar on each screen", "All bars", "Screen"],
     };
     t[which]
@@ -479,29 +435,13 @@ fn pct(lang: Lang, v: f64) -> String {
     format::percent(lang, v * 100.0)
 }
 
-const LANG_CODES: [&str; 17] = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "uk", "ko", "zh", "nl", "fa", "pl", "he"];
+const LANG_CODES: [&str; 2] = ["en", "zh"];
 
-/// Each language in its own name (`LANGUAGES` in translations.ts).
+/// Each language in its own name.
 fn lang_name(code: &str) -> &'static str {
     match code {
-        "fr" => "Français",
-        "en" => "English",
-        "es" => "Español",
-        "de" => "Deutsch",
-        "tr" => "Türkçe",
-        "ar" => "العربية",
-        "ja" => "日本語",
-        "pt" => "Português",
-        "it" => "Italiano",
-        "ru" => "Русский",
-        "uk" => "Українська",
-        "ko" => "한국어",
         "zh" => "简体中文",
-        "nl" => "Nederlands",
-        "fa" => "فارسی",
-        "pl" => "Polski",
-        "he" => "עברית",
-        _ => "",
+        _ => "English",
     }
 }
 
@@ -2823,8 +2763,8 @@ mod tests {
     #[test]
     fn search_finds_settings_in_both_languages() {
         let first = |lang, q| search(lang, q).first().map(|&i| table().rows[i].label).map(|l| l.text(Lang::En));
-        assert_eq!(first(Lang::Fr, "plein écran").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
-        assert_eq!(first(Lang::Fr, "fullscreen").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
+        assert_eq!(first(Lang::Zh, "全屏游戏和视频").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
+        assert_eq!(first(Lang::Zh, "fullscreen").as_deref(), Some(tr(Lang::En, "settings.hideFullscreen")));
         assert!(search(Lang::En, "zzzzqqq").is_empty());
     }
 

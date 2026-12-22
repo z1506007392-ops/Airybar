@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn every_widget_and_category_is_translated() {
-        let langs = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "ko", "zh", "nl", "fa", "uk", "pl", "he"].map(|c| Lang::parse(c));
+        let langs = [Lang::En, Lang::Zh];
         for l in langs {
             for d in CATALOG.iter().filter(|d| d.id != "folder") {
                 for k in [format!("widget.{}.name", d.id), format!("widget.{}.desc", d.id), format!("category.{}", d.category)] {
@@ -641,8 +641,9 @@ mod tests {
     #[test]
     fn search_folds_accents_takes_typos_and_synonyms() {
         let none: Vec<String> = Vec::new();
-        assert!(search("meteo", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
-        assert!(search("MÉTÉO", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("meteo", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("MÉTÉO", None, Lang::En, &none).iter().any(|d| d.id == "weather"));
+        assert!(search("天气", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
         assert!(search("", Some("System"), Lang::En, &none).iter().all(|d| d.category == "System"));
         assert_eq!(search("", None, Lang::En, &none).len(), 42);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));

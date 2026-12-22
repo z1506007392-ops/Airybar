@@ -69,21 +69,7 @@ Var DesktopLnk
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
-!insertmacro MUI_LANGUAGE "French"
-!insertmacro MUI_LANGUAGE "Spanish"
-!insertmacro MUI_LANGUAGE "German"
-!insertmacro MUI_LANGUAGE "Turkish"
-!insertmacro MUI_LANGUAGE "Arabic"
-!insertmacro MUI_LANGUAGE "Japanese"
-!insertmacro MUI_LANGUAGE "PortugueseBR"
-!insertmacro MUI_LANGUAGE "Italian"
-!insertmacro MUI_LANGUAGE "Russian"
-!insertmacro MUI_LANGUAGE "Korean"
 !insertmacro MUI_LANGUAGE "SimpChinese"
-!insertmacro MUI_LANGUAGE "Dutch"
-!insertmacro MUI_LANGUAGE "Farsi"
-!insertmacro MUI_LANGUAGE "Polish"
-!insertmacro MUI_LANGUAGE "Hebrew"
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -91,7 +77,8 @@ Function .onInit
     MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 or later." /SD IDOK
     Abort
   ${EndIf}
-  ; The pages follow Windows' display language (one of the 16 above, else English): no language prompt.
+  ; The pages follow Windows' display language: any Chinese (NSIS matches the primary language, so zh-TW too) gets
+  ; Simplified Chinese, everything else English. No language prompt.
   SetRegView 64
   StrCpy $Relaunch 0
   ${GetParameters} $0

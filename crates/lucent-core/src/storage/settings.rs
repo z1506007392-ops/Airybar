@@ -143,7 +143,7 @@ pub struct Settings {
     pub accent_windows: bool,
     /// Colour of the text and icons on the bar (`#RRGGBB`); empty: the theme's own, dark over a bright desktop.
     pub bar_text: String,
-    /// UI language: "fr" (default) | "en" | "es" | "de" | "pt" | "it" | "ru" | "tr" | "ar" | "ja" | "ko" | "zh" | "nl" | "fa" | "pl" | "he".
+    /// UI language: "en" (default) | "zh". A code saved by an older version (fr, de…) reads as English.
     pub language: String,
     /// « Clair ↔ Givré »: 0.0 ultra-clear optical glass .. 1.0 deep matte frost (0.2 default).
     pub glass_frost_level: f64,
@@ -329,7 +329,7 @@ impl Default for Settings {
             night_theme: String::new(),
             accent_windows: false,
             bar_text: String::new(),
-            language: "fr".into(),
+            language: "en".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
             dynamic_notch: false,
@@ -404,7 +404,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(db: &Db) -> Settings {
-        // A fresh profile speaks Windows' display language (English when Lucent has no dictionary for it).
+        // A fresh profile speaks Windows' display language: Chinese (any region) or English.
         let Some(json) = db.kv_get("settings") else { return Settings { language: crate::i18n::Lang::system().unwrap_or(crate::i18n::Lang::En).code().into(), ..Settings::default() } };
         let (settings, migrated) = Settings::parse(&json);
         if migrated {
@@ -787,9 +787,9 @@ mod tests {
     }
 
     #[test]
-    fn first_launch_is_french_lucent_beige_with_hidden_taskbar() {
+    fn first_launch_is_english_lucent_beige_with_hidden_taskbar() {
         let s = Settings::default();
-        assert_eq!(s.language, "fr");
+        assert_eq!(s.language, "en");
         assert_eq!(s.theme, "beige");
         assert!(s.win_key_menu);
         assert!(Settings::parse(r#"{"theme":"black"}"#).0.win_key_menu, "a WinGlass settings file without the key gets it on");
@@ -805,7 +805,7 @@ mod tests {
         let s: Settings = serde_json::from_str(v1).expect("v1 settings parse");
         assert_eq!(s.theme, "midnight");
         assert_eq!(s.dock_height(), 58.0);
-        assert_eq!(s.language, "fr");
+        assert_eq!(s.language, "en");
         assert_eq!(s.glass_frost_level, DEFAULT_FROST_LEVEL);
     }
 

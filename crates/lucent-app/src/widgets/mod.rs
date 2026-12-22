@@ -941,7 +941,7 @@ pub struct CxParts<'a> {
 
 impl<'a> CxParts<'a> {
     pub fn cx<'b>(&'b self, data: &'b Data, instance: &'b str) -> Cx<'b> {
-        Cx { data, settings: self.settings, theme: self.theme, size: self.size, lang: self.lang, rtl: self.lang.is_rtl(), now: self.now, instance, card_radius: self.card_radius, icons: self.icons, pictures: self.pictures }
+        Cx { data, settings: self.settings, theme: self.theme, size: self.size, lang: self.lang, rtl: false, now: self.now, instance, card_radius: self.card_radius, icons: self.icons, pictures: self.pictures }
     }
 }
 

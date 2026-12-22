@@ -27,8 +27,8 @@ const PAD: f32 = 32.0;
 /// Choice tiles: concentric with the card (32 − 16 of padding).
 const TILE_R: f32 = 16.0;
 const STEPS: usize = 6;
-/// `LANGUAGE_ORDER` in SetupWizard.tsx.
-const LANGS: [Lang; 17] = [Lang::En, Lang::Fr, Lang::Es, Lang::Pt, Lang::De, Lang::Nl, Lang::Pl, Lang::It, Lang::Ru, Lang::Uk, Lang::Tr, Lang::Ar, Lang::Fa, Lang::He, Lang::Ja, Lang::Ko, Lang::Zh];
+/// The two UI languages.
+const LANGS: [Lang; 2] = [Lang::En, Lang::Zh];
 /// The Lucent colour themes (`APP_ICON_THEMES` but black).
 const THEMES: [&str; 9] = ["beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean"];
 /// The glass looks offered after the colours: (Settings style id, name, theme drawn on the swatch).
@@ -227,7 +227,7 @@ impl State {
 
     fn languages(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
         let t = ui.t().clone();
-        let (cols, gap, h) = (4usize, 10.0, 62.0);
+        let (cols, gap, h) = (2usize, 10.0, 62.0);
         let w = (r[2] - gap * (cols - 1) as f32) / cols as f32;
         let today = Local::now().date_naive();
         let current = Lang::parse(&s.language);
@@ -293,23 +293,8 @@ fn tile_swatch(ui: &mut Ui, r: [f32; 4], t: &Theme, radius: f32) {
 /// Each language in its own name (`LANGUAGES` in translations.ts).
 fn native_name(l: Lang) -> &'static str {
     match l {
-        Lang::Fr => "Français",
         Lang::En => "English",
-        Lang::Es => "Español",
-        Lang::De => "Deutsch",
-        Lang::Tr => "Türkçe",
-        Lang::Ar => "العربية",
-        Lang::Ja => "日本語",
-        Lang::Pt => "Português",
-        Lang::It => "Italiano",
-        Lang::Ru => "Русский",
-        Lang::Uk => "Українська",
-        Lang::Ko => "한국어",
         Lang::Zh => "简体中文",
-        Lang::Nl => "Nederlands",
-        Lang::Fa => "فارسی",
-        Lang::Pl => "Polski",
-        Lang::He => "עברית",
     }
 }
 
@@ -504,7 +489,7 @@ mod tests {
         let mut codes: Vec<&str> = LANGS.iter().map(|l| l.code()).collect();
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 17);
+        assert_eq!(codes, ["en", "zh"]);
         assert!(THEMES.iter().all(|id| theme::theme(id, "#0A84FF").icon_theme));
     }
 }

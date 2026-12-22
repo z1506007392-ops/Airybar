@@ -1202,9 +1202,6 @@ pub(crate) mod pointer {
         assert_eq!(drag(Lang::En, false, &[110.0, 126.0, 110.0]), (false, false), "back to the start: off stays off");
         assert_eq!(drag(Lang::En, true, &[124.0, 106.0]), (true, false));
         assert_eq!(drag(Lang::En, true, &[124.0, 140.0]), (false, false), "on, pulled further on");
-        // Right to left, on is at the left end.
-        assert_eq!(drag(Lang::Ar, false, &[124.0, 106.0]), (true, false));
-        assert_eq!(drag(Lang::Ar, true, &[110.0, 106.0]), (false, false));
     }
 
     #[test]

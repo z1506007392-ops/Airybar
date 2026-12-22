@@ -163,25 +163,13 @@ async fn fetch_weather(ctx: &Ctx) -> R<Outcome> {
     })))
 }
 
-/// The language codes Open-Meteo geocoding answers in; anything else falls back to English, because the
-/// geocoder matches the script of the language asked for — a Cyrillic name sent as `fr` comes back empty.
+/// The language Open-Meteo geocoding answers in: Chinese for the Chinese UI, else English (the geocoder matches the
+/// script of the language asked for).
 fn geo_language(language: &str) -> &'static str {
-    match language {
-        "de" => "de",
-        "fr" => "fr",
-        "es" => "es",
-        "it" => "it",
-        "pt" => "pt",
-        "ru" => "ru",
-        "tr" => "tr",
-        "hi" => "hi",
-        "ja" => "ja",
-        "zh" => "zh",
-        _ => "en",
-    }
+    if language == "zh" { "zh" } else { "en" }
 }
 
-/// Open-Meteo geocoding (free, no key): city auto-complete for weather and prayer times.
+/// Open-Meteo geocoding (free, no key): city auto-complete for the weather.
 pub async fn geocode(query: &str, language: &str) -> R<Vec<Value>> {
     let q = query.trim();
     if q.chars().count() < 2 {
@@ -401,7 +389,7 @@ mod geo_tests {
     #[test]
     fn the_geocoder_gets_a_language_it_can_match_the_query_against() {
         // A Cyrillic name with `fr` returns nothing, so a Russian UI must send `ru`, not a fallback.
-        assert_eq!(geo_language("ru"), "ru");
+        assert_eq!(geo_language("zh"), "zh");
         assert_eq!(geo_language("en"), "en");
         assert_eq!(geo_language("uk"), "en");
         assert_eq!(geo_language(""), "en");
