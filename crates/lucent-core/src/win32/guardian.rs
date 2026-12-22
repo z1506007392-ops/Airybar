@@ -30,7 +30,7 @@ pub fn spawn() {
             .map(|_| ())
     });
     if let Err(err) = result {
-        eprintln!("[lucent] could not start taskbar guardian: {err}");
+        eprintln!("[airybar] could not start taskbar guardian: {err}");
     }
 }
 
@@ -49,7 +49,7 @@ pub fn run(pid: u32) {
         let _ = CloseHandle(handle);
         if waited == WAIT_OBJECT_0 {
             // Exit code 0 after a logged quit is normal; anything else is a crash or a hard kill.
-            super::exit_log(&format!("guardian: lucent pid {pid} ended with exit code {code:#x}"));
+            super::exit_log(&format!("guardian: airybar pid {pid} ended with exit code {code:#x}"));
             taskbar::repair_from_persisted();
             // A killed Lucent never removed its appbars: Explorer would keep their bands off the work area.
             super::appbar::repair_from_persisted();
@@ -124,7 +124,7 @@ pub fn install_crash_guards() {
     }));
     unsafe {
         if let Err(err) = SetConsoleCtrlHandler(Some(console_ctrl_handler), true) {
-            eprintln!("[lucent] SetConsoleCtrlHandler failed: {err}");
+            eprintln!("[airybar] SetConsoleCtrlHandler failed: {err}");
         }
     }
 }

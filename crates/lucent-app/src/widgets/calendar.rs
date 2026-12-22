@@ -98,7 +98,7 @@ fn calendar_color(name: &str) -> Rgba {
     if n.contains("google") || n.contains("gmail") {
         return EVENT_BLUE;
     }
-    if n == "lucent" {
+    if n == "airybar" {
         return rgba(0x30, 0xD1, 0x58, 1.0);
     }
     const PALETTE: [Rgba; 5] = [EVENT_BLUE, ALL_DAY_PURPLE, rgba(0x14, 0xB8, 0xA6, 1.0), rgba(0xF5, 0x9E, 0x0B, 1.0), rgba(0xEC, 0x48, 0x99, 1.0)];
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn calendar_colors_follow_the_webview() {
         assert_eq!(calendar_color("iCloud Perso"), RED);
-        assert_eq!(calendar_color("lucent"), rgba(0x30, 0xD1, 0x58, 1.0));
+        assert_eq!(calendar_color("Airybar"), rgba(0x30, 0xD1, 0x58, 1.0));
         // "work": the WebView's hash is 3655441, % 5 = 1 (purple).
         assert_eq!(calendar_color("Work"), ALL_DAY_PURPLE);
     }

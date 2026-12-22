@@ -337,7 +337,7 @@ fn watch_errors(device: &wgpu::Device) {
     // wgpu's default answer to an error is a panic, which took the whole bar down (« Out of Memory » behind a game):
     // the error is written down and the next frame tries again.
     device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| {
-        let line = format!("lucent-obsidian: GPU error: {e}");
+        let line = format!("airybar: GPU error: {e}");
         eprintln!("{line}");
         static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if let Some(log) = ERROR_LOG.get().filter(|_| LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20) {
@@ -349,7 +349,7 @@ fn watch_errors(device: &wgpu::Device) {
         if reason == wgpu::DeviceLostReason::Unknown {
             DEVICE_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(log) = ERROR_LOG.get() {
-                log(&format!("lucent-obsidian: GPU device lost: {msg}"));
+                log(&format!("airybar: GPU device lost: {msg}"));
             }
         }
     });
@@ -437,7 +437,7 @@ impl Gpu {
                         if !software && ui::draws(&device, &queue, &ui) == Some(false) {
                             let line = format!("{}: accepts Direct3D 12 and draws nothing", adapter.get_info().name);
                             if let Some(log) = ERROR_LOG.get() {
-                                log(&format!("lucent-obsidian: {line}"));
+                                log(&format!("airybar: {line}"));
                             }
                             errors.push(line);
                             blank.get_or_insert((adapter, device, queue, ui));
@@ -454,7 +454,7 @@ impl Gpu {
             return Err(if errors.is_empty() { "no DX12 adapter can draw on this screen".into() } else { format!("request_device: {}", errors.join("; ")) });
         };
         if !errors.is_empty() {
-            eprintln!("lucent-obsidian: GPU fallback to {} after: {}", adapter.get_info().name, errors.join("; "));
+            eprintln!("airybar: GPU fallback to {} after: {}", adapter.get_info().name, errors.join("; "));
         }
         let info = adapter.get_info();
         let is_software = info.device_type == wgpu::DeviceType::Cpu;

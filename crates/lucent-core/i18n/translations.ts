@@ -109,7 +109,7 @@ const en = {
   "setup.back": "Back",
   "setup.next": "Next",
   "setup.finish": "Get Started",
-  "setup.lang.title": "Welcome to Lucent Obsidian",
+  "setup.lang.title": "Welcome to Airybar",
   "setup.lang.subtitle": "Select your preferred language",
   "setup.lang.note": "The dock switches as soon as you pick.",
   "setup.style.title": "Choose Your Color",
@@ -192,7 +192,7 @@ const en = {
   "size.compact": "Small",
   "size.medium": "Medium",
   "size.large": "Large",
-  "size.xs": "Extra small", "setup.dock.title": "Dock size and games", "setup.dock.subtitle": "Pick a bar size and how it behaves in fullscreen.", "setup.fullscreen.label": "Auto-hide bar when an app or game is fullscreen", "setup.fullscreen.hint": "Hides Lucent during fullscreen apps and borderless games like Valorant, so downward mouse flicks never bring the bar up.",
+  "size.xs": "Extra small", "setup.dock.title": "Dock size and games", "setup.dock.subtitle": "Pick a bar size and how it behaves in fullscreen.", "setup.fullscreen.label": "Auto-hide bar when an app or game is fullscreen", "setup.fullscreen.hint": "Hides Airybar during fullscreen apps and borderless games like Valorant, so downward mouse flicks never bring the bar up.",
 
   // ------------------------------------------------------------ widget catalog
 
@@ -298,8 +298,8 @@ const en = {
   "apps.open": "Open",
   "apps.closeWindow": "Close window",
   "apps.closeWindows": "Close all windows",
-  "apps.pin": "Pin to Lucent",
-  "apps.unpin": "Unpin from Lucent",
+  "apps.pin": "Pin to Airybar",
+  "apps.unpin": "Unpin from Airybar",
 
   // ------------------------------------------------------------ utilities
   "pomodoro.focus": "Focus {round}/4",
@@ -385,7 +385,7 @@ const en = {
   "settings.ecoMode": "Eco mode (low-end PC)",
   "settings.ecoModeHint": "Hardware tiles update every 2 seconds instead of every second. Turns on by itself with Windows battery saver",
   "settings.taskbar": "Windows taskbar",
-  "settings.taskbarDesc": "Lucent always restores the original taskbar on exit, crash or sign-out. Emergency hotkey: Ctrl + Alt + Shift + R.",
+  "settings.taskbarDesc": "Airybar always restores the original taskbar on exit, crash or sign-out. Emergency hotkey: Ctrl + Alt + Shift + R.",
   "settings.nativeTaskbar": "Native taskbar",
   "settings.taskbar.autoHide": "Auto-hide",
   "settings.taskbar.hidden": "Hidden",
@@ -426,7 +426,7 @@ const en = {
 
   "settings.notices": "Notifications",
   "settings.dnd": "Focus / Do Not Disturb",
-  "settings.dndHint": "Silences Lucent toasts (system notices still show)",
+  "settings.dndHint": "Silences Airybar toasts (system notices still show)",
   "settings.clearHint": "Removes the bar background; every widget keeps its own capsule",
 
   "preview.minimized": "Minimized",
@@ -436,7 +436,7 @@ const en = {
   "sysmenu.searchPlaceholder": "Search for apps",
   "sysmenu.pinned": "Pinned",
   "sysmenu.results": "Apps",
-  "sysmenu.noPins": "Right-click an app in the dock and pin it to Lucent to see it here.",
+  "sysmenu.noPins": "Right-click an app in the dock and pin it to Airybar to see it here.",
 
   "sysmenu.winx": "Native Windows options",
   "sysmenu.bulge": "Bulge effect",
@@ -473,7 +473,7 @@ const en = {
 
   "sysmenu.dnd": "Do not disturb",
 
-  "sysmenu.lucentSettings": "Lucent settings",
+  "sysmenu.lucentSettings": "Airybar settings",
   "sysmenu.windowsSettings": "Windows settings",
 
   "sysmenu.lock": "Lock",
@@ -494,7 +494,7 @@ const en = {
   "settings.glassCaptureHint": "Backdrop source and status",
   "settings.safety": "Safety",
   "settings.restoreNow": "Restore the Windows taskbar now",
-  "settings.restoreNowHint": "Keeps Lucent running · same as Ctrl + Alt + Shift + R",
+  "settings.restoreNowHint": "Keeps Airybar running · same as Ctrl + Alt + Shift + R",
   "settings.restoreQuit": "Restore Windows taskbar & quit",
 
   "settings.group.general": "General",
@@ -585,9 +585,9 @@ const en = {
   "settings.glassAllMonitorsHint": "The docks on your other screens refract their own live desktop. Uses more CPU and RAM: one more desktop capture per screen.",
 
   "settings.winKeySearch": "Windows key opens Search",
-  "settings.winKeySearchHint": "A single press opens Lucent search instead of Start. Shortcuts like Win+E still work.",
-  "settings.altTab": "Alt+Tab opens the Lucent switcher",
-  "settings.altTabHint": "Live previews of your windows in Lucent's look. Turned off, the Windows menu comes back.",
+  "settings.winKeySearchHint": "A single press opens Airybar search instead of Start. Shortcuts like Win+E still work.",
+  "settings.altTab": "Alt+Tab opens the Airybar switcher",
+  "settings.altTabHint": "Live previews of your windows in Airybar's look. Turned off, the Windows menu comes back.",
   "settings.windowOverlap": "Windows and the dock",
   "settings.windowOverlapHint": "Reserve space keeps maximized windows clear of the dock, which then stays visible.",
   "settings.overlapFloat": "Float over windows",
@@ -607,10 +607,10 @@ const en = {
   "settings.time12": "12 h",
   "settings.time24": "24 h",
   "settings.searchHotkey": "Alt+Space opens search",
-  "settings.searchHotkeyHint": "Opens Lucent search on the screen under the cursor. Windows also uses Alt+Space for the window menu.",
-  "settings.searchHotkeyTaken": "Another app already uses Alt+Space, so Lucent could not take it.",
-  "settings.winKeyMenu": "Windows key opens the Lucent menu",
-  "settings.winKeyMenuHint": "Each single press opens or closes the Lucent Start menu instead of Windows Start. Shortcuts like Win+E still work.",
+  "settings.searchHotkeyHint": "Opens Airybar search on the screen under the cursor. Windows also uses Alt+Space for the window menu.",
+  "settings.searchHotkeyTaken": "Another app already uses Alt+Space, so Airybar could not take it.",
+  "settings.winKeyMenu": "Windows key opens the Airybar menu",
+  "settings.winKeyMenuHint": "Each single press opens or closes the Airybar Start menu instead of Windows Start. Shortcuts like Win+E still work.",
   "settings.appsMax": "Apps on the dock",
   "settings.appsMaxHint": "How many app icons the dock shows",
   "settings.appsMax.all": "All",

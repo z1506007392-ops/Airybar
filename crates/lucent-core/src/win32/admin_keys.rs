@@ -20,8 +20,10 @@ use super::win_key::WINKEY_FLAG;
 
 /// `--lucent-admin-keys on | off`, run elevated.
 pub const SETUP_FLAG: &str = "--lucent-admin-keys";
-const TASK: &str = "Lucent Obsidian Keys";
-const EXE: &str = "lucent-obsidian-keys.exe";
+const TASK: &str = "Airybar Keys";
+const EXE: &str = "airybar-keys.exe";
+/// The same two under the app's former name: that helper counts as outdated, and accepting the update replaces it.
+const FORMER: (&str, &str) = ("Lucent Obsidian Keys", "lucent-obsidian-keys.exe");
 /// The copy in Program Files outlives updates of the app: raise this when the helper's arguments, keys or events change,
 /// and an older copy is left alone (`outdated`: the normal helper takes over, and a toast offers the update).
 /// 2: Win + a digit. 3: Win + a digit while the Win key is Windows' own. 4: the screenshot keys.
@@ -31,7 +33,7 @@ const PROTOCOL_FILE: &str = "protocol.txt";
 const READY_WAIT_MS: u32 = 4000;
 
 fn event_name(kind: &str, dock_pid: u32) -> HSTRING {
-    HSTRING::from(format!("Local\\LucentObsidianKeys-{dock_pid}-{kind}"))
+    HSTRING::from(format!("Local\\AirybarKeys-{dock_pid}-{kind}"))
 }
 
 /// Dock process: the helper's `ack` event while an elevated helper runs (0: none).
@@ -65,13 +67,17 @@ impl Drop for Helper {
     }
 }
 
-/// A helper is set up, but by a version of Lucent whose helper does not know today's keys.
+/// A helper is set up, but by a version of the app whose helper does not know today's keys.
 pub fn outdated() -> bool {
-    folder().is_ok_and(|dir| outdated_in(&dir))
+    program_files().is_ok_and(|base| outdated_in(&base))
 }
 
-fn outdated_in(dir: &std::path::Path) -> bool {
-    dir.join(EXE).exists() && std::fs::read_to_string(dir.join(PROTOCOL_FILE)).ok().and_then(|s| s.trim().parse().ok()) != Some(PROTOCOL)
+fn outdated_in(base: &std::path::Path) -> bool {
+    let dir = base.join(TASK);
+    if !dir.join(EXE).exists() {
+        return base.join(FORMER.0).join(FORMER.1).exists();
+    }
+    std::fs::read_to_string(dir.join(PROTOCOL_FILE)).ok().and_then(|s| s.trim().parse().ok()) != Some(PROTOCOL)
 }
 
 /// Start the elevated helper (`args` as for `win_key::run_helper`). None: no task, an older copy, or no answer.
@@ -183,15 +189,16 @@ pub fn set(on: bool) -> Result<(), String> {
     }
 }
 
-/// `%ProgramFiles%\Lucent Obsidian Keys`, asked of Windows (the environment variable can be changed by any program).
-fn folder() -> Result<PathBuf, String> {
+/// `%ProgramFiles%`, asked of Windows (the environment variable can be changed by any program). The helper has a folder of
+/// its own there, named like its task.
+fn program_files() -> Result<PathBuf, String> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None).map_err(|e| e.message().to_string())?;
         let path = p.to_string();
         CoTaskMemFree(Some(p.0 as *const _));
-        Ok(PathBuf::from(path.map_err(|e| e.to_string())?).join(TASK))
+        Ok(PathBuf::from(path.map_err(|e| e.to_string())?))
     }
 }
 
@@ -239,7 +246,7 @@ pub fn run_setup(args: &[String]) -> i32 {
     match out {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("lucent-obsidian: administrator key helper: {e}");
+            eprintln!("airybar: administrator key helper: {e}");
             1
         }
     }
@@ -247,7 +254,8 @@ pub fn run_setup(args: &[String]) -> i32 {
 
 fn install() -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
-    let dir = folder()?;
+    let base = program_files()?;
+    let dir = base.join(TASK);
     std::fs::create_dir_all(&dir).map_err(text)?;
     let exe = dir.join(EXE);
     // A copy that still runs cannot be overwritten, only renamed.
@@ -263,12 +271,25 @@ fn install() -> Result<(), String> {
     let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &xml.to_string_lossy()]);
     let _ = std::fs::remove_file(&xml);
     made?;
-    std::fs::write(dir.join(PROTOCOL_FILE), PROTOCOL.to_string()).map_err(text)
+    std::fs::write(dir.join(PROTOCOL_FILE), PROTOCOL.to_string()).map_err(text)?;
+    if base.join(FORMER.0).exists() {
+        // The new helper works either way: a leftover is no failure.
+        let _ = remove_named(&base, FORMER.0);
+    }
+    Ok(())
 }
 
 fn remove() -> Result<(), String> {
-    let dir = folder()?;
-    let task = schtasks(&["/Delete", "/F", "/TN", TASK]);
+    let base = program_files()?;
+    let former = base.join(FORMER.0).exists();
+    // Only the former one is there: Windows would answer that the other task does not exist.
+    let out = if former && !base.join(TASK).exists() { Ok(()) } else { remove_named(&base, TASK) };
+    if former { out.and(remove_named(&base, FORMER.0)) } else { out }
+}
+
+fn remove_named(base: &std::path::Path, name: &str) -> Result<(), String> {
+    let dir = base.join(name);
+    let task = schtasks(&["/Delete", "/F", "/TN", name]);
     // The helper was just told to stop: its file is free a moment later.
     for _ in 0..20 {
         if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
@@ -285,23 +306,28 @@ mod tests {
 
     #[test]
     fn the_task_runs_only_the_helper_and_its_names_are_escaped() {
-        let x = task_xml("PC\\Tom & <Ann>", r"C:\Program Files\Lucent Obsidian Keys\lucent-obsidian-keys.exe");
+        let x = task_xml("PC\\Tom & <Ann>", r"C:\Program Files\Airybar Keys\airybar-keys.exe");
         assert!(x.contains("<UserId>PC\\Tom &amp; &lt;Ann&gt;</UserId>"));
         assert!(x.contains("<Arguments>--lucent-winkey $(Arg0)</Arguments>") && x.contains("HighestAvailable"));
     }
 
     #[test]
     fn a_helper_from_an_older_lucent_is_outdated() {
-        let dir = std::env::temp_dir().join(format!("lucent-keys-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("lucent-keys-{}", std::process::id()));
+        let (dir, former) = (base.join(TASK), base.join(FORMER.0));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(!outdated_in(&dir), "nothing set up");
+        std::fs::create_dir_all(&former).unwrap();
+        assert!(!outdated_in(&base), "nothing set up");
+        std::fs::write(former.join(FORMER.1), "x").unwrap();
+        std::fs::write(former.join(PROTOCOL_FILE), PROTOCOL.to_string()).unwrap();
+        assert!(outdated_in(&base), "set up under the former name");
         std::fs::write(dir.join(EXE), "x").unwrap();
-        assert!(outdated_in(&dir), "set up before the version was written down");
+        assert!(outdated_in(&base), "set up before the version was written down");
         std::fs::write(dir.join(PROTOCOL_FILE), (PROTOCOL - 1).to_string()).unwrap();
-        assert!(outdated_in(&dir));
+        assert!(outdated_in(&base));
         std::fs::write(dir.join(PROTOCOL_FILE), PROTOCOL.to_string()).unwrap();
-        assert!(!outdated_in(&dir));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!outdated_in(&base));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

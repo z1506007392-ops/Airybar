@@ -173,7 +173,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, kind: WPARAM, target
         unsafe {
             let _ = DeregisterShellHookWindow(hwnd);
             if !RegisterShellHookWindow(hwnd).as_bool() {
-                eprintln!("lucent-obsidian: could not re-register shell attention after Explorer restarted");
+                eprintln!("airybar: could not re-register shell attention after Explorer restarted");
             }
         }
         return LRESULT(0);

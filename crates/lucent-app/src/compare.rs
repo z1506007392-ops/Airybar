@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 pub const BAR: &str = "--compare-bar";
-pub const FOLDER: &str = "lucent-glass-test";
+pub const FOLDER: &str = "airybar-glass-test";
 const DIR: &str = "LUCENT_COMPARE_DIR";
 const PARENT: &str = "LUCENT_COMPARE_PARENT";
 /// On the build machine: no questions, shorter, and out by itself.
@@ -177,7 +177,7 @@ fn pause(time: Duration) -> bool {
 pub fn run() {
     let title = w!("玻璃对比");
     if !auto() {
-        let text = w!("这个小程序会比较玻璃效果的新旧两种做法，大约两分半钟。\n\n它会先关掉正在用的 Lucent，测完再自动打开。你的设置不会被改动。\n\n测的时候别动鼠标键盘，也先别开游戏和视频。笔记本最好插着电。\n\n现在开始吗？");
+        let text = w!("这个小程序会比较玻璃效果的新旧两种做法，大约两分半钟。\n\n它会先关掉正在用的 Airybar（或旧版 Lucent），测完再自动打开。你的设置不会被改动。\n\n测的时候别动鼠标键盘，也先别开游戏和视频。笔记本最好插着电。\n\n现在开始吗？");
         if unsafe { MessageBoxW(None, text, title, MB_OKCANCEL | MB_ICONINFORMATION) } != IDOK {
             return;
         }
@@ -185,18 +185,20 @@ pub fn run() {
     let _ = unsafe { windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let own = std::env::current_exe().unwrap_or_default();
     let name = |exe: &str| exe.rsplit('\\').next().unwrap_or_default().to_lowercase();
-    let running = sentinels(|_, exe| ["lucent-obsidian.exe", "airybar.exe", "lucent.exe", "lucent-optimized.exe", "lucent-obsidian-preview.exe"].contains(&name(exe).as_str()));
+    let running = sentinels(|_, exe| ["airybar.exe", "lucent-obsidian.exe", "lucent.exe", "lucent-optimized.exe", "airybar-preview.exe"].contains(&name(exe).as_str()));
     close(&running);
     if running.iter().any(|f| !gone(f.pid, Duration::from_secs(12))) {
-        unsafe { MessageBoxW(None, w!("没能关掉正在用的 Lucent。请先手动退出它，再重新打开这个小程序。"), title, MB_OK | MB_ICONWARNING) };
+        unsafe { MessageBoxW(None, w!("没能关掉正在用的 Airybar（或旧版 Lucent）。请先手动退出它，再重新打开这个小程序。"), title, MB_OK | MB_ICONWARNING) };
         return;
     }
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
     let test = appdata.join(FOLDER);
     let _ = std::fs::remove_dir_all(&test);
     let _ = std::fs::create_dir_all(&test);
-    for f in ["lucent.db", "lucent.db-wal", "lucent.db-shm"] {
-        let _ = std::fs::copy(appdata.join("lucent-obsidian").join(f), test.join(f));
+    if let Some(from) = ["airybar", "lucent-obsidian", "lucent-optimized", "lucent"].iter().map(|n| appdata.join(n)).find(|d| d.join("lucent.db").exists()) {
+        for f in ["lucent.db", "lucent.db-wal", "lucent.db-shm"] {
+            let _ = std::fs::copy(from.join(f), test.join(f));
+        }
     }
     let dir = std::env::temp_dir().join(FOLDER);
     let _ = std::fs::remove_dir_all(&dir);
@@ -230,7 +232,7 @@ pub fn run() {
         let _ = std::process::Command::new(exe).spawn();
     }
     if result.is_empty() && !auto() {
-        unsafe { MessageBoxW(None, w!("没测完就关掉了，这次没有结果。原来的 Lucent 已经重新打开。"), title, MB_OK) };
+        unsafe { MessageBoxW(None, w!("没测完就关掉了，这次没有结果。原来的任务栏软件已经重新打开。"), title, MB_OK) };
     }
 }
 
@@ -306,6 +308,7 @@ fn measure(dir: &Path, pid: u32, own: &Path) -> String {
             set_mode(dir, i as usize);
         }
         if auto() {
+            pause(Duration::from_secs(9));
             break;
         }
         std::thread::sleep(Duration::from_millis(50));

@@ -20,14 +20,14 @@ jobs:
         run: |
           cargo build --profile dist -p lucent-app
           mkdir C:/exe
-          Copy-Item C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe C:/exe/lucent-obsidian-preview.exe
+          Copy-Item C:/BuildCache/lucent-optimized/dist/airybar.exe C:/exe/airybar-preview.exe
           python -m pip install pillow
       - uses: actions/upload-artifact@v4
-        with: { name: lucent-obsidian-preview, path: C:/exe/lucent-obsidian-preview.exe }
+        with: { name: airybar-preview, path: C:/exe/airybar-preview.exe }
       - shell: powershell
         continue-on-error: true
         env: { PYTHONIOENCODING: utf-8 }
-        run: python measure/compare.py C:/exe/lucent-obsidian-preview.exe
+        run: python measure/compare.py C:/exe/airybar-preview.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: measure, path: measure-out }

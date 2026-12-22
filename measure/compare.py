@@ -9,7 +9,7 @@ def log():
     for q in (p, pathlib.Path(os.environ["APPDATA"]) / "lucent-obsidian" / "exit.log"):
         if q.exists(): print("---", q, "\n", q.read_text(errors="replace")[-2500:])
 p = subprocess.Popen([str(exe)], env={**env, "LUCENT_COMPARE_AUTO": "1"})
-for i in range(12):
+for i in range(13):
     time.sleep(8)
     if p.poll() is not None: break
     ImageGrab.grab().save(out / f"run{i:02}.png")
@@ -17,7 +17,7 @@ print("exit", p.wait(120))
 r = exe.with_name("玻璃对比结果.txt")
 sys.stdout.reconfigure(encoding="utf-8")
 print(r.read_text(encoding="utf-8-sig") if r.exists() else "NO RESULT")
-print("left running:", subprocess.run('tasklist | findstr /i lucent', shell=True, capture_output=True, text=True).stdout)
+print("left running:", subprocess.run('tasklist | findstr /i airybar', shell=True, capture_output=True, text=True).stdout)
 log()
 # the same still backdrop, old and new
 root = tk.Tk(); root.overrideredirect(True); W, H = root.winfo_screenwidth(), root.winfo_screenheight()

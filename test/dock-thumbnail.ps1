@@ -1,4 +1,4 @@
-# Lucent Obsidian -- see the dock through a DWM thumbnail (the dock presents with DirectComposition, which
+# Airybar -- see the dock through a DWM thumbnail (the dock presents with DirectComposition, which
 # GDI screen captures miss; a DWM thumbnail shows the window's real content).
 #
 #   powershell -ExecutionPolicy Bypass -File test\dock-thumbnail.ps1

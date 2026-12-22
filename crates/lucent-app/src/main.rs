@@ -1,4 +1,4 @@
-//! lucent-obsidian: the Lucent dock without a WebView. Step 2a: Start button, pinned + running apps, hover
+//! Airybar: the dock without a WebView. Step 2a: Start button, pinned + running apps, hover
 //! magnification, click / drag / context menu, native text, right-to-left mirroring. Step 2b: a dock on every monitor,
 //! fullscreen hide and auto-hide, window preview cards, single instance, the emergency hotkey and
 //! (opt-in) the Windows taskbar hidden with crash-proof restore.
@@ -11,12 +11,12 @@
 //! Otherwise nothing is submitted to the GPU. Step 3a: the widgets of the stored layout (`widgets`), fed by the
 //! core's push events and a demand-driven poller; a frame whose scene is identical to the last one is not presented.
 //!
-//! Usage: `lucent-obsidian [--monitor <index>] [--keep-taskbar] [--frost <0..1>] [--theme <id>] [--lang <code>]
+//! Usage: `airybar [--monitor <index>] [--keep-taskbar] [--frost <0..1>] [--theme <id>] [--lang <code>]
 //! [--snapshot] [--test-pill]`
 //! (`--monitor 0` = only the primary, then the others left to right; without it, one dock per monitor when
 //! « Dock sur tous les écrans » is on; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
 //! `--snapshot` = « Visible dans les captures »; `--test-pill` = a flat orange capsule and no capture).
-//! Everything else comes from Lucent's own settings in `%APPDATA%\lucent\lucent.db`.
+//! Everything else comes from the settings in `%APPDATA%\airybar\lucent.db`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /// Signals RivaTuner Statistics Server (RTSS) not to hook this process or draw its OSD overlay
@@ -453,8 +453,8 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
             // Tray icons and clipboard thumbnails come as PNG data URLs: the key is the image itself.
             let mips = if let Some(name) = key.strip_prefix("lucide:") {
                 ui::icons::lucide_mips(name)
-            } else if let Some(theme) = key.strip_prefix("lucent:") {
-                widgets::brand::capsule_png(theme).and_then(ui::icons::icon_mips)
+            } else if let Some(id) = key.strip_prefix("brand:") {
+                widgets::brand::png(id).and_then(ui::icons::icon_mips)
             } else if let Some(path) = key.strip_prefix("file:") {
                 // An image or .ico read as is (Gaming Hub: Steam and Riot ship their game icons as files), else the picture
                 // Windows shows for that file: some .ico files are not ones the decoder reads.
@@ -605,7 +605,7 @@ fn run(cmd: Command, wake: Sender<()>) {
         if matches!(cmd, Command::RunAsAdmin(_)) {
             widgets::act::report("run as administrator", result);
         } else if let Err(e) = result {
-            eprintln!("lucent-obsidian: {cmd:?} failed: {e}");
+            eprintln!("airybar: {cmd:?} failed: {e}");
         }
         let _ = wake.send(());
     });
@@ -868,7 +868,7 @@ impl Bar {
         if let Some((origin, size, (lum, rel_lum), card_lum)) = got.flatten() {
             // Live glass is excluded from screenshots: this line is the proof a dock gets its capture.
             if cfg!(debug_assertions) && self.origin.is_none() {
-                eprintln!("lucent-obsidian: {} first frame {}x{}", self.label, size.0, size.1);
+                eprintln!("airybar: {} first frame {}x{}", self.label, size.0, size.1);
             }
             (self.origin, self.frame_size, self.lum_target, self.rel_lum_target) = (Some(origin), size, lum, rel_lum);
             self.card_lum = card_lum.unwrap_or(self.card_lum);
@@ -1075,7 +1075,7 @@ impl Bar {
             if !self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) {
                 self.dirty = true;
                 if cfg!(debug_assertions) {
-                    eprintln!("lucent-obsidian: {} frame not presented", self.label);
+                    eprintln!("airybar: {} frame not presented", self.label);
                 }
             }
             // LUCENT_PERF=1: a slow dock frame.
@@ -1154,7 +1154,7 @@ impl Bar {
             self.thumbs = live;
             let items = self.thumbs.iter().map(|(h, r)| (*h, r.map(f64::from))).collect();
             if let Err(e) = window_previews::set_live(self.hwnd.0 as isize, self.scale, items) {
-                eprintln!("lucent-obsidian: live previews: {e}");
+                eprintln!("airybar: live previews: {e}");
             }
         }
     }
@@ -1421,7 +1421,7 @@ impl App {
         let Some(snap) = self.history.pop() else { return };
         self.undoing = true;
         if let Err(e) = Db::open().map_err(|e| e.to_string()).and_then(|db| apps_enum::save_pins(&db, snap.pins)) {
-            eprintln!("lucent-obsidian: undo pins: {e}");
+            eprintln!("airybar: undo pins: {e}");
         }
         if snap.start_list != self.start_list {
             self.set_start_list(snap.start_list);
@@ -1491,7 +1491,7 @@ impl App {
         lucent_core::win32::dock::set_gaming(on);
         lucent_core::win32::working_set::set_quiet(on);
         self.sync_demand();
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: game mode {}", if on { "on, quiet" } else { "off" }));
+        lucent_core::win32::exit_log(&format!("airybar: game mode {}", if on { "on, quiet" } else { "off" }));
     }
 
     /// An icon a widget of dock `i` shows: from the decoded cache, else from the loader (it reaches every dock).
@@ -1534,7 +1534,7 @@ impl App {
             Need::Audio | Need::Mixer => audio::start(self.sink.clone()),
             Need::Clipboard => {
                 if let Err(e) = clipboard::ensure_started(&self.host) {
-                    eprintln!("lucent-obsidian: clipboard: {e}");
+                    eprintln!("airybar: clipboard: {e}");
                 }
             }
             Need::AppIndex => {
@@ -1674,7 +1674,7 @@ impl App {
         dock.set_placement(base, r, monitor.scale_factor());
         let label = if index == 0 { MAIN.to_string() } else { format!("{MAIN}-{index}") };
         let attrs = Window::default_attributes()
-            .with_title("Lucent Obsidian")
+            .with_title("Airybar")
             .with_transparent(true)
             .with_decorations(false)
             .with_resizable(false)
@@ -1870,7 +1870,7 @@ impl App {
     /// later instead of closing Lucent at the first error. It still closes, the Windows taskbar back, when that lasts.
     fn retry_bars(&mut self, event_loop: &ActiveEventLoop, e: String) {
         self.bars_failed += 1;
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: bars not made (try {}): {e}", self.bars_failed));
+        lucent_core::win32::exit_log(&format!("airybar: bars not made (try {}): {e}", self.bars_failed));
         if self.bars_failed >= BARS_TRIES {
             self.error = Some(e);
             return self.quit(event_loop, concat!("main.rs:", line!()));
@@ -1920,7 +1920,7 @@ impl App {
         }
         match switcher::Switcher::new(event_loop, &mut self.gpus, self.lang, exclude) {
             Ok(s) => self.switcher = Some(s),
-            Err(e) => eprintln!("lucent-obsidian: switcher: {e}"),
+            Err(e) => eprintln!("airybar: switcher: {e}"),
         }
     }
 
@@ -2078,7 +2078,7 @@ impl App {
         if std::mem::replace(&mut self.restarting, true) {
             return;
         }
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: {why}"));
+        lucent_core::win32::exit_log(&format!("airybar: {why}"));
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).arg(RESTART_FLAG).spawn();
         }
@@ -2160,7 +2160,7 @@ impl App {
     fn quit(&mut self, event_loop: &ActiveEventLoop, why: &str) {
         // Every way out leaves a line: a dock that « closes by itself » is read from here.
         let err = self.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: quit from {why}{err}"));
+        lucent_core::win32::exit_log(&format!("airybar: quit from {why}{err}"));
         if self.settings_save.is_some() {
             self.save_settings();
         }
@@ -2324,7 +2324,7 @@ impl App {
     fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         if let Some(l) = &list {
             if let Err(e) = self.host.db().kv_set("start_pins", &serde_json::Value::Array(l.clone()).to_string()) {
-                eprintln!("lucent-obsidian: start pins: {e}");
+                eprintln!("airybar: start pins: {e}");
             }
         }
         self.start_list = list;
@@ -2373,7 +2373,7 @@ impl App {
             }
             watch::Event::ReleaseHolds(i) => {
                 let Some(bar) = self.bars.get_mut(i) else { return };
-                lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {i} was held open, released"));
+                lucent_core::win32::exit_log(&format!("airybar: dock {i} was held open, released"));
                 bar.dock.dismiss();
                 bar.sync_hit(i, &self.watch);
                 bar.redraw();
@@ -2455,7 +2455,7 @@ impl App {
                     }
                     if stale || off {
                         let why = if stale { "its screen changed" } else { "Windows moved or sized it" };
-                        lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {i} placed again ({why})"));
+                        lucent_core::win32::exit_log(&format!("airybar: dock {i} placed again ({why})"));
                         let bar = &mut self.bars[i];
                         bar.layout(base);
                         bar.refused = overlay::actual_rect(bar.hwnd).filter(|r| *r != bar.window_rect);
@@ -2531,7 +2531,7 @@ impl App {
         let (scale, exclude) = (bar.scale, self.panels_excluded());
         match picker::Picker::new(event_loop, &mut self.gpus, work, scale, items, self.lang, exclude) {
             Ok(p) => self.picker = Some(p),
-            Err(e) => eprintln!("lucent-obsidian: widget picker: {e}"),
+            Err(e) => eprintln!("airybar: widget picker: {e}"),
         }
     }
 
@@ -2625,7 +2625,7 @@ impl App {
                 }
                 self.settings_panel = Some(p);
             }
-            Err(e) => eprintln!("lucent-obsidian: settings: {e}"),
+            Err(e) => eprintln!("airybar: settings: {e}"),
         }
     }
 
@@ -2812,28 +2812,28 @@ impl App {
             settings::Do::ExportLayout(hwnd) => {
                 // Run the Win32 IFileSaveDialog off the winit event loop so the UI stays responsive.
                 let proxy = self.proxy.clone();
-                let title = lucent_core::i18n::bi(self.lang, "Exporter la disposition Lucent", "Export Lucent layout").to_string();
+                let title = lucent_core::i18n::bi(self.lang, "Exporter la disposition Airybar", "Export Airybar layout").to_string();
                 let _ = std::thread::Builder::new().name("lucent-export-dialog".into()).spawn(move || {
-                    match overlay::pick_save(hwnd, &title, "lucent-layout.json") {
+                    match overlay::pick_save(hwnd, &title, "airybar-layout.json") {
                         Ok(Some(path)) => {
                             let _ = proxy.send_event(UserEvent::PortableExport(path));
                         }
                         Ok(None) => {}
-                        Err(err) => lucent_core::win32::exit_log(&format!("lucent-obsidian: export dialog failed: {err}")),
+                        Err(err) => lucent_core::win32::exit_log(&format!("airybar: export dialog failed: {err}")),
                     }
                 });
             }
             settings::Do::ImportLayout(hwnd) => {
                 // Run the Win32 IFileOpenDialog off the winit event loop so the UI stays responsive.
                 let proxy = self.proxy.clone();
-                let title = lucent_core::i18n::bi(self.lang, "Importer une disposition Lucent", "Import Lucent layout").to_string();
+                let title = lucent_core::i18n::bi(self.lang, "Importer une disposition Airybar", "Import Airybar layout").to_string();
                 let _ = std::thread::Builder::new().name("lucent-import-dialog".into()).spawn(move || {
                     match overlay::pick_json(hwnd, &title) {
                         Ok(Some(path)) => {
                             let _ = proxy.send_event(UserEvent::PortableImport(path));
                         }
                         Ok(None) => {}
-                        Err(err) => lucent_core::win32::exit_log(&format!("lucent-obsidian: import dialog failed: {err}")),
+                        Err(err) => lucent_core::win32::exit_log(&format!("airybar: import dialog failed: {err}")),
                     }
                 });
             }
@@ -3095,7 +3095,7 @@ impl App {
         let (scale, exclude) = (bar.scale, self.panels_excluded());
         match wizard::Wizard::new(event_loop, &mut self.gpus, work, scale, self.lang, exclude) {
             Ok(w) => self.wizard = Some(w),
-            Err(e) => eprintln!("lucent-obsidian: setup wizard: {e}"),
+            Err(e) => eprintln!("airybar: setup wizard: {e}"),
         }
     }
 
@@ -3153,7 +3153,7 @@ impl App {
             s.language = stored.language.clone();
         }
         if let Err(e) = s.save(self.host.db()) {
-            eprintln!("lucent-obsidian: settings: {e}");
+            eprintln!("airybar: settings: {e}");
         }
     }
 
@@ -3181,7 +3181,7 @@ impl App {
                     ps.upsert(profiles::snapshot(self.host.db(), &a));
                 }
                 if let Err(e) = profiles::restore(self.host.db(), &target) {
-                    eprintln!("lucent-obsidian: profile: {e}");
+                    eprintln!("airybar: profile: {e}");
                     return;
                 }
                 ps.active = Some(name);
@@ -3193,7 +3193,7 @@ impl App {
             }
         }
         if let Err(e) = ps.save(self.host.db()) {
-            eprintln!("lucent-obsidian: profiles: {e}");
+            eprintln!("airybar: profiles: {e}");
         }
         if switched {
             let db = self.host.db();
@@ -3232,7 +3232,7 @@ impl App {
         // One screen's own layout, or the shared one.
         let key = self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)).and_then(|b| self.layout_key(&b.monitor)).unwrap_or_else(|| "layout".into());
         if let Err(e) = self.host.db().kv_set(&key, &json) {
-            eprintln!("lucent-obsidian: layout: {e}");
+            eprintln!("airybar: layout: {e}");
         }
         if key == "layout" {
             for k in self.bars.iter().filter_map(|b| self.layout_key(&b.monitor)) {
@@ -3280,7 +3280,7 @@ impl App {
         let Some(anchor) = self.toast_anchor() else { return };
         let exclude = self.panels_excluded();
         if let Err(e) = self.toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude) {
-            eprintln!("lucent-obsidian: toast: {e}");
+            eprintln!("airybar: toast: {e}");
         }
     }
 
@@ -3548,7 +3548,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Data(topic, v) if topic == "toast" => match serde_json::from_value::<toast::Toast>(v) {
                 Ok(t) => self.toast(event_loop, t),
-                Err(e) => eprintln!("lucent-obsidian: toast: {e}"),
+                Err(e) => eprintln!("airybar: toast: {e}"),
             },
             UserEvent::Data(topic, v) if topic == "admin:keys" => {
                 let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
@@ -3559,7 +3559,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.sync_keys();
                     }
                     Some(e) if on => {
-                        eprintln!("lucent-obsidian: administrator key helper: {e}");
+                        eprintln!("airybar: administrator key helper: {e}");
                         // Refused: the switch goes back, with nothing to undo. A refused update keeps it, and is offered again.
                         if !widgets::data::flag(&v, "update") {
                             self.settings.admin_keys = false;
@@ -3717,7 +3717,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::PinsDropped(slot, pins) => {
                 if let Err(e) = self.pin_dropped(slot, pins) {
-                    eprintln!("lucent-obsidian: pin drop: {e}");
+                    eprintln!("airybar: pin drop: {e}");
                 }
             }
             UserEvent::JumpList(hwnd, id, groups) => {
@@ -4031,7 +4031,7 @@ impl ApplicationHandler<UserEvent> for App {
 fn start_media(name: &str) -> Option<Media> {
     let m = media::read(name).and_then(|(bytes, _)| ui::icons::load_media(&bytes, MEDIA_MAX_H)).filter(|m| !m.frames.is_empty());
     if m.is_none() {
-        eprintln!("lucent-obsidian: Start picture {name} unreadable, default mark shown");
+        eprintln!("airybar: Start picture {name} unreadable, default mark shown");
     }
     m
 }
@@ -4165,7 +4165,7 @@ fn kill_windows(hwnds: &[i64]) -> Result<(), String> {
 
 /// The standalone CI preview shares settings but must leave the installed copy's Run entry alone.
 fn is_preview_exe(path: &std::path::Path) -> bool {
-    path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("lucent-obsidian-preview.exe"))
+    path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("airybar-preview.exe"))
 }
 
 /// « Lancer au démarrage de la session »: HKCU Run value, set to this exe or removed.
@@ -4185,12 +4185,37 @@ fn set_autostart(on: bool) {
         if on {
             let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
-            let _ = RegSetValueExW(key, w!("LucentObsidian"), None, REG_SZ, Some(bytes));
+            let _ = RegSetValueExW(key, w!("Airybar"), None, REG_SZ, Some(bytes));
         } else {
+            let _ = RegDeleteValueW(key, w!("Airybar"));
+        }
+        // The app's former names: never two entries starting two copies.
+        let _ = RegDeleteValueW(key, w!("LucentObsidian"));
+        let _ = RegDeleteValueW(key, w!("LucentOptimized"));
+        let _ = RegCloseKey(key);
+    }
+    keep_startup_choice();
+}
+
+/// Turned off in Task Manager under the app's former name: it stays off under this one. Windows keeps that choice beside
+/// the Run entry, by its name.
+fn keep_startup_choice() {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY, RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW};
+    use windows::core::w;
+    let mut key = HKEY::default();
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"), None, KEY_QUERY_VALUE | KEY_SET_VALUE, &mut key).is_err() {
+            return;
+        }
+        let mut choice = [0u8; 12];
+        let mut len = choice.len() as u32;
+        if RegQueryValueExW(key, w!("LucentObsidian"), None, None, Some(choice.as_mut_ptr()), Some(&mut len)) == ERROR_SUCCESS {
+            if RegQueryValueExW(key, w!("Airybar"), None, None, None, None) != ERROR_SUCCESS {
+                let _ = RegSetValueExW(key, w!("Airybar"), None, REG_BINARY, Some(&choice[..len as usize]));
+            }
             let _ = RegDeleteValueW(key, w!("LucentObsidian"));
         }
-        // The app's former name: never two entries starting two copies.
-        let _ = RegDeleteValueW(key, w!("LucentOptimized"));
         let _ = RegCloseKey(key);
     }
 }
@@ -4213,11 +4238,11 @@ fn main() {
         return compare::run();
     }
     let comparing = args.iter().any(|a| a == compare::BAR);
-    lucent_core::storage::db::set_data_folder(if comparing { compare::FOLDER } else { "lucent-obsidian" });
+    lucent_core::storage::db::set_data_folder(if comparing { compare::FOLDER } else { "airybar" });
     // Every panic reaches exit.log, also when Lucent (Tauri) owns the taskbar and the crash guards are not armed.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: panic: {info}"));
+        lucent_core::win32::exit_log(&format!("airybar: panic: {info}"));
         previous(info);
     }));
     // The guardian copy of this exe (`--lucent-guardian <pid>`) only waits and repairs.
@@ -4240,25 +4265,25 @@ fn main() {
     let options = match parse_args() {
         Ok(o) => o,
         Err(err) => {
-            eprintln!("lucent-obsidian: {err}");
+            eprintln!("airybar: {err}");
             std::process::exit(2);
         }
     };
     // A second launch leaves before touching anything.
     let _ = lucent_render::ERROR_LOG.set(|line| lucent_core::win32::exit_log(line));
     let Some(instance) = shell::single_instance() else {
-        eprintln!("lucent-obsidian: already running");
+        eprintln!("airybar: already running");
         return;
     };
     if let Err(err) = lucent_core::storage::db::migrate_profile() {
         // Leave the destination incomplete so the next launch retries, instead
         // of letting Db::open create a blank database over a failed migration.
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: profile migration failed: {err}"));
-        eprintln!("lucent-obsidian: profile migration failed: {err}");
+        lucent_core::win32::exit_log(&format!("airybar: profile migration failed: {err}"));
+        eprintln!("airybar: profile migration failed: {err}");
         std::process::exit(1);
     }
     // A start that never shows a bar must still leave a trace (#190: only the guardian's line was written).
-    lucent_core::win32::exit_log(concat!("lucent-obsidian: started ", env!("CARGO_PKG_VERSION")));
+    lucent_core::win32::exit_log(concat!("airybar: started ", env!("CARGO_PKG_VERSION")));
     // WinGloss / WinGlass -> Lucent: copies the old data folder when %APPDATA%\lucent does not exist yet (Tauri parity,
     // invariant 4b), before anything opens it.
     lucent_core::storage::db::migrate_legacy_data();
@@ -4266,7 +4291,7 @@ fn main() {
     let db = match Db::open() {
         Ok(db) => db,
         Err(e) => {
-            eprintln!("lucent-obsidian: {e} (lucent.db)");
+            eprintln!("airybar: {e} (lucent.db)");
             std::process::exit(1);
         }
     };
@@ -4418,8 +4443,8 @@ fn main() {
         drag_hover: None,
     };
     match event_loop.run_app(&mut app) {
-        Ok(()) => lucent_core::win32::exit_log("lucent-obsidian: run loop exit"),
-        Err(e) => lucent_core::win32::exit_log(&format!("lucent-obsidian: run loop failed: {e}")),
+        Ok(()) => lucent_core::win32::exit_log("airybar: run loop exit"),
+        Err(e) => lucent_core::win32::exit_log(&format!("airybar: run loop failed: {e}")),
     }
     // Every way out of the loop gives the taskbar back (TaskbarGuard's Drop; idempotent after `quit`).
     drop(app.bars.drain(..));
@@ -4434,8 +4459,8 @@ fn main() {
     drop(app);
     drop(instance);
     if let Some(err) = error {
-        eprintln!("lucent-obsidian: {err}");
-        lucent_core::win32::exit_log(&format!("lucent-obsidian: stopped: {err}"));
+        eprintln!("airybar: {err}");
+        lucent_core::win32::exit_log(&format!("airybar: stopped: {err}"));
         std::process::exit(1);
     }
 }
@@ -4447,10 +4472,10 @@ mod tests {
     #[test]
     fn only_the_standalone_preview_skips_autostart_registration() {
         use std::path::Path;
-        assert!(is_preview_exe(Path::new("downloads/lucent-obsidian-preview.exe")));
-        assert!(is_preview_exe(Path::new("Lucent-Obsidian-Preview.EXE")));
-        assert!(!is_preview_exe(Path::new("lucent-obsidian.exe")));
-        assert!(!is_preview_exe(Path::new("lucent-obsidian-preview.exe/lucent-obsidian.exe")));
+        assert!(is_preview_exe(Path::new("downloads/airybar-preview.exe")));
+        assert!(is_preview_exe(Path::new("Airybar-Preview.EXE")));
+        assert!(!is_preview_exe(Path::new("airybar.exe")));
+        assert!(!is_preview_exe(Path::new("airybar-preview.exe/airybar.exe")));
     }
 
     #[test]

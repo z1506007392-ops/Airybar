@@ -21,7 +21,7 @@ pub struct Todo {
     pub created_at: i64,
 }
 
-/// `%APPDATA%` folder name; lucent-obsidian sets its own (`set_data_folder`) so it never shares Lucent's settings.
+/// `%APPDATA%` folder name; the app sets its own (`set_data_folder`) so it never shares Lucent's settings.
 /// The taskbar state, appbars and exit.log keep their shared `lucent` paths: both apps must agree on the original taskbar.
 static FOLDER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -43,9 +43,9 @@ pub fn migrate_profile() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// An empty folder (for example, only exit.log) must not shadow a real profile.
+/// The newest former name with a profile. An empty folder (for example, only exit.log) must not shadow a real profile.
 fn first_profile(base: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
-    for name in ["lucent-optimized", "lucent"] {
+    for name in ["lucent-obsidian", "lucent-optimized", "lucent"] {
         let dir = base.join(name);
         if dir.join("lucent.db").try_exists()? {
             return Ok(Some(dir));
@@ -77,7 +77,7 @@ fn copy_profile(from: &std::path::Path, to: &std::path::Path) -> Result<(), Box<
     drop(check);
     // An optional picture locked by another program should not block startup.
     if let Err(err) = copy_assets(from, to) {
-        eprintln!("[lucent] could not copy all profile assets: {err}");
+        eprintln!("[airybar] could not copy all profile assets: {err}");
     }
     std::fs::rename(partial, target)?;
     Ok(())
@@ -127,12 +127,12 @@ pub fn migrate_legacy_data() {
     let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
     let Some((name, identifier)) = legacy_source(&appdata) else { return };
     if let Err(err) = migrate_dir(&appdata.join(name), &data_dir()) {
-        eprintln!("[lucent] could not copy the {name} data: {err}");
+        eprintln!("[airybar] could not copy the {name} data: {err}");
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         let storage: PathBuf = ["EBWebView", "Default", "Local Storage"].iter().collect();
         if let Err(err) = migrate_dir(&local.join(identifier).join(&storage), &local.join("com.ayoubyone.lucent").join(&storage)) {
-            eprintln!("[lucent] could not copy the {name} localStorage: {err}");
+            eprintln!("[airybar] could not copy the {name} localStorage: {err}");
         }
     }
 }
@@ -224,7 +224,7 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
         for table in ["kv", "notes", "todos", "secrets"] {
             if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
-                eprintln!("[lucent] {table} could not be recovered: {err}");
+                eprintln!("[airybar] {table} could not be recovered: {err}");
             }
         }
         conn.execute_batch("DETACH old")?;
@@ -270,7 +270,7 @@ impl Db {
         if !healthy {
             drop(conn);
             if let Err(err) = rebuild(path) {
-                eprintln!("[lucent] could not rebuild the damaged database: {err}");
+                eprintln!("[airybar] could not rebuild the damaged database: {err}");
             }
             conn = Connection::open(path)?;
         }
@@ -599,6 +599,9 @@ mod tests {
         assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent")));
         Db::open_file(&base.join("lucent-optimized/lucent.db")).unwrap();
         assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent-optimized")));
+        std::fs::create_dir_all(base.join("lucent-obsidian")).unwrap();
+        Db::open_file(&base.join("lucent-obsidian/lucent.db")).unwrap();
+        assert_eq!(super::first_profile(&base).unwrap(), Some(base.join("lucent-obsidian")));
         std::fs::remove_dir_all(&base).unwrap();
     }
 

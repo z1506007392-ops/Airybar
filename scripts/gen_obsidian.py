@@ -1,10 +1,8 @@
-"""Lucent Obsidian art, from the user's renders in design/obsidian/.
+"""The stones and the glass of the Start button, from the user's renders in design/obsidian/.
 
 - assets/stones/<id>.jpg: the stone of each app-icon theme, a 1760 x 88 slab. The Start button shows its middle,
   more of it as it widens.
-- assets/capsules/<id>-capsule.png: the glass capsule in that stone's tint, shortened to the icon's proportions
-  (only its straight middle is cut: both ends stay as rendered).
-- resources/lucent-obsidian.ico: the app icon, cut out of its grey backdrop.
+- assets/stones/liquid-glass.png, assets/capsules/glass-rim-<n>.png: the see-through tile of the glass theme.
 Prints the bar colour of each theme (`matte` in ui/theme.rs).
 
 Run: python scripts/gen_obsidian.py
@@ -67,60 +65,6 @@ def stone(rgb: np.ndarray) -> Image.Image:
     a, b, c = u0.astype(int) % w, (u0.astype(int) + 1) % w, v0.astype(int)
     out = (src[c, a] * (1 - fu) + src[c, b] * fu) * (1 - fv) + (src[c + 1, a] * (1 - fu) + src[c + 1, b] * fu) * fv
     return Image.fromarray(out.round().astype(np.uint8)).resize((1760, 88), Image.LANCZOS)  # under 2x the button's px: no mips, hairlines would dot
-
-
-def capsule(tint: np.ndarray) -> Image.Image:
-    """1024 px tile canvas: contact shadow, smoked body, then the render's light as alpha (it sits on black)."""
-    src = load("capsule").crop((98, 242, 1247, 514))
-    h = src.height
-    mid = 2 * h - 2 * 200
-    left, right = src.crop((0, 0, 200, h)), src.crop((src.width - 200, 0, src.width, h))
-    centre = src.crop((src.width // 2 - mid // 2, 0, src.width // 2 + mid // 2, h))
-    short = Image.new("RGB", (400 + mid, h))
-    short.paste(left, (0, 0))
-    short.paste(centre, (200, 0))
-    short.paste(right, (200 + mid, 0))
-    w = 737
-    short = short.resize((w, round(h * w / short.width)), Image.LANCZOS)
-    x, y = (1024 - w) // 2, (1024 - short.height) // 2
-
-    light = np.zeros((1024, 1024))
-    light[y:y + short.height, x:x + w] = np.asarray(short.convert("L")) / 255
-    light = np.clip((light - 0.07) / 0.93, 0, 1)  # the render's dark centre is not quite black
-    light = np.clip(light * 1.15, 0, 1)
-
-    mask = Image.new("L", (1024, 1024), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((x + 5, y + 5, x + w - 6, y + short.height - 6), short.height // 2 - 5, fill=255)
-    shadow = np.asarray(mask.filter(ImageFilter.GaussianBlur(26)).transform((1024, 1024), Image.AFFINE, (1, 0, 0, 0, 1, -22))) / 255 * 0.42
-    body = np.asarray(mask.filter(ImageFilter.GaussianBlur(1.5))) / 255
-    dark = shadow * (1 - body) + 0.20 * body
-
-    # Highlights stay near white and take a third of the stone's hue.
-    hue = tint / max(tint.max(), 1)
-    colour = 0.67 + 0.33 * hue
-    a = light + dark * (1 - light)
-    rgb = colour * 255 * (light / np.maximum(a, 1e-4))[..., None]
-    out = Image.fromarray(np.dstack([rgb, a * 255]).round().astype(np.uint8), "RGBA")
-    # Resample premultiplied, so the edges do not darken.
-    return out.convert("RGBa").resize((256, 256), Image.LANCZOS).convert("RGBA")
-
-
-def app_icon() -> Image.Image:
-    """The tile alone: alpha from its distance to the backdrop, filled inside its outline."""
-    img = load("app-icon")
-    rgb = np.asarray(img).astype(np.float64)
-    bg = np.median(rgb[:40].reshape(-1, 3), axis=0)
-    solid = Image.fromarray(((np.abs(rgb - bg).max(axis=2) > 60) * 255).astype(np.uint8))
-    box = solid.filter(ImageFilter.MedianFilter(5)).getbbox()
-    # Everything reached from the corner over backdrop-like pixels is outside.
-    flood = solid.copy()
-    ImageDraw.floodfill(flood, (0, 0), 128)
-    inside = Image.fromarray(((np.asarray(flood) != 128) * 255).astype(np.uint8))
-    alpha = inside.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
-    img.putalpha(alpha)
-    side = max(box[2] - box[0], box[3] - box[1]) + 8
-    cx, cy = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
-    return img.crop((cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2))
 
 
 def white(alpha: np.ndarray) -> Image.Image:
@@ -196,17 +140,12 @@ def main() -> None:
         rgb = np.asarray(load(t))
         c = bar_colour(rgb)
         stone(rgb).save(os.path.join(APP, "assets", "stones", t + ".jpg"), quality=90, subsampling=0)
-        capsule(c).save(os.path.join(APP, "assets", "capsules", t + "-capsule.png"), optimize=True)
         print(t, "#%02X%02X%02X" % tuple(int(round(v)) for v in c))
     glass_veins().save(os.path.join(APP, "assets", "stones", "liquid-glass.png"), optimize=True)
     rim = glass_rim()
     for i, r in enumerate(RIM_RADII):
         bent = rounded(rim, r).convert("RGBa").resize((128, 128), Image.LANCZOS).convert("RGBA")
         bent.save(os.path.join(APP, "assets", "capsules", f"glass-rim-{i}.png"), optimize=True)
-    icon = app_icon().convert("RGBa")
-    sizes = [256, 128, 64, 48, 40, 32, 24, 20, 16]
-    frames = [icon.resize((s, s), Image.LANCZOS).convert("RGBA") for s in sizes]
-    frames[0].save(os.path.join(APP, "resources", "lucent-obsidian.ico"), sizes=[(s, s) for s in sizes], append_images=frames[1:])
 
 
 if __name__ == "__main__":

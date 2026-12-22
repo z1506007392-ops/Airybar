@@ -1867,10 +1867,10 @@ impl Dock {
             moving |= approach(w, target, k, 0.05);
         }
 
-        // An app-icon theme's Start button shows that theme's own Lucent capsule (loaded like an app icon).
-        let rims = widgets::brand::GLASS_RIMS.iter().filter(|_| is_glass(&self.theme)).map(|id| widgets::brand::capsule_key(id));
-        let capsule = (!self.settings.start_button_windows_logo).then(|| start_capsule(&self.theme)).flatten();
-        for key in capsule.into_iter().chain(rims).filter(|_| self.media.is_none()) {
+        // The Start button's mark and, on glass, its tile's rim (loaded like an app icon).
+        let rims = widgets::brand::GLASS_RIMS.into_iter().filter(|_| is_glass(&self.theme));
+        let mark = (!self.settings.start_button_windows_logo).then_some(widgets::brand::MARK);
+        for key in mark.into_iter().chain(rims).map(widgets::brand::key).filter(|_| self.media.is_none()) {
             if self.icons.get(&key).is_none() {
                 self.widgets.want_icons.push(key);
             }
@@ -2038,7 +2038,7 @@ impl Dock {
         let most = if round { r[2].min(r[3]) / 2.0 } else { start_radius(r[2], r[3]) };
         let radius = if round { most } else { (widgets::card_radius(self.radius() + self.start_room(node.w) / 2.0, &self.size) * k).min(most) };
         // The glass tile's rim is a picture: its corners follow in steps, one picture each.
-        // « Mode Legacy »: the 2.x button (card, thin border, vector capsule), not the glass stone.
+        // « Mode Legacy »: the 2.x button (card, thin border), not the glass stone.
         let legacy = self.settings.legacy_mode;
         let glass = is_glass(t) && self.media.is_none() && !legacy;
         let (rim, rim_radius) = rim_step(most / r[2].min(r[3]).max(1.0));
@@ -2081,7 +2081,7 @@ impl Dock {
             // The polished face: a soft box's reflection cut along the diagonal, and a bevel lit from the top left.
             let w = |a| [1.0, 1.0, 1.0, a];
             p.quad(face(Quad::new(r[0], r[1], r[2], r[3], w(0.0)).ramp(2.0, [0.0, 0.5, 0.51], [w(if hover { 0.2 } else { 0.13 }), w(if hover { 0.1 } else { 0.05 }), w(if hover { 0.04 } else { 0.0 })]).border_ramp(1.0, [w(0.42), w(0.12), w(0.26)])));
-            if let Some(layer) = self.icons.peek(&widgets::brand::capsule_key(widgets::brand::GLASS_RIMS[rim])).filter(|_| glass) {
+            if let Some(layer) = self.icons.peek(&widgets::brand::key(widgets::brand::GLASS_RIMS[rim])).filter(|_| glass) {
                 for (q, uv, clip) in rim_slices(r, p.s) {
                     p.quad(Quad { uv, ..Quad::new(q[0], q[1], q[2], q[3], [0.0; 4]).icon(layer).opacity(a) }.clipped(clip));
                 }
@@ -2096,16 +2096,10 @@ impl Dock {
             }
             return;
         }
-        if let Some(key) = start_capsule(t).filter(|_| !legacy || t.icon_theme) {
-            if let Some(layer) = self.icons.peek(&key) {
-                // The capsule at the tile's own size, centred: a wider button only stretches its tile.
-                let side = r[3];
-                p.quad(Quad::new(r[0] + (r[2] - side) / 2.0, r[1], side, side, [0.0; 4]).icon(layer).opacity(a));
-                return;
-            }
-        }
-        for q in brand_glyph(r, t.text, a) {
-            p.quad(q);
+        if let Some(layer) = self.icons.peek(&widgets::brand::key(widgets::brand::MARK)) {
+            // The mark at the tile's own size, centred: a wider button only stretches its tile.
+            let side = r[2].min(r[3]);
+            p.quad(Quad::new(r[0] + (r[2] - side) / 2.0, r[1] + (r[3] - side) / 2.0, side, side, [0.0; 4]).icon(layer).opacity(a));
         }
     }
 
@@ -3425,13 +3419,6 @@ fn stone_uv(aspect: f32) -> [f32; 4] {
     [0.5 - u, 0.5 - v, 0.5 + u, 0.5 + v]
 }
 
-/// BrandGlyph (SystemMenu.tsx): the liquid-glass capsule mark, 24 x 12 units, in `ink`, centred in the tile `r`
-/// (Start button, wizard header and theme tiles).
-/// The Lucent capsule picture of the Start button: an app-icon theme's own. None: the vector mark.
-fn start_capsule(t: &Theme) -> Option<String> {
-    (t.icon_theme || is_glass(t)).then(|| widgets::brand::capsule_key(&t.id))
-}
-
 /// The theme whose Start button is the see-through glass tile.
 fn is_glass(t: &Theme) -> bool {
     t.id == "liquid-glass"
@@ -3462,21 +3449,6 @@ fn rim_slices([x, y, w, h]: [f32; 4], s: f32) -> [([f32; 4], [f32; 4], [f32; 4])
     ]
 }
 
-pub fn brand_glyph(r: [f32; 4], ink: [f32; 4], a: f32) -> [Quad; 3] {
-    let gw = r[2].min(r[3]) * 0.7;
-    let u = gw / 24.0;
-    let (gx, gy) = (r[0] + (r[2] - gw) / 2.0, r[1] + (r[3] - 12.0 * u) / 2.0);
-    let prism = [theme::rgba(0xFF, 0xB8, 0x6B, 0.0), theme::rgba(0xFF, 0xD9, 0xA0, 0.85), theme::rgba(0x9F, 0xDC, 0xFF, 0.0)];
-    [
-        Quad::new(gx + 0.6 * u, gy + 0.6 * u, 22.8 * u, 10.8 * u, ink)
-            .radius(5.4 * u)
-            .ramp(0.0, [0.0, 0.55, 1.0], [with_alpha(ink, 0.24), with_alpha(ink, 0.1465), with_alpha(ink, 0.07)])
-            .border_ramp((1.1 * u).max(1.0), [with_alpha(ink, 0.95), with_alpha(ink, 0.32), with_alpha(ink, 0.6)])
-            .opacity(a),
-        Quad::new(gx + 3.0 * u, gy + 2.3 * u, 18.0 * u, 3.6 * u, [1.0, 1.0, 1.0, 0.26]).radius(1.8 * u).opacity(a),
-        Quad::new(gx + 6.05 * u, gy + 10.7 * u, 11.9 * u, (0.9 * u).max(1.0), prism[1]).radius(0.45 * u).ramp(1.0, [0.15, 0.5, 0.85], prism).opacity(a),
-    ]
-}
 
 /// Windows 11 Start uses four square panes, centred in the button at any aspect ratio.
 fn windows_logo([x, y, w, h]: [f32; 4], opacity: f32) -> [Quad; 4] {

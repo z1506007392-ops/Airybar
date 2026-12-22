@@ -1,6 +1,6 @@
 [package]
 name = "lucent-app"
-description = "Native Lucent dock (no WebView)"
+description = "Airybar, the native dock (no WebView)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,15 +8,15 @@ authors.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "lucent-obsidian"
+name = "airybar"
 path = "src/main.rs"
 
 [build-dependencies]
-# Icon, manifest and version info (resources/lucent-obsidian.rc) through the Windows SDK's rc.exe.
+# Icon, manifest and version info (resources/airybar.rc) through the Windows SDK's rc.exe.
 embed-resource = "3.0.12"
 
 [dependencies]
-lru = { version = "0.16", default-features = false }
+lru = { version = "0.18", default-features = false }
 lucent-core = { path = "../lucent-core" }
 lucent-render = { path = "../lucent-render" }
 winit = "0.30"
