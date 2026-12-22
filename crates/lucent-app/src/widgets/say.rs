@@ -87,7 +87,7 @@ const VOC: &[(W, &str)] = &[
     (Ram, "ram memoire memory memoria speicher arbeitsspeicher geheugen bellek bellegi память оперативка الذاكره ذاكره حافظه メモリ 메모리 内存"),
     (Saver, "economiseur economie saver battery batterie bateria akku energiesparen batteria risparmio economia accu besparing pil tasarruf батарея энергосбережение البطاريه باتری 省電力 バッテリー 배터리 省电 电池"),
     (Dnd, "dnd concentration focus noperturbar konzentration beklenti 集中 방해금지 勿扰 专注"),
-    (Dock, "dock barre barres bar taskbar lucent barra leiste taskleiste balk taakbalk cubuk cubugu панель панели док شريط الشريط نوار ドック バー 독 작업표시줄 任务栏 程序坞"),
+    (Dock, "dock barre barres bar taskbar airybar lucent barra leiste taskleiste balk taakbalk cubuk cubugu панель панели док شريط الشريط نوار ドック バー 독 작업표시줄 任务栏 程序坞"),
     (Colour, "couleur couleurs accent color colour colores farbe akzent colore cor cores kleur renk rengi цвет لون رنگ 色 색 색상 颜色"),
     (Theme, "theme themes tema thema тему тема السمه پوسته テーマ 테마 主题"),
     (Game, "jeu jeux gaming gamer game juego juegos spiel gioco giochi jogo jogos spel oyun игра игровой العاب لعب بازی ゲーム 게임 游戏"),

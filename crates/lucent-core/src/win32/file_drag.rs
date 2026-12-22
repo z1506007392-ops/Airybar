@@ -171,7 +171,7 @@ pub fn accept(hwnd: HWND, on: bool) {
             // Makes the queue, so the first post is not lost.
             let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
             if let Err(e) = OleInitialize(None) {
-                eprintln!("lucent-obsidian: drops: {e}");
+                eprintln!("airybar: drops: {e}");
             }
             let _ = tx.send(GetCurrentThreadId());
             while GetMessageW(&mut m, None, 0, 0).0 > 0 {
@@ -183,7 +183,7 @@ pub fn accept(hwnd: HWND, on: bool) {
                     }
                     let target: IDropTarget = Target { hwnd: m.wParam.0 as isize, ok: Default::default(), pinnable: Default::default() }.into();
                     if let Err(e) = RegisterDragDrop(hwnd, &target) {
-                        eprintln!("lucent-obsidian: drops: {e}");
+                        eprintln!("airybar: drops: {e}");
                     }
                 } else {
                     DispatchMessageW(&m);

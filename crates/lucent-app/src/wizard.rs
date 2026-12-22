@@ -155,14 +155,14 @@ impl State {
         let inner = [r[0] + PAD, r[1], r[2] - 2.0 * PAD, r[3]];
         let iw = inner[2];
 
-        // Header: the Lucent tile in the picked colour, the name (drags the card), progress, close.
+        // Header: the Airybar tile in the picked colour, the name (drags the card), progress, close.
         let hy = r[1] + 30.0;
         let tile = theme::theme(&s.theme, &s.accent);
         let tx = ui.at(inner, 0.0, 24.0);
         tile_swatch(ui, [tx, hy - 12.0, 24.0, 24.0], &tile, 7.0);
-        let nw = ui.measure("Lucent Obsidian", 14.0, 700);
+        let nw = ui.measure("Airybar", 14.0, 700);
         let nx = ui.at(inner, 32.0, nw);
-        ui.label("Lucent Obsidian", 14.0, 700, nx, nw, hy, Align::Start, t.text);
+        ui.label("Airybar", 14.0, 700, nx, nw, hy, Align::Start, t.text);
         self.grip = [nx - 40.0, hy - 16.0, nw + 48.0, 32.0];
         let close = [ui.at(inner, iw - 28.0, 28.0), hy - 14.0, 28.0, 28.0];
         if ui.icon_button(close, glyph::CLOSE, 11.0, t.muted, None) {
@@ -277,14 +277,12 @@ fn choice(ui: &mut Ui, r: [f32; 4], on: bool) -> bool {
     ui.clicked(r)
 }
 
-/// A theme's app icon: its tile colour with the icon's diagonal light (ICON_TILE_BACKGROUND) and the capsule mark
-/// in its ink (a bare beige tile on the beige card read as an empty square).
+/// A theme's app icon: its tile colour with the icon's diagonal light (ICON_TILE_BACKGROUND) and the feather
+/// (a bare beige tile on the beige card read as an empty square).
 fn tile_swatch(ui: &mut Ui, r: [f32; 4], t: &Theme, radius: f32) {
     let c = [t.surface[0], t.surface[1], t.surface[2], 1.0];
     ui.quad(Quad::new(r[0], r[1], r[2], r[3], c).ramp(2.0, [0.0, 0.5, 1.0], [theme::lighten(c, 0.039), c, theme::lighten(c, -0.039)]).radius(radius).border(1.0, [1.0, 1.0, 1.0, 0.18]));
-    for q in crate::dock::brand_glyph(r, t.text, 1.0) {
-        ui.quad(q);
-    }
+    ui.loaded_icon(&crate::widgets::brand::key(crate::widgets::brand::MARK), r);
 }
 
 /// Each language in its own name (`LANGUAGES` in translations.ts).

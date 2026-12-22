@@ -1,9 +1,9 @@
-# Lucent Obsidian release: the size-optimized exe (profile `dist`: opt-level "z", thin LTO, stripped), its NSIS
-# installer LucentObsidian_<version>_x64-setup.exe and the installer's SHA-256.
+# Airybar release: the size-optimized exe (profile `dist`: opt-level "z", thin LTO, stripped), its NSIS
+# installer Airybar_<version>_x64-setup.exe and the installer's SHA-256.
 #
-#   powershell -ExecutionPolicy Bypass -File lucent-optimized\scripts\build-release.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 #
-# Lucent has no in-app updater: a newer installer is run by hand over the installed version.
+# Airybar has no in-app updater: a newer installer is run by hand over the installed version.
 param(
     [switch]$SkipBuild,
     [string]$MakeNsis = ""
@@ -21,7 +21,7 @@ if (-not $SkipBuild) {
     cargo build --profile dist -p lucent-app --manifest-path $manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
-$exe = Join-Path $target "dist\lucent-obsidian.exe"
+$exe = Join-Path $target "dist\airybar.exe"
 if (-not (Test-Path $exe)) { throw "$exe not found" }
 
 if (-not $MakeNsis) {
@@ -32,7 +32,7 @@ if (-not (Test-Path $MakeNsis)) { throw "makensis not found (install NSIS 3 or p
 
 $outDir = Join-Path $target "dist\bundle\nsis"
 New-Item -ItemType Directory -Force $outDir | Out-Null
-$setup = Join-Path $outDir "LucentObsidian_${version}_x64-setup.exe"
+$setup = Join-Path $outDir "Airybar_${version}_x64-setup.exe"
 & $MakeNsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DEXE=$exe" "/DOUTFILE=$setup" (Join-Path $root "packaging\nsis\installer.nsi")
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 

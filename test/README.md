@@ -1,6 +1,6 @@
 # test/ — generated checks for this patch
 
-Everything created for the Lucent Obsidian work of 2026-12-12 (performance + the six requested
+Everything created for the Airybar (then Lucent Obsidian) work of 2026-12-12 (performance + the six requested
 changes) lives here, next to the app's own unit tests (those stay inside the modules they test,
 per the project's convention).
 
@@ -14,7 +14,7 @@ per the project's convention).
 
 ## The perf log
 
-`LUCENT_PERF=1` makes the app append to `%APPDATA%\lucent-obsidian\perf.log`:
+`LUCENT_PERF=1` makes the app append to `%APPDATA%\airybar\perf.log`:
 
 ```
 dock dock on NVIDIA GeForce RTX 5070 (DiscreteGpu) choice=Auto scanout=Some((4318, 12036))

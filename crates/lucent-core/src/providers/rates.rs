@@ -10,7 +10,7 @@ pub async fn fetch() -> Result<HashMap<String, f64>, String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(12))
-        .user_agent(concat!("LucentObsidian/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .user_agent(concat!("Airybar/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .build()
         .map_err(|e| e.to_string())?;
     let res = client.get("https://api.frankfurter.dev/v1/latest?base=EUR").send().await.map_err(|e| e.to_string())?;

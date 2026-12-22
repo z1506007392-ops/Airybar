@@ -1,9 +1,9 @@
-// Icon, manifest (Common Controls v6, Windows 8.1 / 10 / 11, asInvoker) and version info of lucent-obsidian.exe.
-// The icon and the manifest are copies of src-tauri's (icons/icon.ico, windows-app-manifest.xml).
+// Icon, manifest (Common Controls v6, Windows 8.1 / 10 / 11, asInvoker) and version info of airybar.exe.
+// The icon is drawn by scripts/gen_icon.py.
 #include <winver.h>
 
-1 ICON "lucent-obsidian.ico"
-1 24 "lucent-obsidian.manifest"
+1 ICON "airybar.ico"
+1 24 "airybar.manifest"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION VER_MAJOR, VER_MINOR, VER_PATCH, 0
@@ -18,13 +18,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Ayoub-Yone"
-      VALUE "FileDescription", "Lucent Obsidian"
+      VALUE "CompanyName", "Airybar"
+      VALUE "FileDescription", "Airybar"
       VALUE "FileVersion", VER_STRING
-      VALUE "InternalName", "lucent-obsidian"
+      VALUE "InternalName", "airybar"
       VALUE "LegalCopyright", "Copyright (c) 2026 Ayoub-Yone. MIT License."
-      VALUE "OriginalFilename", "lucent-obsidian.exe"
-      VALUE "ProductName", "Lucent Obsidian"
+      VALUE "OriginalFilename", "airybar.exe"
+      VALUE "ProductName", "Airybar"
       VALUE "ProductVersion", VER_STRING
     END
   END

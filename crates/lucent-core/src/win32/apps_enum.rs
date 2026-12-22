@@ -318,7 +318,7 @@ static STA: Lazy<Mutex<Option<std::sync::mpsc::Sender<StaJob>>>> = Lazy::new(|| 
         .spawn(move || {
             let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             if hr.is_err() && hr != RPC_E_CHANGED_MODE {
-                eprintln!("[lucent] shell STA init failed: {hr:?}");
+                eprintln!("[airybar] shell STA init failed: {hr:?}");
             }
             for job in rx {
                 job();
@@ -326,7 +326,7 @@ static STA: Lazy<Mutex<Option<std::sync::mpsc::Sender<StaJob>>>> = Lazy::new(|| 
             unsafe { CoUninitialize() };
         });
     if let Err(err) = spawned {
-        super::exit_log(&format!("[lucent] spawn shell STA thread failed: {err}"));
+        super::exit_log(&format!("[airybar] spawn shell STA thread failed: {err}"));
         Mutex::new(None)
     } else {
         Mutex::new(Some(tx))

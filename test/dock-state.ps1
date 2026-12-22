@@ -1,8 +1,8 @@
-# Lucent Obsidian -- which of the app's top-level windows are on screen (dock visibility checks).
+# Airybar -- which of the app's top-level windows are on screen (dock visibility checks).
 #
 #   powershell -ExecutionPolicy Bypass -File test\dock-state.ps1
 #
-# Prints, for the main lucent-obsidian process, every top-level window with its rectangle and whether it is
+# Prints, for the main airybar process, every top-level window with its rectangle and whether it is
 # visible, then a one-line verdict: the dock is up when a wide window sits along a screen edge.
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name E -MemberDefinition @'
@@ -15,8 +15,8 @@ public delegate bool EnumProc(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 '@
-$main = Get-CimInstance Win32_Process -Filter "Name='lucent-obsidian.exe'" | Where-Object { $_.CommandLine -notmatch '--lucent-' } | Select-Object -First 1
-if (-not $main) { throw 'lucent-obsidian is not running' }
+$main = Get-CimInstance Win32_Process -Filter "Name='airybar.exe'" | Where-Object { $_.CommandLine -notmatch '--lucent-' } | Select-Object -First 1
+if (-not $main) { throw 'airybar is not running' }
 $pid0 = [uint32]$main.ProcessId
 $found = New-Object System.Collections.ArrayList
 $cb = [W.E+EnumProc]{

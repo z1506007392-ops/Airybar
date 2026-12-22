@@ -404,7 +404,7 @@ fn start_or_stop(dock: Option<HWND>) {
                     let _ = helper.wait();
                 }
             }
-            Err(err) => eprintln!("[lucent] could not start the Windows key helper: {err}"),
+            Err(err) => eprintln!("[airybar] could not start the Windows key helper: {err}"),
         }
         let _ = HOOK_THREAD.compare_exchange(tid, 0, Ordering::SeqCst, Ordering::SeqCst);
     });
@@ -1027,7 +1027,7 @@ mod tests {
     fn only_the_start_and_search_hosts_count_as_native_start() {
         assert!(is_start_host(r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
         assert!(is_start_host("SearchHost.exe") && is_start_host("searchapp.exe"));
-        assert!(!is_start_host(r"C:\Windows\explorer.exe") && !is_start_host("lucent-obsidian.exe") && !is_start_host(""));
+        assert!(!is_start_host(r"C:\Windows\explorer.exe") && !is_start_host("airybar.exe") && !is_start_host(""));
     }
 
     #[test]
