@@ -33,7 +33,7 @@
 //!   the glass (frames that must be taken then, on open / move, get the pointer box painted over).
 //! * « Verre liquide sur tous les écrans » (off by default): each extra dock (`dock-1`…, one per other
 //!   monitor) gets its own thread, D3D device and duplication of its own output (`extra_loop`), excluded
-//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 30 fps (15 in eco mode); it polls
+//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 15 fps; it polls
 //!   every 250 ms instead of parking while its dock is hidden. Snapshot mode: one still of its screen edge. Off: threads end, exclusions are dropped.
 
 use std::collections::{HashMap, VecDeque};
@@ -122,14 +122,16 @@ static PANEL_DONE: AtomicBool = AtomicBool::new(false);
 static PANEL_EXCLUDED_AT: Lazy<Mutex<Instant>> = Lazy::new(|| Mutex::new(Instant::now()));
 /// Settings frames are downsampled by this factor (seen through blurred, distorted glass).
 const PANEL_SCALE: usize = 2;
-/// Settings refreshes at most this often; the dock keeps MAX_FPS.
-const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(66);
+/// Settings refreshes at most this often: just under one `FRAME_BUDGET`, so a pass is not skipped for a millisecond.
+const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(60);
 /// Box painted over a baked-in pointer, physical px from its hotspot (covers large accessibility cursors).
 const POINTER_BOX: (i32, i32, i32, i32) = (-16, -16, 112, 112);
 
-const MAX_FPS: u64 = 30;
-/// « Mode économie » or Windows battery saver: the dock's glass refreshes at most this often.
-const ECO_MAX_FPS: u64 = 15;
+/// The glass follows what moves behind it at most 15 times a second: each picture is read back, blurred and drawn again,
+/// by far the most Lucent costs. The bar's own animations are drawn at the screen's rate over the last picture.
+const FRAME_BUDGET: Duration = Duration::from_millis(1000 / 15);
+/// A bar that moved or changed size gets its picture sooner.
+const FORCED_BUDGET: Duration = Duration::from_millis(1000 / 30);
 /// Extra desktop captured around the pill (physical px, clamped to the monitor) so the blur can
 /// pull in colour from outside the pill instead of smearing its own edge pixels.
 const BLUR_MARGIN: i32 = 64;
@@ -137,6 +139,25 @@ const BLUR_MARGIN: i32 = 64;
 const PARK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long AcquireNextFrame blocks (in the kernel) waiting for the desktop to change.
 const ACQUIRE_TIMEOUT_MS: u32 = 250;
+
+/// The dock or Settings waits for a picture of its new place. Each flag counts only while its window is captured: it stays
+/// set while there is none (Settings closed).
+fn place_waiting() -> bool {
+    let (dock, panel) = targets();
+    (dock.is_some() && FORCE_FULL.load(Ordering::SeqCst)) || (panel.is_some() && PANEL_FORCE.load(Ordering::SeqCst))
+}
+
+/// Sleep until `FRAME_BUDGET` after `started`, less when a new place is waiting for its picture (`forced`).
+fn pace(started: Instant, forced: impl Fn() -> bool) {
+    loop {
+        let spent = started.elapsed();
+        if spent >= FRAME_BUDGET || (spent >= FORCED_BUDGET && forced()) {
+            return;
+        }
+        let next = if spent < FORCED_BUDGET { FORCED_BUDGET } else { FRAME_BUDGET };
+        std::thread::sleep((next - spent).min(Duration::from_millis(17)));
+    }
+}
 
 /// Run `f` on the latest frame, if there is one.
 pub fn with_latest<T>(f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
@@ -325,7 +346,7 @@ fn hold_shot(time: Duration) {
     wake();
 }
 
-/// Excluded again, and live glass from a fresh picture (the extra docks and the cards do it in their own loop).
+/// Excluded again, and live glass from a fresh picture (the extra docks do it in their own loop).
 fn end_shot() {
     if SHOT_UNTIL.lock().take().is_none() {
         return;
@@ -400,8 +421,8 @@ pub fn set_extra_enabled(enabled: bool) {
     if EXTRA_ENABLED.swap(enabled, Ordering::SeqCst) == enabled || enabled {
         return;
     }
-    // Off: each thread sees its slot gone and ends; the docks show in captures again. Floating cards keep theirs.
-    let slots: Vec<Arc<ExtraSlot>> = EXTRAS.lock().extract_if(|label, _| label.starts_with("dock")).map(|(_, s)| s).collect();
+    // Off: each thread sees its slot gone and ends; the docks show in captures again.
+    let slots: Vec<Arc<ExtraSlot>> = EXTRAS.lock().drain().map(|(_, s)| s).collect();
     for slot in slots {
         set_affinity(slot.hwnd, WDA_NONE);
     }
@@ -410,15 +431,6 @@ pub fn set_extra_enabled(enabled: bool) {
 /// An extra dock reported its pill (screen px): start its capture, or move it.
 pub fn set_extra_rect(label: &str, hwnd: isize, rect: RECT) {
     if !EXTRA_ENABLED.load(Ordering::SeqCst) {
-        return;
-    }
-    set_overlay_rect(label, hwnd, rect);
-}
-
-/// A floating card with live glass (the mini player): its own capture behind `rect`, whatever « tous les écrans » says.
-/// Like every live glass it needs a liquid-glass theme; with « Visible dans les captures » it is a still.
-pub fn set_overlay_rect(label: &str, hwnd: isize, rect: RECT) {
-    if !live_supported() {
         return;
     }
     let mut map = EXTRAS.lock();
@@ -438,13 +450,6 @@ pub fn set_overlay_rect(label: &str, hwnd: isize, rect: RECT) {
     let _ = std::thread::Builder::new().name(format!("lucent-dxgi-{label}")).spawn(move || extra_loop(label, slot));
 }
 
-/// A floating card closed or left live glass: end its capture (its thread sees the slot gone).
-pub fn clear_overlay(label: &str) {
-    if let Some(slot) = EXTRAS.lock().remove(label) {
-        set_affinity(slot.hwnd, WDA_NONE);
-    }
-}
-
 /// Run `f` on an extra dock's latest frame, if there is one.
 pub fn with_extra<T>(label: &str, f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
     let slot = EXTRAS.lock().get(label).cloned()?;
@@ -458,7 +463,6 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
     let mut failures = 0u32;
     // Snapshot mode: one still per placement, then capturable (like Settings). An extra dock's is a band along its whole
     // edge, so a clock or a track title that resizes the dock reuses it. `snapped`: the screen region it holds.
-    let overlay = !label.starts_with("dock");
     let mut snapped: Option<RECT> = None;
     let mut was_snap = false;
     loop {
@@ -472,8 +476,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         }
         // Nothing to draw: not liquid glass, or the dock hidden (fullscreen on its screen).
         // An extra dock keeps its glass when the main one has a flat look of its own (bars per screen).
-        let glass = if overlay { &ENABLED } else { &EXTRA_ENABLED };
-        let active = glass.load(Ordering::SeqCst) && unsafe { IsWindowVisible(hwnd) }.as_bool();
+        let active = EXTRA_ENABLED.load(Ordering::SeqCst) && unsafe { IsWindowVisible(hwnd) }.as_bool();
         let snap = SNAPSHOT.load(Ordering::SeqCst);
         if std::mem::replace(&mut was_snap, snap) != snap || !active {
             snapped = None;
@@ -490,7 +493,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         if let Some(read) = snapped {
             if slot.force.load(Ordering::SeqCst) {
                 let rect = slot.rect.lock();
-                match (!overlay).then(|| republish(&slot.frame, &read, &rect)).flatten() {
+                match republish(&slot.frame, &read, &rect) {
                     Some(seq) => {
                         slot.force.store(false, Ordering::SeqCst);
                         drop(rect);
@@ -500,7 +503,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                 }
             }
             if snapped.is_some() {
-                // Still taken: shows in captures, nothing duplicated until the dock or the card moves.
+                // Still taken: shows in captures, nothing duplicated until the dock moves.
                 capture = None;
                 set_affinity(slot.hwnd, WDA_NONE);
                 std::thread::sleep(Duration::from_millis(100));
@@ -535,7 +538,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
             }
         }
         let Some(cap) = capture.as_mut() else { continue };
-        let region = if snap && !overlay { still_band(&rect, &cap.desktop) } else { inflate(&rect, BLUR_MARGIN) };
+        let region = if snap { still_band(&rect, &cap.desktop) } else { inflate(&rect, BLUR_MARGIN) };
         let Some((local, pill)) = cap.local_rect(&region).zip(cap.local_rect(&rect)) else {
             std::thread::sleep(Duration::from_millis(200));
             continue;
@@ -593,13 +596,8 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
             }
         }
         drop(frame);
-        // Extra docks follow the desktop at 30 fps like the main one (frames identical to the last are still dropped,
-        // so a still wallpaper costs nothing); eco mode keeps them at 15 (an animated wallpaper re-reads, sends and
-        // re-blurs a frame every tick: ~40 % of one core at 30 fps in a debug build).
-        let budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
-        if let Some(rest) = budget.checked_sub(started.elapsed()) {
-            std::thread::sleep(rest);
-        }
+        // Same rate as the main one; frames identical to the last are dropped, so a still wallpaper costs nothing.
+        pace(started, || slot.force.load(Ordering::SeqCst));
     }
 }
 
@@ -740,8 +738,8 @@ pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
     wake();
 }
 
-/// One monitor's duplication. Windows refuses a second one of the same output in one process (E_INVALIDARG), so the bar,
-/// the notch and every floating card on a monitor share it: each used to open its own, and all but the first stayed solid.
+/// One monitor's duplication. Windows refuses a second one of the same output in one process (E_INVALIDARG), so the bar
+/// and Settings on a monitor share it: each used to open its own, and all but the first stayed solid.
 struct Screen {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -1128,7 +1126,7 @@ impl Capture {
     /// The identity check is what keeps the capture idle: the dock repainting its own glass makes
     /// DWM report the dock rect as dirty even though the dock is excluded from the captured image,
     /// so without it every published frame would trigger a repaint, which triggers a "changed"
-    /// frame, and so on at `MAX_FPS` forever.
+    /// frame, and so on forever.
     fn read_region(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], slot: usize, target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
         let w = (local.right - local.left) as u32;
         let h = (local.bottom - local.top) as u32;
@@ -1472,14 +1470,10 @@ pub fn start(sink: Sink) {
                     }
                 }
                 drop(frame);
-                // Cap the loop at MAX_FPS whether or not a region changed: changes elsewhere on screen
+                // Cap the loop at 15 fps whether or not a region changed: changes elsewhere on screen
                 // (video, scrolling) would otherwise wake this thread at the refresh rate. DXGI
                 // accumulates dirty rects across the frames skipped meanwhile.
-                let frame_budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
-                let spent = started.elapsed();
-                if spent < frame_budget {
-                    std::thread::sleep(frame_budget - spent);
-                }
+                pace(started, place_waiting);
             }
         })
         .expect("spawn DXGI capture thread");

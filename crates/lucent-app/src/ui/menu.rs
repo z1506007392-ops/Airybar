@@ -37,11 +37,6 @@ pub enum Action {
     PinStart,
     UnpinStart,
     PinBoth,
-    /// Image widget: pick its picture; float a copy of it over every window.
-    FramePicture,
-    FloatPicture,
-    /// Start button: pick a picture and float it.
-    FloatNew,
     /// « Désinstaller »: asks once more in place (the row becomes « Oui, désinstaller X »).
     Uninstall,
     UninstallConfirm,
@@ -198,8 +193,6 @@ impl Action {
             Action::WidgetOptions => "sliders-horizontal",
             Action::StartPicture => "image-plus",
             Action::StartPictureReset => "image",
-            Action::FramePicture => "image-plus",
-            Action::FloatPicture | Action::FloatNew => "picture-in-picture-2",
             Action::Uninstall | Action::UninstallConfirm => "trash-2",
             Action::AppIcon => "image-plus",
             Action::AppIconReset => "image",
@@ -293,21 +286,14 @@ pub fn shell_entries(lang: Lang, windows: usize, has_target: bool, on_disk: bool
     e
 }
 
-/// On a widget (Lucent's « Retirer Cadre image » menu): remove it, then the bar's own entries.
-/// `frame`: an Image widget (Some), with a picture file it can float (true).
-pub fn widget_entries(lang: Lang, name: impl Into<std::borrow::Cow<'static, str>>, frame: Option<bool>, locked: bool, options: bool) -> Vec<Entry> {
+/// On a widget (Lucent's « Retirer Horloge » menu): remove it, then the bar's own entries.
+pub fn widget_entries(lang: Lang, name: impl Into<std::borrow::Cow<'static, str>>, locked: bool, options: bool) -> Vec<Entry> {
     let mut e = Vec::new();
     if options {
         e.push(entry(Action::WidgetOptions, i18n::ui(lang, "menu.widgetOptions"), '\u{E713}', true, false));
     }
-    if let Some(has_file) = frame {
-        e.push(entry(Action::FramePicture, i18n::ui(lang, "menu.framePicture"), '\u{EB9F}', true, false));
-        if has_file {
-            e.push(entry(Action::FloatPicture, i18n::ui(lang, "menu.floatPicture"), '\u{E8A7}', true, false));
-        }
-    }
     if !locked {
-        e.push(entry(Action::RemoveWidget, name, '\u{E74D}', true, frame.is_some()));
+        e.push(entry(Action::RemoveWidget, name, '\u{E74D}', true, false));
     }
     e.push(entry(Action::LockWidgets, i18n::ui(lang, if locked { "settings.unlockWidgets" } else { "settings.lockWidgets" }), '\u{E72E}', true, false));
     let mut rest = dock_entries(lang);
@@ -335,7 +321,6 @@ pub fn start_entries(lang: Lang, has_picture: bool) -> Vec<Entry> {
     if has_picture {
         e.push(entry(Action::StartPictureReset, i18n::ui(lang, "menu.startPictureReset"), '\u{E7A7}', true, false));
     }
-    e.push(entry(Action::FloatNew, i18n::ui(lang, "menu.floatNew"), '\u{E8A7}', true, false));
     let mut rest = dock_entries(lang);
     rest[0].separator_before = true;
     let tools = rest.iter().position(|x| x.action == Action::TaskManager).map_or(rest.len(), |i| i + 1);
@@ -528,7 +513,7 @@ mod position_tests {
     use super::*;
     #[test]
     fn runtime_labels_are_owned_by_the_menu_and_static_labels_stay_borrowed() {
-        let entries = widget_entries(Lang::En, format!("Remove {}", 42), None, false, false);
+        let entries = widget_entries(Lang::En, format!("Remove {}", 42), false, false);
         assert!(entries.iter().any(|e| matches!(&e.label, std::borrow::Cow::Owned(s) if s == "Remove 42")));
         assert!(dock_entries(Lang::En).iter().all(|e| matches!(e.label, std::borrow::Cow::Borrowed(_))));
     }

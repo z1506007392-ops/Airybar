@@ -472,6 +472,10 @@ impl StartMenu {
             if self.raw.as_deref() != Some(raw) {
                 self.raw = Some(raw.to_string());
                 self.groups = serde_json::from_str(raw).unwrap_or_default();
+                for g in &mut self.groups {
+                    g.apps.retain(|a| a.target != super::OLD_GAMES_PAGE);
+                }
+                self.groups.retain(|g| !g.apps.is_empty());
                 // Folders from before ids: give each a distinct one.
                 let mut next = self.groups.iter().map(|g| g.id).max().unwrap_or(0);
                 for g in self.groups.iter_mut().filter(|g| g.id == 0) {
@@ -769,7 +773,6 @@ impl StartMenu {
         if let Some(app) = self.pin_bar.clone() {
             // The grid shows Lucent's Start pins (or the dock pins until the user picks any): `is_pinned` reads it.
             let pinned = is_pinned(cx, &app.target);
-            let games = app.target == super::act::GAMES_APP;
             // First line: the app's name and ✕. The actions flow below it from the reading start and wrap, so no
             // language or app name pushes them off the menu.
             let name_w = r[2] - 32.0;
@@ -782,18 +785,16 @@ impl StartMenu {
             #[derive(PartialEq)]
             enum A { Start, Dock, Admin, Location, Uninstall }
             let mut acts: Vec<(A, String)> = vec![(A::Start, i18n::ui(cx.lang, if pinned { "menu.unpinStart" } else { "menu.pinStart" }).to_string())];
-            if !games {
-                acts.push((A::Dock, i18n::dock(cx.lang, Dock::Pin).to_string()));
-                if search::can_elevate(&app.target) {
-                    acts.push((A::Admin, i18n::ui(cx.lang, "menu.runAsAdmin").to_string()));
-                }
+            acts.push((A::Dock, i18n::dock(cx.lang, Dock::Pin).to_string()));
+            if search::can_elevate(&app.target) {
+                acts.push((A::Admin, i18n::ui(cx.lang, "menu.runAsAdmin").to_string()));
             }
             // « Ouvrir l'emplacement du fichier »: a shortcut, exe, file or folder on disk (not a Store app id).
             if has_location(&app.target) {
                 acts.push((A::Location, i18n::ui(cx.lang, "apps.openLocation").to_string()));
             }
-            // « Jeux » is part of Lucent: nothing to uninstall. « Désinstaller », then « Oui, désinstaller X ».
-            if !games {
+            // « Désinstaller », then « Oui, désinstaller X ».
+            {
                 let label = if self.uninstall_armed { i18n::ui_fill(cx.lang, "apps.uninstallConfirm", &[("name", &app.name)]) } else { i18n::ui(cx.lang, "apps.uninstall").to_string() };
                 acts.push((A::Uninstall, label));
             }
@@ -1913,9 +1914,9 @@ impl DockWidget for StartMenu {
     fn needs(&self, open: bool) -> Vec<Need> {
         match (open, self.radio_list) {
             (false, _) => Vec::new(),
-            (true, Some(0)) => vec![Need::Telemetry, Need::AppIndex, Need::Wifi],
-            (true, Some(_)) => vec![Need::Telemetry, Need::AppIndex, Need::Bluetooth],
-            (true, None) => vec![Need::Telemetry, Need::AppIndex],
+            (true, Some(0)) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex, Need::Wifi],
+            (true, Some(_)) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex, Need::Bluetooth],
+            (true, None) => vec![Need::Telemetry, Need::TelemetryRadios, Need::AppIndex],
         }
     }
 

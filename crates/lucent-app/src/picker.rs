@@ -44,13 +44,11 @@ pub struct Def {
     pub keywords: &'static str,
 }
 
-pub const CATEGORIES: [&str; 5] = ["Apps", "Media", "Productivity", "System", "Utilities"];
+pub const CATEGORIES: [&str; 4] = ["Apps", "Productivity", "System", "Utilities"];
 
 /// Generated from src/widgets/WidgetRegistry.ts (the parity test below re-reads it).
 pub const CATALOG: &[Def] = &[
     Def { id: "apps", name: "Pinned & Running Apps", desc: "Taskbar pins and open windows with focus dots", category: "Apps", sizes: &["auto"], keywords: "taskbar windows launcher pinned" },
-    Def { id: "media-frame", name: "Image Frame", desc: "Your GIF, WebP or picture in a glass frame, like an AIO cooler screen", category: "Media", sizes: &["auto"], keywords: "gif image photo webp aio cadre picture loop" },
-    Def { id: "screen-time", name: "Screen Time", desc: "Foreground time today with hourly bars", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "usage focus apps domains" },
     Def { id: "calendar", name: "Calendar", desc: "Next event and live countdown from ICS feeds", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "agenda ics meetings google outlook" },
     Def { id: "pomodoro", name: "Pomodoro", desc: "25-minute focus rounds with breaks", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "focus timer" },
     Def { id: "todos", name: "Todos", desc: "Checkable tasks saved locally", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "tasks checklist" },
@@ -80,15 +78,12 @@ pub const CATALOG: &[Def] = &[
     Def { id: "search", name: "Search", desc: "Search and launch installed apps, or open a URL", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "launcher start find" },
     Def { id: "world-clocks", name: "World Clocks", desc: "NYC, LDN, TYO analog + digital", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "time zones clocks" },
     Def { id: "weather", name: "Weather", desc: "Conditions, hourly and 7-day forecast (Open-Meteo)", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "forecast temperature météo prévisions" },
-    Def { id: "games", name: "Gaming Hub", desc: "Every game on this PC (Steam, Epic, Riot, Battle.net…), one click to play, and game mode", category: "Apps", sizes: &["1x1", "2x1"], keywords: "games jeux gaming hub steam epic riot valorant manette mode jeu" },
-    Def { id: "launcher", name: "Games", desc: "Opens your games page in one click", category: "Apps", sizes: &["1x1", "2x1"], keywords: "jeux games launcher lanceur gaming" },
     Def { id: "recent", name: "Recently Opened", desc: "Your latest files and folders, one click to reopen", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "recent files fichiers récents documents" },
     Def { id: "sun", name: "Sunrise & Sunset", desc: "From your weather location, computed on this PC", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "sun soleil lever coucher daylight jour" },
     Def { id: "folders", name: "Quick Folders", desc: "Downloads, Screenshots, Recent, Recycle Bin", category: "Utilities", sizes: &["1x1", "2x1", "3x1"], keywords: "explorer files downloads" },
     Def { id: "stopwatch", name: "Stopwatch", desc: "Start, pause and reset", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "timer lap" },
     Def { id: "desktops", name: "Virtual Desktops", desc: "Task View desktops: click a dot to switch, wheel to move, add one", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "bureaux virtuels task view workspaces espaces desktop" },
     Def { id: "folder", name: "App Folder", desc: "Group apps in one tile, with your own picture or GIF", category: "Productivity", sizes: &["auto"], keywords: "dossier folder apps group gif image" },
-    Def { id: "desk-widgets", name: "Desktop widgets", desc: "Large weather, calendar, clock and photo cards on your desktop, under every app", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "desktop bureau widgets cartes cards météo calendrier photo" },
     Def { id: "shelf", name: "File Shelf", desc: "Drop files on it to keep them at hand, copy them out to paste anywhere", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "étagère drop glisser files fichiers yoink dropover" },
 ];
 
@@ -549,11 +544,10 @@ fn rgb(r: u8, g: u8, b: u8) -> Rgba {
 }
 
 /// The sidebar icons (`assets/picker/<id>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
-/// icon-array key. Revenue and Developer have no picture yet: they keep their `cat_tile`.
-const ICONS: [(&str, &[u8]); 7] = [
+/// icon-array key.
+const ICONS: [(&str, &[u8]); 6] = [
     ("picker:all", include_bytes!("../assets/picker/all.png")),
     ("picker:apps", include_bytes!("../assets/picker/apps.png")),
-    ("picker:media", include_bytes!("../assets/picker/media.png")),
     ("picker:productivity", include_bytes!("../assets/picker/productivity.png")),
     ("picker:system", include_bytes!("../assets/picker/system.png")),
     ("picker:utilities", include_bytes!("../assets/picker/utilities.png")),
@@ -571,7 +565,6 @@ fn cat_icon(row: Option<Option<&str>>) -> Option<&'static str> {
         None => "picker:dock",
         Some(None) => "picker:all",
         Some(Some("Apps")) => "picker:apps",
-        Some(Some("Media")) => "picker:media",
         Some(Some("Productivity")) => "picker:productivity",
         Some(Some("System")) => "picker:system",
         Some(Some("Utilities")) => "picker:utilities",
@@ -584,7 +577,6 @@ fn cat_tile(c: Option<&str>) -> (Rgba, char) {
     match c {
         None => (rgb(0x0A, 0x84, 0xFF), glyph::LAYERS),
         Some("Apps") => (rgb(0x64, 0xA8, 0xF0), glyph::DESKTOPS),
-        Some("Media") => (rgb(0xFF, 0x37, 0x5F), glyph::MUSIC),
         Some("Productivity") => (rgb(0xFF, 0x9F, 0x0A), glyph::CHECK),
         Some("System") => (rgb(0x8E, 0x8E, 0x93), glyph::SETTINGS),
         _ => (rgb(0xFF, 0x6B, 0x22), glyph::TIMER),
@@ -612,7 +604,7 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 42);
+        assert_eq!(CATALOG.len(), 37);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
@@ -645,7 +637,7 @@ mod tests {
         assert!(search("MÉTÉO", None, Lang::En, &none).iter().any(|d| d.id == "weather"));
         assert!(search("天气", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
         assert!(search("", Some("System"), Lang::En, &none).iter().all(|d| d.category == "System"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 42);
+        assert_eq!(search("", None, Lang::En, &none).len(), 37);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));

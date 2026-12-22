@@ -50,7 +50,7 @@ const GROUPS: &[&str] = &[
     "position haut bas gauche droite top bottom left right bord edge cote side emplacement placer deplacer move ecran moniteur screen monitor",
     "pleinecran plein jeu game fullscreen film video gaming jouer",
     "notification dnd deranger silence toast alerte alert rappel reminder focus concentration muet notif",
-    "animation genie minimiser reduire minimize effet effect transition fenetre window anime",
+    "animation minimiser reduire minimize effet effect transition fenetre window anime",
     "usb cle disque eject ejecter drive stick peripherique device externe external stockage storage",
     "meteo weather temps temperature pluie soleil sun rain ville city climat prevision forecast lever coucher sunrise sunset",
     "calendrier agenda evenement reunion meeting calendar rendezvous event planning ics outlook google jour",

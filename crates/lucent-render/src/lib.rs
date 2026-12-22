@@ -8,7 +8,6 @@
 //! nothing at all.
 
 pub mod frost;
-pub mod genie;
 pub mod text;
 pub mod ui;
 
@@ -265,7 +264,7 @@ pub fn gpu_choice() -> GpuChoice {
     }
 }
 
-/// One wgpu device shared by every dock window and the genie overlay (one per scan-out GPU): N monitors cost N
+/// One wgpu device shared by every dock window (one per scan-out GPU): N monitors cost N
 /// surfaces, never N devices.
 #[derive(Clone)]
 pub struct Gpu {

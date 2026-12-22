@@ -1458,7 +1458,7 @@ fn activation_for_state(hwnd: HWND, foreground: HWND, minimized: bool) -> Activa
     }
 }
 
-/// The click's effect on `hwnd`; Err once the window is gone. Shared by the Tauri dock (genie) and lucent-obsidian.
+/// The click's effect on `hwnd`; Err once the window is gone. Shared by the bar and the Alt + Tab switcher.
 /// Read from the actual foreground: the last window outside Lucent stays highlighted in the dock while a Lucent window
 /// (Settings, search) has the focus, and a click on it then means « go back to it », not « minimize ».
 pub fn activation(hwnd: HWND) -> Result<Activation, String> {
@@ -1470,7 +1470,7 @@ pub fn activation(hwnd: HWND) -> Result<Activation, String> {
     }
 }
 
-/// `activation` carried out with Windows' own minimize / restore (no genie).
+/// `activation` carried out with Windows' own minimize / restore.
 pub fn toggle_window(hwnd_raw: i64) -> Result<(), String> {
     let hwnd = HWND(hwnd_raw as isize as *mut core::ffi::c_void);
     match activation(hwnd)? {
@@ -1485,6 +1485,17 @@ pub fn toggle_window(hwnd_raw: i64) -> Result<(), String> {
         Activation::Focus => focus(hwnd),
     }
     Ok(())
+}
+
+/// Windows' own minimize / restore animation back on for every app window. An older version closed in the middle of one
+/// of its animations could leave a window without either.
+pub fn restore_window_transitions() {
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    let off = windows::core::BOOL(0);
+    for w in list_apps().into_iter().flat_map(|a| a.windows) {
+        let hwnd = HWND(w.hwnd as isize as *mut core::ffi::c_void);
+        let _ = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, size_of::<windows::core::BOOL>() as u32) };
+    }
 }
 
 /// Minimize any window. `ShowWindow` is access-denied on an elevated window (Task Manager), but its
@@ -1528,7 +1539,7 @@ pub fn close_window(hwnd: i64) -> Result<(), String> {
 }
 
 /// Brings `hwnd` in front of every other app. Windows often refuses SetForegroundWindow from the dock (the click's
-/// foreground right is spent, or the genie restores on its own thread) and only flashes the button: then we share the
+/// foreground right is spent, or the restore runs on its own thread) and only flashes the button: then we share the
 /// foreground thread's input state, and if Windows still says no, lift the window above every non-topmost one anyway.
 pub fn focus(hwnd: HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};

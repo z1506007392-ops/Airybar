@@ -26,7 +26,7 @@ const RADIUS: f32 = 32.0;
 const PAD: f32 = 32.0;
 /// Choice tiles: concentric with the card (32 − 16 of padding).
 const TILE_R: f32 = 16.0;
-const STEPS: usize = 6;
+const STEPS: usize = 5;
 /// The two UI languages.
 const LANGS: [Lang; 2] = [Lang::En, Lang::Zh];
 /// The Lucent colour themes (`APP_ICON_THEMES` but black).
@@ -39,13 +39,11 @@ const TASKBAR: [(&str, &str, &str); 3] = [
     ("native", "settings.taskbar.keep", "settings.taskbar.hintKeep"),
 ];
 const SIZES: [&str; 4] = ["xs", "compact", "medium", "large"];
-const MOTIONS: [&str; 4] = ["genie", "pop", "glide", "windows"];
 const HEADS: [(&str, &str); STEPS] = [
     ("setup.lang.title", "setup.lang.subtitle"),
     ("setup.style.title", "setup.style.subtitle"),
     ("setup.dock.title", "setup.dock.subtitle"),
     ("recipes.title", "recipes.desc"),
-    ("setup.motion.title", "setup.motion.subtitle"),
     ("setup.ready.title", "setup.ready.subtitle"),
 ];
 /// The last slide: what new users asked about most (glyph, title key or a literal shortcut, line key).
@@ -194,7 +192,6 @@ impl State {
             1 => themes(ui, body, s, lang),
             2 => dock(ui, body, s, lang),
             3 => self.recipes(ui, body, out, lang),
-            4 => motion(ui, body, s, lang),
             _ => ready(ui, body, lang),
         }
 
@@ -406,37 +403,6 @@ fn dock(ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
     }
 }
 
-fn motion(ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
-    let t = ui.t().clone();
-    let on = s.macos_window_animation && s.window_animation_style != "none";
-    let (h, flip) = switch_row(ui, r[0], r[1], r[2], tr(lang, "setup.motion.toggle"), tr(lang, "setup.motion.hint"), on);
-    if let Some(v) = flip {
-        s.macos_window_animation = v;
-        if v && s.window_animation_style == "none" {
-            s.window_animation_style = "genie".into();
-        }
-    }
-    // shortcut: named cards without the WebView's mini replay of each motion; a click still sets it on the real dock.
-    let gap = 10.0;
-    let w = (r[2] - 3.0 * gap) / 4.0;
-    let y = r[1] + h + 14.0;
-    let alpha = if s.macos_window_animation { 1.0 } else { 0.55 };
-    for (n, id) in MOTIONS.iter().enumerate() {
-        let b = [ui.at(r, n as f32 * (w + gap), w), y, w, 132.0];
-        if choice(ui, b, s.macos_window_animation && s.window_animation_style == *id) {
-            s.macos_window_animation = true;
-            s.window_animation_style = (*id).into();
-        }
-        let x = ui.at(b, 12.0, w - 24.0);
-        let name = lucent_core::i18n::ui_dyn(lang, &format!("anim.{id}")).unwrap_or(id);
-        ui.label(name, 13.0, 600, x, w - 24.0, y + 22.0, Align::Start, with_alpha(t.text, alpha));
-        let desc = lucent_core::i18n::ui_dyn(lang, &format!("anim.{id}.desc")).unwrap_or_default();
-        for (k, line) in wrapped(ui, desc, 11.0, w - 24.0, 5).iter().enumerate() {
-            ui.label(line, 11.0, 400, x, w - 24.0, y + 44.0 + k as f32 * 15.0, Align::Start, with_alpha(t.muted, alpha));
-        }
-    }
-}
-
 /// The last slide: six tiles, two per row, each a glyph, a short title and what to do.
 fn ready(ui: &mut Ui, r: [f32; 4], lang: Lang) {
     let t = ui.t().clone();
@@ -476,10 +442,9 @@ mod tests {
         keys.extend(TASKBAR.iter().flat_map(|(_, a, b)| [a.to_string(), b.to_string()]));
         keys.extend(THEMES.iter().map(|id| format!("theme.{id}.name")));
         keys.extend(SIZES.iter().map(|id| format!("size.{id}")));
-        keys.extend(MOTIONS.iter().flat_map(|id| [format!("anim.{id}"), format!("anim.{id}.desc")]));
         keys.extend(TIPS.iter().flat_map(|(_, a, b)| [a.to_string(), b.to_string()]).filter(|k| k.contains('.')));
         keys.extend(["settings.dayNight", "setup.dayNight.hint"].map(String::from));
-        keys.extend(["setup.back", "setup.next", "setup.finish", "setup.lang.note", "setup.fullscreen.label", "setup.fullscreen.hint", "settings.winKeyMenu", "settings.winKeyMenuHint", "settings.taskbar", "settings.dockHeight", "setup.motion.toggle", "setup.motion.hint"].map(String::from));
+        keys.extend(["setup.back", "setup.next", "setup.finish", "setup.lang.note", "setup.fullscreen.label", "setup.fullscreen.hint", "settings.winKeyMenu", "settings.winKeyMenuHint", "settings.taskbar", "settings.dockHeight"].map(String::from));
         for k in &keys {
             for l in LANGS {
                 assert!(ui_dyn(l, k).is_some_and(|v| !v.is_empty()), "{k} in {}", l.code());

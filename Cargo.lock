@@ -1508,7 +1508,6 @@ dependencies = [
  "lucent-core",
  "lucent-render",
  "parking_lot 0.13.0",
- "pollster",
  "resvg",
  "serde",
  "serde_json",

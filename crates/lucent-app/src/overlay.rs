@@ -2,7 +2,7 @@
 //! Same rule as the Tauri dock (`window_manager::prepare_overlay`): styles are set once with raw calls and
 //! never through the toolkit's flag setters afterwards (winit, like tao, rewrites styles from its own flags).
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
@@ -40,8 +40,6 @@ pub fn prepare(hwnd: HWND, exclude_from_capture: bool) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
         }
         let _ = SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA);
-        // A theming tool sets its blur whenever it notices the window: cleared again every second (`overlay_proc`).
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), OVERLAY_SUBCLASS, 1000, None);
         // Right away, before the first present: DXGI must see the desktop behind the glass, never the glass.
         if exclude_from_capture {
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
@@ -127,6 +125,8 @@ pub fn restore_if_minimized(hwnd: HWND, r: RECT) -> bool {
 }
 
 const OVERLAY_SUBCLASS: usize = 0x4C44; // "LD"
+/// Seconds after it shows that a window's foreign blur is looked for every second.
+const BLUR_CHECKS: u32 = 10;
 
 /// Takes off any blur Windows paints behind this window. Lucent never asks for one, but theming tools give acrylic to
 /// every window, and the dock's is screen-wide and mostly empty: half the screen was blurred. Cutting the window with
@@ -175,15 +175,34 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: windows::Wi
     if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE {
         return unsafe { DefSubclassProc(hwnd, msg, wparam, windows::Win32::Foundation::LPARAM(-1)) };
     }
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, WM_SHOWWINDOW, WM_TIMER};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, KillTimer, SetCoalescableTimer, SetTimer, WM_SHOWWINDOW, WM_TIMER};
+    // A theming tool sets its blur whenever it notices the window, mostly as it shows: cleared every second right after,
+    // then now and then. Each time makes Windows compose the window again, which live glass would take for a change.
+    thread_local!(static SHOWN: std::cell::RefCell<std::collections::HashMap<isize, u32>> = Default::default());
+    let key = hwnd.0 as isize;
     if msg == WM_TIMER && wparam.0 == OVERLAY_SUBCLASS {
-        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            clear_foreign_blur(hwnd);
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            let _ = unsafe { KillTimer(Some(hwnd), OVERLAY_SUBCLASS) };
+            return Default::default();
+        }
+        clear_foreign_blur(hwnd);
+        let n = SHOWN.with_borrow_mut(|s| {
+            let n = s.entry(key).or_default();
+            *n += 1;
+            *n
+        });
+        if n == BLUR_CHECKS {
+            unsafe { SetCoalescableTimer(Some(hwnd), OVERLAY_SUBCLASS, 15_000, None, 5_000) };
         }
         return Default::default();
     }
     if msg == WM_SHOWWINDOW && wparam.0 != 0 {
         clear_foreign_blur(hwnd);
+        SHOWN.with_borrow_mut(|s| s.insert(key, 0));
+        unsafe { SetTimer(Some(hwnd), OVERLAY_SUBCLASS, 1000, None) };
+    }
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+        SHOWN.with_borrow_mut(|s| s.remove(&key));
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
@@ -396,11 +415,6 @@ pub fn pick_image(owner: isize, title: &str) -> Result<Option<std::path::PathBuf
     pick_file(owner, title, "GIF, PNG, JPG, WebP", "*.gif;*.png;*.jpg;*.jpeg;*.webp")
 }
 
-/// The same dialog for a program or a shortcut (the shortcut itself, not what it points to: it keeps its arguments).
-pub fn pick_program(owner: isize, title: &str) -> Result<Option<std::path::PathBuf>, String> {
-    pick_file(owner, title, "EXE, LNK, URL", "*.exe;*.lnk;*.url")
-}
-
 fn pick_file(owner: isize, title: &str, kinds: &str, spec: &str) -> Result<Option<std::path::PathBuf>, String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -535,21 +549,6 @@ mod tests {
     }
 
     #[test]
-    fn the_notch_goes_over_a_borderless_game_only_once_it_settled() {
-        let t0 = std::time::Instant::now();
-        let at = |s: u64| t0 + std::time::Duration::from_secs(s);
-        let mut since = None;
-        assert!(!notch_may_cover(true, false, &mut since, at(0)));
-        assert!(!notch_may_cover(true, false, &mut since, at(4)));
-        assert!(notch_may_cover(true, false, &mut since, at(5)));
-        // It switches to exclusive: down at once, and the wait starts over.
-        assert!(!notch_may_cover(true, true, &mut since, at(6)));
-        assert!(!notch_may_cover(true, false, &mut since, at(7)));
-        assert!(notch_may_cover(true, false, &mut since, at(12)));
-        assert!(!notch_may_cover(false, false, &mut since, at(13)), "a fullscreen video keeps its screen");
-    }
-
-    #[test]
     fn the_dock_spans_the_work_area_and_hangs_its_pad_below_it() {
         // 2560x1440 at 150 %, taskbar 72 px tall: work area ends at 1368. 226 css px tall, pad 23, gap 10.
         let work = RECT { left: 0, top: 0, right: 2560, bottom: 1368 };
@@ -570,113 +569,8 @@ mod tests {
     }
 }
 
-/// Floating windows kept over every other app (the music player): re-raised to the top of the topmost band by
-/// `raise_floats` (`start_float_keeper`: on every foreground change, and once a second).
-static FLOATS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
-
-pub fn keep_on_top(hwnd: HWND, on: bool) {
-    if let Ok(mut f) = FLOATS.lock() {
-        f.retain(|&h| h != hwnd.0 as isize);
-        if on {
-            f.push(hwnd.0 as isize);
-        }
-    }
-}
-
-/// The dynamic notch's window, and whether it is shown over a game right now.
-static NOTCH: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-static NOTCH_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn mark_notch(hwnd: HWND, on: bool) {
-    use std::sync::atomic::Ordering::Relaxed;
-    if on {
-        NOTCH.store(hwnd.0 as isize, Relaxed);
-    } else {
-        let _ = NOTCH.compare_exchange(hwnd.0 as isize, 0, Relaxed, Relaxed);
-    }
-}
-
-pub fn notch_over_game() -> bool {
-    NOTCH_OVER.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// A game must have been in front this long, never exclusive, before the notch goes over it: games switch to
-/// exclusive fullscreen a moment after they come up, and minimize when a window is over them then.
-const NOTCH_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// The notch goes over this game: `since` = when the last reason not to ended (`None` = still one).
-fn notch_may_cover(game: bool, exclusive: bool, since: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
-    if !game || exclusive {
-        *since = None;
-        return false;
-    }
-    now.duration_since(*since.get_or_insert(now)) >= NOTCH_SETTLE
-}
-
-/// Puts the notch over the game in front, once: a window moved again and again over a game costs it frames.
-fn lift_notch(screen: RECT) {
-    use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDPREV, GetForegroundWindow, GetWindow, IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
-    let notch = HWND(NOTCH.load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void);
-    if notch.is_invalid() || !unsafe { IsWindowVisible(notch) }.as_bool() || !on_screen(notch, screen) {
-        return;
-    }
-    let mut h = unsafe { GetForegroundWindow() };
-    // Bounded: the stack can change under the walk.
-    for _ in 0..500 {
-        match unsafe { GetWindow(h, GW_HWNDPREV) } {
-            Ok(above) if above == notch => return,
-            Ok(above) if !above.is_invalid() => h = above,
-            _ => break,
-        }
-    }
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
-    let _ = unsafe { SetWindowPos(notch, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
-}
-
-/// A 150 ms watch of the foreground window: any change (an app, the Start menu, another topmost window) puts the
-/// floating windows back on top; once a second anyway. While a game or a fullscreen app is in front, Lucent's
-/// floating windows on its screen go behind it instead and stay there: a window forced over a fullscreen game made
-/// Valorant and Roblox minimize themselves about a second after they came up. The dynamic notch alone goes over a
-/// borderless game (`notch_may_cover`).
-pub fn start_float_keeper() {
-    let _ = std::thread::Builder::new().name("lucent-float-top".into()).spawn(|| {
-        let mut last = 0isize;
-        let mut n = 0u32;
-        let mut game: Option<(RECT, bool)> = None;
-        let mut since = None;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
-            n += 1;
-            let exclusive = game.is_some() && lucent_core::win32::dock::exclusive_fullscreen();
-            // Gone exclusive under the notch: down at once.
-            if fg != last || n >= 7 || (exclusive && notch_over_game()) {
-                last = fg;
-                n = 0;
-                let now = game_screen();
-                if now != game {
-                    restore();
-                    game = now;
-                }
-                let over = notch_may_cover(game.is_some_and(|g| g.1), exclusive, &mut since, std::time::Instant::now());
-                NOTCH_OVER.store(over, std::sync::atomic::Ordering::Relaxed);
-                match game {
-                    // Every tick: a card or toast shown since then steps behind too (it is still topmost).
-                    Some((m, _)) => {
-                        remember(bury_floats(m, over));
-                        if over {
-                            lift_notch(m);
-                        }
-                    }
-                    None => raise_floats(),
-                }
-            }
-        }
-    });
-}
-
-/// Lucent's windows that float over apps (player, pinned cards and notch, toasts); the docks hide by themselves.
-const FLOAT_CLASSES: &[&str] = &["LucentObsidianPinned", "LucentObsidianToast"];
+/// Lucent's cards (toasts, Settings, the picker) sent behind a game, made always-on-top again once it leaves the front.
+static BURIED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 
 /// The screen of the game or fullscreen app in front (the rule the docks hide by), if any; true = a game.
 pub fn game_screen() -> Option<(RECT, bool)> {
@@ -686,49 +580,23 @@ pub fn game_screen() -> Option<(RECT, bool)> {
     (!f.own_process && !shell && (f.game || should_hide_for(Some(&f), f.monitor, false))).then_some((f.monitor, f.game))
 }
 
-/// Sends this process's visible always-on-top floating windows on `screen` to the bottom of the stack (that also
-/// drops their topmost flag); returns them, to be put back once the game leaves the front. `keep_notch`: not the notch.
-fn bury_floats(screen: RECT, keep_notch: bool) -> Vec<isize> {
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, HWND_BOTTOM, IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_EX_TOPMOST};
-    unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> windows::core::BOOL {
-        let out = unsafe { &mut *(out.0 as *mut Vec<isize>) };
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid == std::process::id() && unsafe { IsWindowVisible(hwnd) }.as_bool() && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0 {
-            let mut buf = [0u16; 64];
-            let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-            if FLOAT_CLASSES.contains(&String::from_utf16_lossy(&buf[..len]).as_str()) {
-                out.push(hwnd.0 as isize);
-            }
-        }
-        true.into()
+/// Remembers a card sent behind the game in front. A watch puts it back once that game leaves the front, then ends:
+/// nothing runs while no card waits.
+fn bury(hwnd: HWND) {
+    let Ok(mut b) = BURIED.lock() else { return };
+    let watched = !b.is_empty();
+    if !b.contains(&(hwnd.0 as isize)) {
+        b.push(hwnd.0 as isize);
     }
-    let mut mine: Vec<isize> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut mine as *mut _ as isize)) };
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
-    let notch = NOTCH.load(std::sync::atomic::Ordering::Relaxed);
-    mine.retain(|&h| {
-        let hwnd = HWND(h as *mut core::ffi::c_void);
-        let on = on_screen(hwnd, screen) && !(keep_notch && h == notch);
-        if on {
-            let _ = unsafe { SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags) };
+    if watched {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("lucent-float-back".into()).spawn(move || {
+        while game_screen().is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(150));
         }
-        on
+        restore();
     });
-    mine
-}
-
-/// Floating windows sent behind a game, made always-on-top again once it leaves the front.
-static BURIED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
-
-fn remember(list: Vec<isize>) {
-    if let Ok(mut b) = BURIED.lock() {
-        for h in list {
-            if !b.contains(&h) {
-                b.push(h);
-            }
-        }
-    }
 }
 
 /// A floating card shown while a game or fullscreen app is in front on its screen: shown behind it, never over it.
@@ -736,10 +604,11 @@ pub fn show_float(hwnd: HWND) {
     use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, ShowWindow};
     match game_screen().filter(|&(m, _)| on_screen(hwnd, m)) {
         Some(_) => unsafe {
-            // Down the stack (topmost flag dropped) before it shows: never a frame over the game.
+            // Down the stack (topmost flag dropped) before it shows: a window forced over a fullscreen game made
+            // Valorant and Roblox minimize themselves about a second after they came up.
             let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            remember(vec![hwnd.0 as isize]);
+            bury(hwnd);
         },
         None => show_no_activate(hwnd),
     }
@@ -756,7 +625,7 @@ fn on_screen(hwnd: HWND, screen: RECT) -> bool {
     cx >= screen.left && cx < screen.right && cy >= screen.top && cy < screen.bottom
 }
 
-/// The game left the front: the buried windows are always-on-top again (the music player and notch on top of it all).
+/// The game left the front: the buried windows are always-on-top again .
 fn restore() {
     let buried = BURIED.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
     use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
@@ -769,104 +638,4 @@ fn restore() {
     }
 }
 
-/// Desktop widgets: kept at the bottom of the window stack (on the desktop, under every app), pushed back there by
-/// the same watch (clicking the desktop raises it above them otherwise).
-static DESKS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
-
 // shortcut: Win+D (Show desktop) still covers these cards; parent them to the WorkerW behind the icons if users ask.
-pub fn keep_on_desktop(hwnd: HWND, on: bool) {
-    if let Ok(mut d) = DESKS.lock() {
-        d.retain(|&h| h != hwnd.0 as isize);
-        if on {
-            d.push(hwnd.0 as isize);
-        }
-    }
-    if on {
-        use windows::Win32::UI::WindowsAndMessaging::{HWND_NOTOPMOST, SWP_NOMOVE, SWP_NOSIZE};
-        // Out of the topmost band first.
-        let _ = unsafe { SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-        place_on_desktop(hwnd);
-    }
-}
-
-/// Right above the desktop, under every app. Never HWND_BOTTOM: that is under the desktop window itself (Progman, or
-/// the WorkerW holding the icons), which covers the whole screen, so the card vanished.
-fn place_on_desktop(hwnd: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, FindWindowW, GW_HWNDPREV, GetWindow, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_EX_TOPMOST};
-    use windows::core::{BOOL, w};
-    unsafe extern "system" fn holds_icons(h: HWND, out: LPARAM) -> BOOL {
-        if unsafe { FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) }.is_ok_and(|d| !d.is_invalid()) {
-            unsafe { *(out.0 as *mut isize) = h.0 as isize };
-            return false.into();
-        }
-        true.into()
-    }
-    let mut desk: isize = 0;
-    let _ = unsafe { EnumWindows(Some(holds_icons), LPARAM(&mut desk as *mut isize as isize)) };
-    let desk = if desk != 0 { HWND(desk as *mut core::ffi::c_void) } else { unsafe { FindWindowW(w!("Progman"), None) }.unwrap_or_default() };
-    if desk.is_invalid() {
-        return;
-    }
-    let above = unsafe { GetWindow(desk, GW_HWNDPREV) }.ok().filter(|h| !h.is_invalid());
-    if above == Some(hwnd) {
-        return;
-    }
-    // Under the window just above the desktop; when that one is topmost (desktop in front), top of the normal band.
-    let topmost = above.is_some_and(|h| unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0);
-    let after = match above {
-        Some(h) if !topmost => h,
-        _ => HWND_TOP,
-    };
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
-    let _ = unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags) };
-}
-
-pub fn raise_floats() {
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
-    let list = FLOATS.lock().map(|f| f.clone()).unwrap_or_default();
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
-    for h in list {
-        let hwnd = HWND(h as *mut core::ffi::c_void);
-        // Always on top, games and fullscreen apps included.
-        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
-        }
-    }
-    for h in DESKS.lock().map(|d| d.clone()).unwrap_or_default() {
-        place_on_desktop(HWND(h as *mut core::ffi::c_void));
-    }
-}
-
-/// `drag_window` that gives a game its cursor lock back: Windows' move loop clips the cursor to the screen while
-/// it runs and frees it at the end, which dropped League of Legends' own clip (the mouse left its screen). When a
-/// clip narrower than the whole desktop was set, it is put back once the button is released.
-pub fn drag_keeping_clip(window: &winit::window::Window) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    use windows::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClipCursor, GetForegroundWindow, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
-    let mut clip = RECT::default();
-    let had = unsafe { GetClipCursor(&mut clip) }.is_ok();
-    let before = unsafe { GetForegroundWindow() }.0 as isize;
-    let _ = window.drag_window();
-    let (vx, vy) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
-    let (vw, vh) = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
-    let clipped = had && (clip.left > vx || clip.top > vy || clip.right < vx + vw || clip.bottom < vy + vh);
-    let _ = std::thread::Builder::new().name("lucent-clip".into()).spawn(move || {
-        // At most 30 s: the move loop ends with the button.
-        for _ in 0..3000 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 == 0 {
-                break;
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(40));
-        // The move loop activated the card: the game lost the focus (and with it its own cursor lock). Give the
-        // focus back to the window that had it; the game locks the cursor again itself.
-        let prev = HWND(before as *mut core::ffi::c_void);
-        if before != 0 && unsafe { GetForegroundWindow() }.0 as isize != before {
-            let _ = unsafe { SetForegroundWindow(prev) };
-        }
-        if clipped {
-            let _ = unsafe { ClipCursor(Some(&clip)) };
-        }
-    });
-}

@@ -52,7 +52,7 @@ impl Data {
         self.telemetry.back()
     }
 
-    /// A provider's `data` once it has some (`status` = ok / simulated), else its result (for errors / unconfigured).
+    /// A provider's `data` once it has some (`status` = ok), else its result (for errors / unconfigured).
     pub fn provider(&self, id: &str) -> &Value {
         self.values.get(&format!("provider:{id}")).unwrap_or(&NULL)
     }

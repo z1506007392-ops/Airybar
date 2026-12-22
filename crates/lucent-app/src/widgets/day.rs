@@ -62,16 +62,14 @@ impl DockWidget for DayTimeline {
         let all_day = all.iter().filter(|e| e.all_day && e.end.timestamp_millis() > day && e.start.timestamp_millis() < day_end).count();
         let spans: Vec<(i64, i64)> = timed.iter().map(|&(s, e, _)| (s, e)).collect();
         let (from, to) = timeline_window(day, &spans, now);
-        let sample = v.sample();
-        let name = |t: &str| if sample { cx.t("toast.test.sampleMeeting").to_string() } else { t.to_string() };
         let current = timed.iter().find(|&&(s, e, _)| s <= now && now < e);
         let next = timed.iter().find(|&&(s, _, _)| s > now);
         let headline = if v.data.is_none() {
             if v.status == "loading" { cx.t("common.loading").to_string() } else { cx.t("timeline.connect").to_string() }
         } else if let Some(c) = current {
-            cx.tf("timeline.now", &[("title", &name(c.2))])
+            cx.tf("timeline.now", &[("title", c.2)])
         } else if let Some(n) = next {
-            format!("{} · {}", name(n.2), format::countdown(cx.lang, (n.0 - now) as f64 / 60_000.0, false))
+            format!("{} · {}", n.2, format::countdown(cx.lang, (n.0 - now) as f64 / 60_000.0, false))
         } else {
             cx.t("timeline.free").to_string()
         };

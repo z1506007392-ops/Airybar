@@ -49,8 +49,6 @@ pub enum Event {
     Maximized(usize, bool),
     /// « Mode jeu »: a game is in front (every dock steps back, Lucent goes quiet) or not any more.
     Game(bool),
-    /// A fullscreen app that is no game (a video) is in front on dock `index`'s screen: the dynamic notch steps back.
-    Video(usize, bool),
 }
 
 /// What the watcher knows of one dock (screen physical px), kept current by the event loop.
@@ -163,8 +161,6 @@ pub fn start<E: From<Event> + Send + 'static + std::fmt::Debug>(proxy: EventLoop
 struct PerDock {
     hwnd: isize,
     full: Option<bool>,
-    /// A fullscreen video (no game) is in front on this screen.
-    video: bool,
     /// The window that covers this screen (`keep_others`), 0 when none.
     cover: isize,
     maximized: bool,
@@ -397,8 +393,6 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         let cursor = crate::overlay::cursor().map(|(x, y)| POINT { x, y });
         // An app window in front: a desktop-only dock slides away (the edge still brings it back).
         let app_in_front = desktop_only && !desktop_in_front(fg.as_ref());
-        // Genie lock: the dock stays put while a window pours into it or back out (its icon is the target).
-        let genie = lucent_core::win32::genie::busy();
         let mut fast = false;
         // « Mode jeu »: a game in front steps every dock back, on every screen, even in a window.
         let (gaming, game_fast) = resolve_gaming(was_gaming, game_mode, fg.as_ref(), &mut un_game_since, now);
@@ -437,13 +431,6 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 front_max
             };
             let fullscreen = should_hide_for(fg.as_ref(), d.monitor, d3d);
-            let video = fullscreen && fg.as_ref().is_some_and(|f| !f.game && !f.own_process);
-            if video != st.video {
-                st.video = video;
-                if !send(Event::Video(i, video)) {
-                    return;
-                }
-            }
             // Only a maximized window hides it (no fullscreen app, no game): a long rest at the edge shows it.
             let only_max = hide_max && front_max && !(hide_full && fullscreen) && !gaming;
             let mut full = (hide_full && fullscreen) || (hide_max && front_max);
@@ -528,7 +515,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             let hides = auto_hide || app_in_front;
             // A menu, card or drag left open with the pointer away, no button down and another app in front.
             let margin = (AUTO_HIDE_MARGIN * d.scale).round() as i32;
-            let left_open = (hides || full) && d.hold && !genie && !buttons_down() && fg.as_ref().is_none_or(|f| !f.own_process) && cursor.is_some_and(|c| !near_any(c, &d.rects, margin));
+            let left_open = (hides || full) && d.hold && !buttons_down() && fg.as_ref().is_none_or(|f| !f.own_process) && cursor.is_some_and(|c| !near_any(c, &d.rects, margin));
             if st.stale.step(left_open, now) && !send(Event::ReleaseHolds(i)) {
                 return;
             }
@@ -545,7 +532,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             let sample = AutoHideSample {
                 away: !d.rects.is_empty() && !near_any(c, &d.rects, margin) && !in_edge_gap(c, &d.rects, d.monitor, edge),
                 at_edge: d.touches_reveal_edge(c, edge),
-                hold: d.hold || genie,
+                hold: d.hold,
             };
             if let Some(effect) = st.auto.step(true, sample, now) {
                 if !send(Event::AutoHide(i, effect)) {

@@ -17,17 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::from_wide;
 
-/// The docks are hidden behind a fullscreen app (not just slid away by auto-hide): no genie or toast over it.
-static OVERLAYS_HIDDEN: AtomicBool = AtomicBool::new(false);
 static GAMING: AtomicBool = AtomicBool::new(false);
-
-pub fn overlays_hidden() -> bool {
-    OVERLAYS_HIDDEN.load(Ordering::SeqCst)
-}
-
-pub fn set_overlays_hidden(hidden: bool) {
-    OVERLAYS_HIDDEN.store(hidden, Ordering::SeqCst);
-}
 
 /// True while « Mode jeu » sees a game in front: background window Z-order raises, appbar re-syncs
 /// and floating/toast raises stay quiet so an exclusive or borderless fullscreen game never loses focus.

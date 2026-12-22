@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::caret::Caret;
 use super::data::text;
 use super::ui::{KeyIn, Ui, glyph};
-use super::{Act, Cx, DockWidget, Need, Span, tile_height, FRAME_MAX_RATIO};
+use super::{Act, Cx, DockWidget, Need, Span, tile_height};
 use crate::dock::Measure;
 use crate::ui::theme::Size;
 use crate::dock::Button;
@@ -21,8 +21,10 @@ const CELL_H: f32 = 78.0;
 const ICON: f32 = 38.0;
 const LIST_H: f32 = 300.0;
 const ROW: f32 = 34.0;
-/// Narrowest a folder gets, in tile heights (its edge drags it from here to `FRAME_MAX_RATIO`).
+/// Narrowest a folder gets, in tile heights (its edge drags it from here to `MAX_RATIO`).
 const MIN_RATIO: f32 = 0.5;
+/// Widest a folder gets, in tile heights.
+const MAX_RATIO: f32 = 12.5;
 /// A folder never holds more than this (the grid stays one screen).
 const MAX_APPS: usize = 24;
 
@@ -53,7 +55,7 @@ pub fn ratio(raw: &str) -> f32 {
 /// The note with its width replaced; the rest kept.
 pub fn with_ratio(raw: &str, ratio: f32) -> String {
     let mut c = parse(raw);
-    c.ratio = ratio.clamp(MIN_RATIO, FRAME_MAX_RATIO);
+    c.ratio = ratio.clamp(MIN_RATIO, MAX_RATIO);
     to_json(&c)
 }
 
@@ -62,10 +64,10 @@ fn parse(raw: &str) -> Config {
     let picture = v.get("picture").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
     let apps = v.get("apps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter()
         .map(|a| App { name: text(a, "name").into(), path: text(a, "path").into() })
-        .filter(|a| !a.path.is_empty())
+        .filter(|a| !a.path.is_empty() && a.path != super::OLD_GAMES_PAGE)
         .take(MAX_APPS)
         .collect();
-    let ratio = v.get("ratio").and_then(Value::as_f64).map_or(1.0, |r| r as f32).clamp(MIN_RATIO, FRAME_MAX_RATIO);
+    let ratio = v.get("ratio").and_then(Value::as_f64).map_or(1.0, |r| r as f32).clamp(MIN_RATIO, MAX_RATIO);
     Config { picture, apps, ratio }
 }
 

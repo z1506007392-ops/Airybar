@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use lucent_core::i18n::Lang;
 use lucent_core::win32::win_key::{self, AltKey};
-use lucent_core::win32::{admin_keys, apps_enum, genie, window_previews};
+use lucent_core::win32::{admin_keys, apps_enum, window_previews};
 use lucent_render::{Gpu, Quad};
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -107,12 +107,12 @@ fn first(wins: &[Win], back: bool) -> usize {
     }
 }
 
-/// Bring `h` forward: a minimized one out of its dock icon, else the window (or the dialog it waits on).
-pub fn switch_to(h: i64, icon: Option<[i32; 4]>) {
+/// Bring `h` forward: a minimized one restored, else the window (or the dialog it waits on).
+pub fn switch_to(h: i64) {
     let _ = std::thread::Builder::new().name("lucent-switch".into()).spawn(move || {
         win_key::may_take_foreground();
         if unsafe { IsIconic(hwnd(h)) }.as_bool() {
-            if let Err(e) = genie::activate_window(h, icon) {
+            if let Err(e) = apps_enum::toggle_window(h) {
                 eprintln!("lucent-obsidian: switcher: {e}");
             }
         } else {

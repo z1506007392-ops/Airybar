@@ -114,17 +114,10 @@ pub struct Settings {
     /// « Verre liquide sur tous les écrans »: extra docks get their own live capture (one more desktop
     /// duplication and thread per extra screen, so more CPU / RAM). Off by default: they paint the theme surface.
     pub glass_all_monitors: bool,
-    /// macOS genie on dock minimize / restore; off = Windows' own window animation.
-    pub macos_window_animation: bool,
-    /// Motion used while `macos_window_animation` is on: "genie" | "pop" | "glide" | "windows" | "none" (old "warp" = genie).
-    pub window_animation_style: String,
-    /// Genie length preset: "fast" (190 ms) | "normal" (260 ms) | "smooth" (340 ms).
-    pub window_animation_speed: String,
     /// Dock glass tint swatch: "clear" | "azure" | "violet" | "mint" | "smoke" | "rose" | "amber" | "ocean".
     pub glass_tint: String,
     /// The first-launch Setup Wizard was finished (false only for a fresh install).
     pub has_completed_setup: bool,
-    pub simulation: bool,
     pub do_not_disturb: bool,
     pub launch_at_login: bool,
     /// Keep the Settings window above other apps after it loses focus.
@@ -149,12 +142,6 @@ pub struct Settings {
     pub glass_frost_level: f64,
     /// « Mode Clear »: no bar background, every widget floats in its own capsule.
     pub clear_mode: bool,
-    /// « Encoche dynamique »: a black notch at the top centre of the main screen (a widget dropped there joins it).
-    pub dynamic_notch: bool,
-    /// Live glass on the notch over a borderless game too (off: it costs frames, and NVIDIA's recorder stops).
-    pub notch_game_glass: bool,
-    /// The notch's lock: it stays closed and clicks go through it.
-    pub notch_locked: bool,
     /// « Mode Legacy »: the original Lucent look (Segoe UI, clear liquid glass at its first settings, bulge, medium bar).
     pub legacy_mode: bool,
     /// The look Legacy mode replaced, JSON (font, theme, size, glass), put back when it is turned off.
@@ -310,12 +297,8 @@ impl Default for Settings {
             auto_hide_dock: true,
             dock_all_monitors: true,
             glass_all_monitors: false,
-            macos_window_animation: true,
-            window_animation_style: "genie".into(),
-            window_animation_speed: "normal".into(),
             glass_tint: "clear".into(),
             has_completed_setup: false,
-            simulation: false,
             do_not_disturb: false,
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,
@@ -330,9 +313,6 @@ impl Default for Settings {
             language: "en".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
-            dynamic_notch: false,
-            notch_game_glass: false,
-            notch_locked: false,
             legacy_mode: false,
             legacy_backup: String::new(),
             app_icons: std::collections::BTreeMap::new(),
@@ -488,10 +468,6 @@ impl Settings {
             // Revision 8: the Windows taskbar is hidden for everyone once (Lucent 2.0.2), whatever was picked before.
             // A choice made after that, the emergency hotkey included, is kept.
             settings.taskbar_mode = "completely_hidden".into();
-        }
-        if stored < 9 {
-            // Revision 9 (3.0.6): simulation mode is turned off for everyone once; widgets show real data or their setup state.
-            settings.simulation = false;
         }
         if stored < 10 {
             // Revision 10 (3.0.7): the Windows taskbar is hidden on the first start of this version, settings copied
@@ -750,10 +726,6 @@ mod tests {
         assert!(s.reserves_space());
         let (s, _) = Settings::parse(r#"{"schema":8,"windowOverlap":"reserve","autoHideDock":true}"#);
         assert!(!s.reserves_space(), "an auto-hiding dock never keeps a band of the screen");
-        let (s, _) = Settings::parse(r#"{"schema":8,"simulation":true}"#);
-        assert!(!s.simulation, "revision 9 turns simulation off");
-        let (s, _) = Settings::parse(r#"{"schema":9,"simulation":true}"#);
-        assert!(s.simulation, "a choice made after revision 9 is kept");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"24h"}"#);
         assert_eq!(s.time_format, "24h");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"25h"}"#);
@@ -888,7 +860,7 @@ mod tests {
         assert!(!Settings::default().has_completed_setup);
         let (s, changed) = Settings::parse(r#"{"schema":6,"theme":"midnight"}"#);
         assert!(changed && s.has_completed_setup, "an existing install skips the wizard");
-        assert_eq!((s.window_animation_style.as_str(), s.glass_tint.as_str()), ("genie", "clear"));
+        assert_eq!(s.glass_tint, "clear");
         let (s, _) = Settings::parse(r#"{"schema":7,"hasCompletedSetup":false}"#);
         assert!(!s.has_completed_setup, "a wizard left unfinished comes back");
     }

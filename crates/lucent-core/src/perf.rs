@@ -1,5 +1,5 @@
 //! Opt-in timing log for performance work: set LUCENT_PERF=1 and the app appends to
-//! %APPDATA%\\lucent-obsidian\\perf.log (adapter choices, genie snapshot / frame pacing, dock frames).
+//! %APPDATA%\\lucent-obsidian\\perf.log (adapter choices, slow dock frames).
 //! Nothing is ever written unless the variable is set, and nothing is sent anywhere.
 
 use std::io::Write;

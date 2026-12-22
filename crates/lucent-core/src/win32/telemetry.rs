@@ -478,22 +478,51 @@ const HIDDEN_EVERY: Duration = Duration::from_secs(5);
 /// « Mode économie »: one sample every 2 s while the dock is shown.
 const ECO_EVERY: Duration = Duration::from_secs(2);
 
-/// Windows whose page shows live telemetry right now (`set_demand`). Nobody: the thread sleeps.
-static DEMAND: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
+/// The costly parts of a sample, each read only while something on screen shows it. The rest (CPU, memory, battery,
+/// keyboard, disk) costs next to nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// GPU, per-core CPU and network rates: the tiles whose click opens the system monitor, for its last minute too.
+    pub monitor: bool,
+    /// CPU temperature.
+    pub temp: bool,
+    /// Wi-Fi, Bluetooth and hotspot switches, and the connection in use.
+    pub radios: bool,
+}
 
-/// A window started or stopped showing telemetry (hardware tile, Quick Toggles, Windows menu,
-/// system monitor). With no window left the telemetry thread parks: no PDH, WMI or radio queries.
-pub fn set_demand(label: &str, wanted: bool) {
-    let wake = {
-        let mut demand = DEMAND.lock();
-        let was_idle = demand.is_empty();
-        demand.retain(|l| l != label);
-        if wanted {
-            demand.push(label.to_string());
+impl Parts {
+    /// Something wanted now that `before` did not have.
+    fn adds(self, before: Parts) -> bool {
+        (self.monitor && !before.monitor) || (self.temp && !before.temp) || (self.radios && !before.radios)
+    }
+}
+
+/// What the dock shows of the telemetry right now (`set_demand`). None: the thread sleeps.
+static DEMAND: Mutex<Option<Parts>> = Mutex::new(None);
+
+/// One part's turn: at once when it is newly wanted, then every `every` samples.
+#[derive(Default)]
+struct Turn {
+    since: Option<u64>,
+}
+
+impl Turn {
+    fn due(&mut self, wanted: bool, every: u64) -> bool {
+        if !wanted {
+            self.since = None;
+            return false;
         }
-        was_idle && wanted
-    };
-    if wake {
+        let n = self.since.map_or(0, |n| (n + 1) % every);
+        self.since = Some(n);
+        n == 0
+    }
+}
+
+/// The dock started or stopped showing telemetry, or shows other parts of it (hardware tile, Quick Toggles, Windows
+/// menu, system monitor). None: the telemetry thread parks, no PDH, WMI or radio queries.
+pub fn set_demand(wanted: Option<Parts>) {
+    let before = std::mem::replace(&mut *DEMAND.lock(), wanted);
+    if wanted.is_some_and(|w| before.is_none_or(|b| w.adds(b))) {
         if let Some(thread) = THREAD.get() {
             thread.unpark();
         }
@@ -524,35 +553,56 @@ pub fn start(sink: Sink) {
             let mut radios = RadioStatus::default();
             let mut connection: (&'static str, Option<String>) = ("disconnected", None);
             let mut disk_cache = (0.0, 0.0);
-            let mut pdh: Option<Pdh> = None;
+            let (mut monitor, mut zones): (Option<Pdh>, Option<Pdh>) = (None, None);
             let mut sensor_temp: Option<f64> = None;
+            let (mut monitor_open, mut zones_open, mut sensor, mut radio) = (Turn::default(), Turn::default(), Turn::default(), Turn::default());
+            let (mut link, mut idle_radio) = (Turn::default(), Turn::default());
             let gpu = gpu_adapter();
             let mut tick: u64 = 0;
             loop {
+                let parts = DEMAND.lock().unwrap_or_default();
                 // Wildcard counters list the instances alive when added: rebuild now and then so
                 // GPU engines of apps started later are counted.
-                if tick % 60 == 0 {
-                    pdh = Pdh::open();
+                if monitor_open.due(parts.monitor, 60) {
+                    monitor = Pdh::open(&MONITOR_COUNTERS);
                 }
-                let (gpu_percent, vram_used, cores, temp) = pdh.as_ref().map(Pdh::sample).unwrap_or_default();
+                if zones_open.due(parts.temp, 60) {
+                    zones = Pdh::open(&ZONE_COUNTERS);
+                }
+                if !parts.monitor {
+                    monitor = None;
+                }
+                if !parts.temp {
+                    (zones, sensor_temp) = (None, None);
+                }
+                let (gpu_percent, vram_used, cores) = monitor.as_ref().map(Pdh::monitor).unwrap_or_default();
                 *CORES.lock() = cores;
+                let temp = zones.as_ref().and_then(Pdh::hottest);
                 // No thermal zone: ask a running hardware monitor, every other sample (a WMI round trip).
-                if temp.is_none() && tick % 2 == 0 {
+                if sensor.due(parts.temp && temp.is_none(), 2) {
                     sensor_temp = sensor_cpu_temp();
                 }
                 let temp = temp.or(sensor_temp);
-                if tick % 5 == 0 {
+                // Not on screen: looked at once in a while, so the Start menu and the flyouts open on a recent state.
+                let now_and_then = idle_radio.due(!parts.radios, 30);
+                if radio.due(parts.radios, 5) || now_and_then {
                     let (wifi, bluetooth) = radio_states();
                     radios = RadioStatus { wifi, bluetooth, hotspot: hotspot_state() };
                 }
-                if tick % 2 == 0 {
+                // The network tile shows the kind of connection.
+                if link.due(parts.radios || parts.monitor, 2) || now_and_then {
                     connection = network_connection();
                 }
                 if tick % 30 == 0 {
                     disk_cache = disk();
                 }
                 let (ram_used, ram_total, ram_pct) = memory();
-                let (up, down) = net.sample();
+                let (up, down) = if parts.monitor {
+                    net.sample()
+                } else {
+                    net.last = None;
+                    (0.0, 0.0)
+                };
                 let (has_battery, battery_percent, charging) = battery();
                 let sample = TelemetrySample {
                     ts: chrono::Utc::now().timestamp_millis(),
@@ -583,8 +633,10 @@ pub fn start(sink: Sink) {
                 let hidden = DOCK_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
                 std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::os::eco() { ECO_EVERY } else { VISIBLE_EVERY });
                 // No tile shows telemetry: sleep until one does (`set_demand` unparks).
-                while DEMAND.lock().is_empty() {
+                while DEMAND.lock().is_none() {
                     std::thread::park();
+                    // The switches may have changed meanwhile: read again at once.
+                    (radio, link) = (Turn::default(), Turn::default());
                 }
             }
         })
@@ -605,20 +657,20 @@ const DRIVE_FIXED: u32 = 3;
 
 static CORES: Lazy<Mutex<Vec<f64>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
-/// One PDH query owned by the telemetry thread (rate counters need the previous sample).
+/// GPU engines, dedicated video memory, CPU per core.
+const MONITOR_COUNTERS: [PCWSTR; 3] = [w!("\\GPU Engine(*)\\Utilization Percentage"), w!("\\GPU Adapter Memory(*)\\Dedicated Usage"), w!("\\Processor(*)\\% Processor Time")];
+/// Thermal zones in tenths of a kelvin / whole kelvins. Same data as the WMI perf class it replaces, without a
+/// cross-process WmiPrvSE query every 2 s.
+const ZONE_COUNTERS: [PCWSTR; 2] = [w!("\\Thermal Zone Information(*)\\High Precision Temperature"), w!("\\Thermal Zone Information(*)\\Temperature")];
+
+/// One PDH query owned by the telemetry thread (rate counters need the previous sample), its counters in the order asked.
 struct Pdh {
     query: PDH_HQUERY,
-    gpu: Option<PDH_HCOUNTER>,
-    vram: Option<PDH_HCOUNTER>,
-    cores: Option<PDH_HCOUNTER>,
-    /// Thermal zones in tenths of a kelvin / whole kelvins. Same data as the WMI perf class it replaces,
-    /// without a cross-process WmiPrvSE query every 2 s.
-    zone_tenths: Option<PDH_HCOUNTER>,
-    zone_kelvin: Option<PDH_HCOUNTER>,
+    counters: Vec<Option<PDH_HCOUNTER>>,
 }
 
 impl Pdh {
-    fn open() -> Option<Pdh> {
+    fn open(paths: &[PCWSTR]) -> Option<Pdh> {
         unsafe {
             let mut query = PDH_HQUERY(std::ptr::null_mut());
             if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
@@ -628,30 +680,34 @@ impl Pdh {
                 let mut counter = PDH_HCOUNTER(std::ptr::null_mut());
                 (PdhAddEnglishCounterW(query, path, 0, &mut counter) == 0).then_some(counter)
             };
-            let pdh = Pdh {
-                gpu: add(w!("\\GPU Engine(*)\\Utilization Percentage")),
-                vram: add(w!("\\GPU Adapter Memory(*)\\Dedicated Usage")),
-                cores: add(w!("\\Processor(*)\\% Processor Time")),
-                zone_tenths: add(w!("\\Thermal Zone Information(*)\\High Precision Temperature")),
-                zone_kelvin: add(w!("\\Thermal Zone Information(*)\\Temperature")),
-                query,
-            };
+            let counters = paths.iter().map(|p| add(*p)).collect();
             let _ = PdhCollectQueryData(query);
-            Some(pdh)
+            Some(Pdh { query, counters })
         }
     }
 
-    /// (GPU %, dedicated VRAM bytes in use, per-core %, hottest thermal zone °C).
-    fn sample(&self) -> (Option<f64>, Option<f64>, Vec<f64>, Option<f64>) {
-        if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return (None, None, Vec::new(), None);
+    fn collect(&self) -> bool {
+        unsafe { PdhCollectQueryData(self.query) == 0 }
+    }
+
+    /// `MONITOR_COUNTERS`: (GPU %, dedicated VRAM bytes in use, per-core %).
+    fn monitor(&self) -> (Option<f64>, Option<f64>, Vec<f64>) {
+        if !self.collect() {
+            return (None, None, Vec::new());
         }
-        let gpu = self.gpu.map(|c| pdh_array(c, PDH_FMT_DOUBLE)).filter(|v| !v.is_empty()).map(|v| gpu_busy(&v));
-        let vram = self.vram.map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).and_then(|v| v.into_iter().map(|(_, b)| b).reduce(f64::max));
-        let cores = self.cores.map(|c| per_core(pdh_array(c, PDH_FMT_DOUBLE))).unwrap_or_default();
+        let gpu = self.counters[0].map(|c| pdh_array(c, PDH_FMT_DOUBLE)).filter(|v| !v.is_empty()).map(|v| gpu_busy(&v));
+        let vram = self.counters[1].map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).and_then(|v| v.into_iter().map(|(_, b)| b).reduce(f64::max));
+        let cores = self.counters[2].map(|c| per_core(pdh_array(c, PDH_FMT_DOUBLE))).unwrap_or_default();
+        (gpu, vram, cores)
+    }
+
+    /// `ZONE_COUNTERS`: the hottest thermal zone, °C.
+    fn hottest(&self) -> Option<f64> {
+        if !self.collect() {
+            return None;
+        }
         let zones = |c: Option<PDH_HCOUNTER>| c.map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).unwrap_or_default();
-        let temp = hottest_zone(&zones(self.zone_tenths), &zones(self.zone_kelvin));
-        (gpu, vram, cores, temp)
+        hottest_zone(&zones(self.counters[0]), &zones(self.counters[1]))
     }
 }
 
@@ -959,12 +1015,23 @@ mod monitor_tests {
     #[test]
     #[ignore]
     fn live_pdh_sample() {
-        let pdh = Pdh::open().expect("PDH query");
+        let (monitor, zones) = (Pdh::open(&MONITOR_COUNTERS).expect("PDH query"), Pdh::open(&ZONE_COUNTERS).expect("PDH query"));
         std::thread::sleep(Duration::from_secs(1));
-        let (gpu, vram, cores, temp) = pdh.sample();
+        let ((gpu, vram, cores), temp) = (monitor.monitor(), zones.hottest());
         println!("gpu {gpu:?} vram {vram:?} cores {} temp {temp:?}", cores.len());
-        println!("counters: gpu {} vram {} cores {} zone_tenths {} zone_kelvin {}", pdh.gpu.is_some(), pdh.vram.is_some(), pdh.cores.is_some(), pdh.zone_tenths.is_some(), pdh.zone_kelvin.is_some());
+        println!("counters: {:?} {:?}", monitor.counters, zones.counters);
         assert!(!cores.is_empty());
+    }
+
+    #[test]
+    fn a_part_is_read_at_once_when_it_comes_on_screen_then_at_its_pace() {
+        let mut turn = Turn::default();
+        assert!(!turn.due(false, 3));
+        assert_eq!((0..5).map(|_| turn.due(true, 3)).collect::<Vec<_>>(), [true, false, false, true, false]);
+        assert!(!turn.due(false, 3) && turn.due(true, 3), "back on screen: read at once");
+        let cpu = Parts { monitor: true, ..Default::default() };
+        assert!(cpu.adds(Parts::default()) && Parts { radios: true, ..cpu }.adds(cpu));
+        assert!(!cpu.adds(Parts { radios: true, ..cpu }) && !cpu.adds(cpu));
     }
 }
 

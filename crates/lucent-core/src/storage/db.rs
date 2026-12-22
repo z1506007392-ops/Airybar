@@ -21,23 +21,6 @@ pub struct Todo {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenTimeApp {
-    pub app: String,
-    pub domain: Option<String>,
-    pub seconds: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenTimeDay {
-    pub day: String,
-    pub total_seconds: i64,
-    pub hourly: Vec<i64>,
-    pub top_apps: Vec<ScreenTimeApp>,
-}
-
 /// `%APPDATA%` folder name; lucent-obsidian sets its own (`set_data_folder`) so it never shares Lucent's settings.
 /// The taskbar state, appbars and exit.log keep their shared `lucent` paths: both apps must agree on the original taskbar.
 static FOLDER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
@@ -221,14 +204,6 @@ CREATE TABLE IF NOT EXISTS todos (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS todos_list ON todos(list_id, position);
-CREATE TABLE IF NOT EXISTS screen_time (
-    day     TEXT NOT NULL,
-    hour    INTEGER NOT NULL,
-    app     TEXT NOT NULL,
-    domain  TEXT NOT NULL DEFAULT '',
-    seconds INTEGER NOT NULL,
-    PRIMARY KEY (day, hour, app, domain)
-);
 CREATE TABLE IF NOT EXISTS secrets (
     name       TEXT PRIMARY KEY,
     blob       TEXT NOT NULL,
@@ -247,7 +222,7 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         conn.execute_batch(SCHEMA)?;
         conn.execute("ATTACH ?1 AS old", params![path.to_string_lossy()])?;
         // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
-        for table in ["kv", "notes", "todos", "screen_time", "secrets"] {
+        for table in ["kv", "notes", "todos", "secrets"] {
             if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
                 eprintln!("[lucent] {table} could not be recovered: {err}");
             }
@@ -289,7 +264,7 @@ impl Db {
 
     /// A damaged file (seen live: a WinGlass db whose kv tree was out of order) could not be read or written by key,
     /// so settings silently never loaded nor saved. It is rebuilt from every row a table scan still reads.
-    pub(crate) fn open_file(path: &std::path::Path) -> rusqlite::Result<Db> {
+    pub fn open_file(path: &std::path::Path) -> rusqlite::Result<Db> {
         let mut conn = Connection::open(path)?;
         let healthy = conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).is_ok_and(|s| s == "ok");
         if !healthy {
@@ -455,66 +430,6 @@ impl Db {
     pub fn clear_done_todos(&self, list_id: &str) -> rusqlite::Result<()> {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM todos WHERE list_id = ?1 AND done = 1", params![list_id])?;
-        Ok(())
-    }
-
-    // ---------- screen time ----------
-
-    pub fn add_screen_time(&self, entries: &[(String, u32, String, String, i64)]) -> rusqlite::Result<()> {
-        let mut conn = self.conn.lock();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO screen_time(day, hour, app, domain, seconds) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(day, hour, app, domain) DO UPDATE SET seconds = seconds + excluded.seconds",
-            )?;
-            for (day, hour, app, domain, secs) in entries {
-                stmt.execute(params![day, hour, app, domain, secs])?;
-            }
-        }
-        tx.commit()
-    }
-
-    pub fn screen_time_day(&self, day: &str) -> rusqlite::Result<ScreenTimeDay> {
-        let conn = self.conn.lock();
-        let mut hourly = vec![0i64; 24];
-        {
-            let mut stmt =
-                conn.prepare("SELECT hour, SUM(seconds) FROM screen_time WHERE day = ?1 GROUP BY hour")?;
-            let rows = stmt.query_map(params![day], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
-            for row in rows {
-                let (hour, secs) = row?;
-                if (0..24).contains(&hour) {
-                    hourly[hour as usize] = secs;
-                }
-            }
-        }
-        let mut stmt = conn.prepare(
-            "SELECT app, domain, SUM(seconds) AS s FROM screen_time WHERE day = ?1
-             GROUP BY app, domain ORDER BY s DESC LIMIT 8",
-        )?;
-        let top_apps = stmt
-            .query_map(params![day], |r| {
-                let domain: String = r.get(1)?;
-                Ok(ScreenTimeApp {
-                    app: r.get(0)?,
-                    domain: if domain.is_empty() { None } else { Some(domain) },
-                    seconds: r.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(ScreenTimeDay {
-            day: day.to_string(),
-            total_seconds: hourly.iter().sum(),
-            hourly,
-            top_apps,
-        })
-    }
-
-    pub fn prune_screen_time(&self, keep_days: i64) -> rusqlite::Result<()> {
-        let cutoff = (chrono::Local::now() - chrono::Duration::days(keep_days)).format("%Y-%m-%d").to_string();
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM screen_time WHERE day < ?1", params![cutoff])?;
         Ok(())
     }
 

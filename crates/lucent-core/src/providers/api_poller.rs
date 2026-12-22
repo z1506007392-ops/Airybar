@@ -1,12 +1,12 @@
 //! HTTPS providers: weather and calendar. Every provider returns a `ProviderResult` with status
-//! `unconfigured | ok | error | simulated`, so widgets always have a clean state to render.
+//! `unconfigured | ok | error`, so widgets always have a clean state to render.
 //!
 //! Secrets are read through DPAPI only inside this process.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, Local, TimeZone, Utc};
+use chrono::Utc;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use reqwest::{Client, RequestBuilder};
@@ -261,43 +261,6 @@ async fn fetch_calendar(ctx: &Ctx) -> R<Outcome> {
     Ok(Outcome::Data(json!({ "events": events })))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Simulation (offline testing).
-// ---------------------------------------------------------------------------------------------
-
-fn simulate(id: &str, settings: &Settings) -> Option<Value> {
-    Some(match id {
-        "weather" => {
-            let now = Local::now();
-            let hourly: Vec<Value> = (0..12).map(|i| {
-                let t = now + ChronoDuration::hours(i);
-                json!({ "time": t.format("%Y-%m-%dT%H:00").to_string(), "temp": 36.0 - (i as f64 * 0.3).round(), "code": if i < 4 { 1 } else { 3 }, "precip": i * 5 })
-            }).collect();
-            let daily: Vec<Value> = (0..7).map(|i| {
-                let d = now + ChronoDuration::days(i);
-                let code = [1, 2, 3, 61, 1, 0, 2][i as usize];
-                json!({ "date": d.format("%Y-%m-%d").to_string(), "code": code, "high": 38 - i % 3, "low": 29 - i % 2 })
-            }).collect();
-            json!({ "city": settings.providers.weather_city, "unit": if settings.providers.weather_fahrenheit { "F" } else { "C" }, "current": 36, "code": 1, "isDay": true, "high": 38, "low": 29, "hourly": hourly, "daily": daily })
-        }
-        "calendar" => {
-            // Anchor the meeting to the current 20-minute block so it is always 0-20 minutes away.
-            let now = Utc::now();
-            let block = now.timestamp() / 1200;
-            let meeting = Utc.timestamp_opt((block + 1) * 1200 - 120, 0).single().unwrap_or(now);
-            let meeting = if meeting <= now { meeting + ChronoDuration::minutes(20) } else { meeting };
-            let renewal = now + ChronoDuration::hours(20);
-            let lunch = now + ChronoDuration::hours(3);
-            json!({ "events": [
-                { "uid": format!("sim-design-{block}"), "title": "Design review", "start": meeting.to_rfc3339(), "end": (meeting + ChronoDuration::minutes(30)).to_rfc3339(), "allDay": false, "location": "Zoom", "url": "https://calendar.google.com", "calendar": "Work" },
-                { "uid": "sim-lunch", "title": "Lunch with Sam", "start": lunch.to_rfc3339(), "end": (lunch + ChronoDuration::hours(1)).to_rfc3339(), "allDay": false, "location": Value::Null, "url": Value::Null, "calendar": "Personal" },
-                { "uid": "sim-renewal", "title": "Figma subscription renewal", "start": renewal.to_rfc3339(), "end": (renewal + ChronoDuration::minutes(15)).to_rfc3339(), "allDay": false, "location": Value::Null, "url": "https://www.figma.com/settings", "calendar": "Billing", "recurring": true },
-            ]})
-        }
-        _ => return None,
-    })
-}
-
 async fn fetch_one(ctx: &Ctx, id: &str) -> R<Outcome> {
     match id {
         "weather" => fetch_weather(ctx).await,
@@ -310,30 +273,17 @@ const WEATHER_CACHE_KEY: &str = "weather_cache";
 
 pub async fn refresh(app: &HostRef, id: &str) -> ProviderResult {
     let settings = app.settings();
-    let result = if settings.simulation {
-        match simulate(id, &settings) {
-            Some(mut data) => {
-                // Quick-added events show in simulation too.
-                if let (true, Some(list)) = (id == "calendar", data["events"].as_array_mut()) {
-                    list.extend(local_events(app.db()));
-                }
-                ProviderResult::new(id, "simulated", Some(data), None)
-            }
-            None => ProviderResult::new(id, "error", None, Some(format!("unknown provider '{id}'"))),
-        }
-    } else {
-        let ctx = Ctx { app: app.clone(), settings };
-        match fetch_one(&ctx, id).await {
-            Ok(Outcome::Data(data)) => ProviderResult::new(id, "ok", Some(data), None),
-            Ok(Outcome::Unconfigured(hint)) => ProviderResult::new(id, "unconfigured", None, Some(hint)),
-            Err(err) => {
-                // Keep showing the last good data alongside the error (weather: even after a
-                // restart while offline, from SQLite).
-                let previous = CACHE.lock().get(id).and_then(|p| p.data.clone()).or_else(|| {
-                    (id == "weather").then(|| ctx.kv_get(WEATHER_CACHE_KEY)).flatten().and_then(|s| serde_json::from_str(&s).ok())
-                });
-                ProviderResult::new(id, "error", previous, Some(err))
-            }
+    let ctx = Ctx { app: app.clone(), settings };
+    let result = match fetch_one(&ctx, id).await {
+        Ok(Outcome::Data(data)) => ProviderResult::new(id, "ok", Some(data), None),
+        Ok(Outcome::Unconfigured(hint)) => ProviderResult::new(id, "unconfigured", None, Some(hint)),
+        Err(err) => {
+            // Keep showing the last good data alongside the error (weather: even after a
+            // restart while offline, from SQLite).
+            let previous = CACHE.lock().get(id).and_then(|p| p.data.clone()).or_else(|| {
+                (id == "weather").then(|| ctx.kv_get(WEATHER_CACHE_KEY)).flatten().and_then(|s| serde_json::from_str(&s).ok())
+            });
+            ProviderResult::new(id, "error", previous, Some(err))
         }
     };
     if id == "weather" && result.status == "ok" {
@@ -368,12 +318,8 @@ pub async fn run(app: HostRef) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             minute += 1;
-            let (poll, simulation) = {
-                let s = app.settings();
-                (s.providers.poll_minutes.max(1) as u64, s.simulation)
-            };
-            // Simulation refreshes every minute.
-            if simulation || minute % poll == 0 {
+            let poll = app.settings().providers.poll_minutes.max(1) as u64;
+            if minute % poll == 0 {
                 refresh_all(&app).await;
             } else if minute % 30 == 0 {
                 refresh(&app, "weather").await;
