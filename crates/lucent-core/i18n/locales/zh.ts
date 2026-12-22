@@ -95,7 +95,7 @@ export const zh: Dictionary = {
   "setup.back": "上一步",
   "setup.next": "下一步",
   "setup.finish": "开始使用",
-  "setup.lang.title": "欢迎使用 Lucent Obsidian",
+  "setup.lang.title": "欢迎使用 Airybar",
   "setup.lang.subtitle": "选择你的语言",
   "setup.lang.note": "选择后程序坞会立即切换。",
   "setup.style.title": "选择你的颜色",
@@ -178,7 +178,7 @@ export const zh: Dictionary = {
   "setup.dock.title": "程序坞尺寸与游戏",
   "setup.dock.subtitle": "选择任务栏尺寸及其在全屏时的行为。",
   "setup.fullscreen.label": "应用或游戏全屏时自动隐藏任务栏",
-  "setup.fullscreen.hint": "在全屏应用和 Valorant 等无边框游戏中隐藏 Lucent，鼠标快速下移也不会唤出任务栏。",
+  "setup.fullscreen.hint": "在全屏应用和 Valorant 等无边框游戏中隐藏 Airybar，鼠标快速下移也不会唤出任务栏。",
 
   "category.Apps": "应用",
 
@@ -275,8 +275,8 @@ export const zh: Dictionary = {
   "apps.open": "打开",
   "apps.closeWindow": "关闭窗口",
   "apps.closeWindows": "关闭所有窗口",
-  "apps.pin": "固定到 Lucent",
-  "apps.unpin": "从 Lucent 取消固定",
+  "apps.pin": "固定到 Airybar",
+  "apps.unpin": "从 Airybar 取消固定",
   "pomodoro.focus": "专注 {round}/4",
   "pomodoro.break": "休息",
   "pomodoro.focusDone": "专注 {round}/4 完成",
@@ -357,7 +357,7 @@ export const zh: Dictionary = {
   "settings.ecoMode": "节能模式（低配电脑）",
   "settings.ecoModeHint": "硬件小组件每 2 秒更新一次（平时每秒一次）。开启 Windows 节电模式时自动启用",
   "settings.taskbar": "Windows 任务栏",
-  "settings.taskbarDesc": "Lucent 在退出、崩溃或注销时总会恢复原来的任务栏。紧急快捷键：Ctrl + Alt + Shift + R。",
+  "settings.taskbarDesc": "Airybar 在退出、崩溃或注销时总会恢复原来的任务栏。紧急快捷键：Ctrl + Alt + Shift + R。",
   "settings.nativeTaskbar": "原生任务栏",
   "settings.taskbar.autoHide": "自动隐藏",
   "settings.taskbar.hidden": "隐藏",
@@ -398,7 +398,7 @@ export const zh: Dictionary = {
 
   "settings.notices": "通知",
   "settings.dnd": "专注 / 勿扰",
-  "settings.dndHint": "静音 Lucent 通知（系统通知仍会显示）",
+  "settings.dndHint": "静音 Airybar 通知（系统通知仍会显示）",
   "settings.clearHint": "去掉任务条背景，每个小组件保留自己的胶囊",
 
   "preview.minimized": "已最小化",
@@ -407,7 +407,7 @@ export const zh: Dictionary = {
   "sysmenu.searchPlaceholder": "搜索应用",
   "sysmenu.pinned": "已固定",
   "sysmenu.results": "应用",
-  "sysmenu.noPins": "右键点击程序坞中的应用并固定到 Lucent，即可在这里看到它。",
+  "sysmenu.noPins": "右键点击程序坞中的应用并固定到 Airybar，即可在这里看到它。",
 
   "sysmenu.winx": "Windows 原生选项",
   "sysmenu.bulge": "气泡效果",
@@ -444,7 +444,7 @@ export const zh: Dictionary = {
 
   "sysmenu.dnd": "勿扰",
 
-  "sysmenu.lucentSettings": "Lucent 设置",
+  "sysmenu.lucentSettings": "Airybar 设置",
   "sysmenu.windowsSettings": "Windows 设置",
 
   "sysmenu.lock": "锁定",
@@ -465,7 +465,7 @@ export const zh: Dictionary = {
   "settings.glassCaptureHint": "背景来源和状态",
   "settings.safety": "安全",
   "settings.restoreNow": "立即恢复 Windows 任务栏",
-  "settings.restoreNowHint": "Lucent 继续运行 · 等同于 Ctrl + Alt + Shift + R",
+  "settings.restoreNowHint": "Airybar 继续运行 · 等同于 Ctrl + Alt + Shift + R",
   "settings.restoreQuit": "恢复任务栏并退出",
 
   "settings.group.general": "常规",
@@ -556,9 +556,9 @@ export const zh: Dictionary = {
   "settings.glassAllMonitorsHint": "其他屏幕上的程序坞也会折射各自的实时桌面。会占用更多 CPU 和内存：每个屏幕多一路桌面捕获。",
 
   "settings.winKeySearch": "Windows 键打开搜索",
-  "settings.winKeySearchHint": "单独按一下会打开 Lucent 搜索，而不是开始菜单。Win+E 等快捷键照常可用。",
-  "settings.altTab": "Alt+Tab 打开 Lucent 切换器",
-  "settings.altTabHint": "以 Lucent 风格实时预览窗口。关闭后恢复 Windows 菜单。",
+  "settings.winKeySearchHint": "单独按一下会打开 Airybar 搜索，而不是开始菜单。Win+E 等快捷键照常可用。",
+  "settings.altTab": "Alt+Tab 打开 Airybar 切换器",
+  "settings.altTabHint": "以 Airybar 风格实时预览窗口。关闭后恢复 Windows 菜单。",
   "settings.windowOverlap": "窗口与程序坞",
   "settings.windowOverlapHint": "开启“预留空间”后，最大化的窗口不会盖住程序坞，程序坞保持显示。",
   "settings.overlapFloat": "浮于窗口之上",
@@ -578,10 +578,10 @@ export const zh: Dictionary = {
   "settings.time12": "12 小时",
   "settings.time24": "24 小时",
   "settings.searchHotkey": "Alt+空格 打开搜索",
-  "settings.searchHotkeyHint": "在光标所在的屏幕上打开 Lucent 搜索。Windows 也用 Alt+空格 打开窗口菜单。",
-  "settings.searchHotkeyTaken": "Alt+空格 已被其他应用占用，Lucent 无法使用。",
-  "settings.winKeyMenu": "Windows 键打开 Lucent 菜单",
-  "settings.winKeyMenuHint": "每次单独按下都会打开或关闭 Lucent 开始菜单，而不是 Windows 开始菜单。Win+E 等快捷键照常可用。",
+  "settings.searchHotkeyHint": "在光标所在的屏幕上打开 Airybar 搜索。Windows 也用 Alt+空格 打开窗口菜单。",
+  "settings.searchHotkeyTaken": "Alt+空格 已被其他应用占用，Airybar 无法使用。",
+  "settings.winKeyMenu": "Windows 键打开 Airybar 菜单",
+  "settings.winKeyMenuHint": "每次单独按下都会打开或关闭 Airybar 开始菜单，而不是 Windows 开始菜单。Win+E 等快捷键照常可用。",
   "settings.appsMax": "程序坞中的应用",
   "settings.appsMaxHint": "程序坞显示多少个应用图标",
   "settings.appsMax.all": "全部",

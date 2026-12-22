@@ -643,7 +643,7 @@ fn watch_loop() {
         ) {
             Ok(h) => h,
             Err(err) => {
-                eprintln!("[lucent] app index watcher window failed: {err}");
+                eprintln!("[airybar] app index watcher window failed: {err}");
                 return;
             }
         };
@@ -657,7 +657,7 @@ fn watch_loop() {
         let sources = SHCNRF_SOURCE(SHCNRF_ShellLevel.0 | SHCNRF_InterruptLevel.0 | SHCNRF_NewDelivery.0);
         if SHChangeNotifyRegister(hwnd, sources, events as i32, WM_APPS_CHANGED, entries.len() as i32, entries.as_ptr()) == 0 {
             // The 60 s stale-while-revalidate rescan still picks new apps up.
-            eprintln!("[lucent] SHChangeNotifyRegister failed; app index falls back to its TTL");
+            eprintln!("[airybar] SHChangeNotifyRegister failed; app index falls back to its TTL");
             return;
         }
         let mut msg = MSG::default();

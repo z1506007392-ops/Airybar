@@ -1113,11 +1113,11 @@ fn build() -> Table {
 
     // ------------------------------------------------ About
     b.tab = Tab::About;
-    b.sec(Raw("Lucent Obsidian"), None);
-    // The version this build is (updates are installed by hand: Lucent no longer checks for them).
+    b.sec(Raw("Airybar"), None);
+    // The version this build is (updates are installed by hand: Airybar does not check for them).
     b.row(Label::None, None, Ctl::Info(|_| format!("v{}", env!("CARGO_PKG_VERSION")), None));
     // The upstream project's MIT notice (LICENSE).
-    b.row(Label::Bi("Licence", "License"), None, Ctl::Info(|_| "MIT · Copyright (c) 2026 Ayoub-Yone".into(), None));
+    b.row(Label::Bi("Licence", "License"), None, Ctl::Info(|_| "MIT · Based on Lucent Obsidian, Copyright (c) 2026 Ayoub-Yone".into(), None));
     b.t
 }
 
@@ -1414,7 +1414,7 @@ impl SettingsPanel {
         let st = &mut self.st;
         let mut frame = self.panel.draw(&look, data, |ui, r| st.paint(ui, r, &mut s, data, &mut p, lang));
         frame.acts.append(&mut p.acts);
-        let title = lucent_core::i18n::ui_dyn(lang, "settings.title").unwrap_or("Lucent");
+        let title = lucent_core::i18n::ui_dyn(lang, "settings.title").unwrap_or("Airybar");
         self.access.update(title, &frame.a11y, self.panel.scale, self.panel.input.kb_focus);
         if frame.moving || p.changed {
             self.panel.redraw();
@@ -1685,7 +1685,7 @@ impl State {
         ui.quad(Quad::new(sb[0], sb[1], sb[2], sb[3], sink(&t, 0.16)).radius(RADIUS - 8.0).border(1.0, veil(&t, 0.08)));
         let pad = 14.0;
         let iw = sb[2] - 2.0 * pad;
-        let title = "Lucent";
+        let title = "Airybar";
         let ty = sb[1] + 28.0;
         let tw = ui.measure(title, 16.0, 700).min(iw);
         let tx = ui.at(sb, pad, tw);
@@ -2525,7 +2525,7 @@ mod tests {
             }
         }
         // Raw text is the same in every language: names only (French settings showed up in all of them).
-        let names: Vec<&str> = vec!["Lucent Obsidian", "Wi-Fi", "Bluetooth"];
+        let names: Vec<&str> = vec!["Airybar", "Wi-Fi", "Bluetooth"];
         for l in tb.secs.iter().map(|s| s.title).chain(tb.rows.iter().map(|r| r.label)) {
             if let Label::Raw(text) = l {
                 assert!(names.contains(&text), "« {text} » is not translated");

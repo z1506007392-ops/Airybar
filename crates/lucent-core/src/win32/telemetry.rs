@@ -641,7 +641,7 @@ pub fn start(sink: Sink) {
             }
         })
     {
-        super::exit_log(&format!("[lucent] spawn telemetry thread failed: {err}"));
+        super::exit_log(&format!("[airybar] spawn telemetry thread failed: {err}"));
     }
 }
 

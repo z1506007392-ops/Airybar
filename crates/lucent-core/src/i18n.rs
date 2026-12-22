@@ -100,8 +100,8 @@ const DOCK_TABLE: [[&str; 12]; 2] = [
     [
         "Open",
         "New window",
-        "Pin to Lucent",
-        "Unpin from Lucent",
+        "Pin to Airybar",
+        "Unpin from Airybar",
         "Close window",
         "Close all windows",
         "No apps",
@@ -115,8 +115,8 @@ const DOCK_TABLE: [[&str; 12]; 2] = [
     [
         "打开",
         "新窗口",
-        "固定到 Lucent",
-        "从 Lucent 取消固定",
+        "固定到 Airybar",
+        "从 Airybar 取消固定",
         "关闭窗口",
         "关闭所有窗口",
         "没有应用",

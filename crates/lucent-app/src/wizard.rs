@@ -155,14 +155,14 @@ impl State {
         let inner = [r[0] + PAD, r[1], r[2] - 2.0 * PAD, r[3]];
         let iw = inner[2];
 
-        // Header: the Lucent tile in the picked colour, the name (drags the card), progress, close.
+        // Header: the Airybar tile in the picked colour, the name (drags the card), progress, close.
         let hy = r[1] + 30.0;
         let tile = theme::theme(&s.theme, &s.accent);
         let tx = ui.at(inner, 0.0, 24.0);
         tile_swatch(ui, [tx, hy - 12.0, 24.0, 24.0], &tile, 7.0);
-        let nw = ui.measure("Lucent Obsidian", 14.0, 700);
+        let nw = ui.measure("Airybar", 14.0, 700);
         let nx = ui.at(inner, 32.0, nw);
-        ui.label("Lucent Obsidian", 14.0, 700, nx, nw, hy, Align::Start, t.text);
+        ui.label("Airybar", 14.0, 700, nx, nw, hy, Align::Start, t.text);
         self.grip = [nx - 40.0, hy - 16.0, nw + 48.0, 32.0];
         let close = [ui.at(inner, iw - 28.0, 28.0), hy - 14.0, 28.0, 28.0];
         if ui.icon_button(close, glyph::CLOSE, 11.0, t.muted, None) {

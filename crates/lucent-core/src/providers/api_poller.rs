@@ -47,7 +47,7 @@ static CACHE: Lazy<Mutex<HashMap<String, ProviderResult>>> = Lazy::new(|| Mutex:
 pub static CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent(concat!("Lucent/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .user_agent(concat!("Airybar/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .build()
         .expect("build HTTP client")
 });
@@ -203,7 +203,12 @@ const LOCAL_EVENTS_KEY: &str = "calendar_local_events";
 
 /// Events added from the calendar flyout's quick-add bar (kept in SQLite, merged into every feed).
 pub fn local_events(db: &crate::storage::db::Db) -> Vec<Value> {
-    db.kv_get(LOCAL_EVENTS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let mut events: Vec<Value> = db.kv_get(LOCAL_EVENTS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    // Added before the app was renamed.
+    for e in events.iter_mut().filter(|e| e["calendar"] == "Lucent") {
+        e["calendar"] = "Airybar".into();
+    }
+    events
 }
 
 pub fn save_local_events(db: &crate::storage::db::Db, events: &[Value]) -> R<()> {
@@ -231,7 +236,7 @@ pub fn add_local_event(db: &crate::storage::db::Db, title: &str, start: &str, en
         "allDay": false,
         "location": null,
         "url": null,
-        "calendar": "Lucent",
+        "calendar": "Airybar",
     }));
     // Past events are pruned so the list stays small.
     let cutoff = chrono::Utc::now() - chrono::Duration::days(30);

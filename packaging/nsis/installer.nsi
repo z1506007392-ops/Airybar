@@ -1,32 +1,32 @@
-; Lucent Obsidian: per-user NSIS installer (no admin, no WebView2: the app is one native exe).
-; Built by scripts/build-release.ps1, which passes /DVERSION=<x.y.z> /DEXE=<lucent-obsidian.exe> /DOUTFILE=<setup.exe>.
+; Airybar: per-user NSIS installer (no admin, no WebView2: the app is one native exe).
+; Built by scripts/build-release.ps1, which passes /DVERSION=<x.y.z> /DEXE=<airybar.exe> /DOUTFILE=<setup.exe>.
 ;
 ; Switches:  /S         silent
-;            /RELAUNCH  start Lucent Obsidian once installed
+;            /RELAUNCH  start Airybar once installed
 ;            /UPDATE    what Lucent 2.x's own updater passes (« /P /R /UPDATE /ARGS »): same as /S /RELAUNCH
-;            /WIPEDATA  (uninstaller only) also delete %APPDATA%\lucent, unless the Tauri Lucent is installed: it
-;                       shares that folder.
+;            /WIPEDATA  (uninstaller only) also delete the settings, and those of the former names still on the PC
+;                       (kept for a former version that is still installed).
 ;
-; Upgrade and uninstall close a running copy with « lucent-obsidian.exe --quit »: WM_CLOSE to its sentinel, which
+; Upgrade and uninstall close a running copy with « airybar.exe --quit »: WM_CLOSE to its sentinel, which
 ; restores the Windows taskbar first, then waits for it, its guardian and its Win key helper to end.
 ;
-; Lucent Obsidian replaces Lucent 2.x (and WinGloss / WinGlass, its former names): once the new exe is in place the old
-; app is uninstalled. Its %APPDATA% folder stays, and the first start copies the settings from it.
+; Airybar replaces Lucent Obsidian (this app's former name), Lucent 2.x and WinGloss / WinGlass: once the new exe is in
+; place the old app is uninstalled. Its %APPDATA% folder stays, and the first start copies the settings from it.
 
 !ifndef VERSION
   !error "pass /DVERSION=x.y.z"
 !endif
 !ifndef EXE
-  !error "pass /DEXE=<path to lucent-obsidian.exe>"
+  !error "pass /DEXE=<path to airybar.exe>"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "LucentObsidian_${VERSION}_x64-setup.exe"
+  !define OUTFILE "Airybar_${VERSION}_x64-setup.exe"
 !endif
 
-!define NAME "Lucent Obsidian"
-!define BIN "lucent-obsidian.exe"
-!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LucentObsidian"
-!define ICON "${__FILEDIR__}\..\..\crates\lucent-app\resources\lucent-obsidian.ico"
+!define NAME "Airybar"
+!define BIN "airybar.exe"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airybar"
+!define ICON "${__FILEDIR__}\..\..\crates\lucent-app\resources\airybar.ico"
 
 Unicode true
 ManifestDPIAware true
@@ -42,7 +42,7 @@ BrandingText "${NAME} ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileDescription" "${NAME} installer"
-VIAddVersionKey "CompanyName" "Ayoub-Yone"
+VIAddVersionKey "CompanyName" "Airybar"
 VIAddVersionKey "LegalCopyright" "MIT"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -95,9 +95,9 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; Uninstall a per-user Lucent / WinGloss / WinGlass.
-!macro RETIRE OLD
-  ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD}" "InstallLocation"
+; Uninstall a per-user former version: KEY is its name in the registry, OLD its name in the menus.
+!macro RETIRE KEY OLD
+  ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${KEY}" "InstallLocation"
   StrCpy $R8 $R9 1
   ${If} $R8 == "$\""
     StrCpy $R9 $R9 -1 1
@@ -113,7 +113,7 @@ FunctionEnd
     Delete "$R9\uninstall.exe"
     RMDir "$R9"
   ${EndIf}
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${OLD}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${KEY}"
 !macroend
 
 ; The same for the .msi edition, installed for the whole PC: Windows asks for admin rights. Refused, it stays installed
@@ -145,7 +145,7 @@ Function RetireMsi
   ${Loop}
 FunctionEnd
 
-; Close whatever copy runs from any folder, Lucent 2.x included. The new exe does it (extracted under its own name, which is what --quit
+; Close whatever copy runs from any folder, former names included. The new exe does it (extracted under its own name, which is what --quit
 ; matches), so this also works when the installed one is missing or broken.
 Function CloseRunning
   InitPluginsDir
@@ -178,13 +178,25 @@ Section "Install"
   ${EndIf}
 
   StrCpy $DesktopLnk 0
-  !insertmacro RETIRE "Lucent"
-  !insertmacro RETIRE "WinGloss"
-  !insertmacro RETIRE "WinGlass"
+  ; Starting with Windows goes on under the new name even if the app is not opened now. The app itself keeps this entry
+  ; up to date from its settings.
+  ReadRegStr $R7 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LucentObsidian"
+  !insertmacro RETIRE "LucentObsidian" "Lucent Obsidian"
+  ; What is left of it when it was in this same folder, or its uninstaller was gone.
+  Delete "$INSTDIR\lucent-obsidian.exe"
+  Delete "$SMPROGRAMS\Lucent Obsidian.lnk"
+  Delete "$DESKTOP\Lucent Obsidian.lnk"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LucentObsidian"
+  ${If} $R7 != ""
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar" "$\"$INSTDIR\${BIN}$\""
+  ${EndIf}
+  !insertmacro RETIRE "Lucent" "Lucent"
+  !insertmacro RETIRE "WinGloss" "WinGloss"
+  !insertmacro RETIRE "WinGlass" "WinGlass"
   Call RetireMsi
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  ; Lucent replaces the taskbar by default: the shortcut starts it with --hide-taskbar (taken only once the dock is
+  ; Airybar replaces the taskbar by default: the shortcut starts it with --hide-taskbar (taken only once the dock is
   ; up, given back on every exit; Settings > Taskbar « Keep » leaves Windows' taskbar alone).
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${BIN}" "--hide-taskbar"
   ${If} $DesktopLnk = 1
@@ -193,7 +205,7 @@ Section "Install"
 
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "Ayoub-Yone"
+  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "Airybar"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${BIN}$\""
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
@@ -220,29 +232,32 @@ Section "Uninstall"
   ; The administrator key helper (Settings > General), if it was turned on: Windows asks for admin rights. Never asked in a
   ; silent run.
   ${IfNot} ${Silent}
-  ${AndIf} ${FileExists} "$PROGRAMFILES64\Lucent Obsidian Keys\*.*"
-    ExecShellWait "runas" "$INSTDIR\${BIN}" "--lucent-admin-keys off"
+    ${If} ${FileExists} "$PROGRAMFILES64\Airybar Keys\*.*"
+    ${OrIf} ${FileExists} "$PROGRAMFILES64\Lucent Obsidian Keys\*.*"
+      ExecShellWait "runas" "$INSTDIR\${BIN}" "--lucent-admin-keys off"
+    ${EndIf}
   ${EndIf}
   Delete "$INSTDIR\${BIN}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LucentObsidian"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LucentOptimized"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar"
   DeleteRegKey HKCU "${UNINSTKEY}"
-  ; The name Windows shows on the app's notifications (notify.rs).
-  DeleteRegKey HKCU "Software\Classes\AppUserModelId\com.ayoubyone.lucent-obsidian"
   ; The graphics card asked for this exe (dxgi_capture.rs).
   DeleteRegValue HKCU "Software\Microsoft\DirectX\UserGpuPreferences" "$INSTDIR\${BIN}"
 
-  ; Settings, widgets and the taskbar state stay unless asked: an uninstall is not a reset. The shared « lucent » folder is the Tauri
-  ; Lucent's too, so it is kept while that one is installed.
+  ; Settings, widgets and the taskbar state stay unless asked: an uninstall is not a reset. A former version's
+  ; folder is kept while that one is installed.
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/WIPEDATA" $1
   ${IfNot} ${Errors}
-    RMDir /r "$APPDATA\lucent-obsidian"
+    RMDir /r "$APPDATA\airybar"
+    ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LucentObsidian" "InstallLocation"
+    ${If} $2 == ""
+      RMDir /r "$APPDATA\lucent-obsidian"
+    ${EndIf}
     ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lucent" "InstallLocation"
     ${If} $2 == ""
       RMDir /r "$APPDATA\lucent"

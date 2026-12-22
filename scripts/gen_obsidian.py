@@ -1,10 +1,9 @@
-"""Lucent Obsidian art, from the user's renders in design/obsidian/.
+"""The stones and the glass of the Start button, from the user's renders in design/obsidian/.
 
 - assets/stones/<id>.jpg: the stone of each app-icon theme, a 1760 x 88 slab. The Start button shows its middle,
   more of it as it widens.
 - assets/capsules/<id>-capsule.png: the glass capsule in that stone's tint, shortened to the icon's proportions
   (only its straight middle is cut: both ends stay as rendered).
-- resources/lucent-obsidian.ico: the app icon, cut out of its grey backdrop.
 Prints the bar colour of each theme (`matte` in ui/theme.rs).
 
 Run: python scripts/gen_obsidian.py
@@ -105,24 +104,6 @@ def capsule(tint: np.ndarray) -> Image.Image:
     return out.convert("RGBa").resize((256, 256), Image.LANCZOS).convert("RGBA")
 
 
-def app_icon() -> Image.Image:
-    """The tile alone: alpha from its distance to the backdrop, filled inside its outline."""
-    img = load("app-icon")
-    rgb = np.asarray(img).astype(np.float64)
-    bg = np.median(rgb[:40].reshape(-1, 3), axis=0)
-    solid = Image.fromarray(((np.abs(rgb - bg).max(axis=2) > 60) * 255).astype(np.uint8))
-    box = solid.filter(ImageFilter.MedianFilter(5)).getbbox()
-    # Everything reached from the corner over backdrop-like pixels is outside.
-    flood = solid.copy()
-    ImageDraw.floodfill(flood, (0, 0), 128)
-    inside = Image.fromarray(((np.asarray(flood) != 128) * 255).astype(np.uint8))
-    alpha = inside.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
-    img.putalpha(alpha)
-    side = max(box[2] - box[0], box[3] - box[1]) + 8
-    cx, cy = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
-    return img.crop((cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2))
-
-
 def white(alpha: np.ndarray) -> Image.Image:
     """White light of that alpha (0..1)."""
     a = np.clip(alpha, 0, 1)
@@ -203,10 +184,6 @@ def main() -> None:
     for i, r in enumerate(RIM_RADII):
         bent = rounded(rim, r).convert("RGBa").resize((128, 128), Image.LANCZOS).convert("RGBA")
         bent.save(os.path.join(APP, "assets", "capsules", f"glass-rim-{i}.png"), optimize=True)
-    icon = app_icon().convert("RGBa")
-    sizes = [256, 128, 64, 48, 40, 32, 24, 20, 16]
-    frames = [icon.resize((s, s), Image.LANCZOS).convert("RGBA") for s in sizes]
-    frames[0].save(os.path.join(APP, "resources", "lucent-obsidian.ico"), sizes=[(s, s) for s in sizes], append_images=frames[1:])
 
 
 if __name__ == "__main__":

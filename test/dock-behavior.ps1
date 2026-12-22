@@ -1,4 +1,4 @@
-# Lucent Obsidian -- the dock's visibility rule (Settings › « Hide over maximized windows »).
+# Airybar -- the dock's visibility rule (Settings › « Hide over maximized windows »).
 #
 #   powershell -ExecutionPolicy Bypass -File test\dock-behavior.ps1
 #
@@ -16,8 +16,8 @@ public delegate bool EnumProc(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 '@
-$main = Get-CimInstance Win32_Process -Filter "Name='lucent-obsidian.exe'" | Where-Object { $_.CommandLine -notmatch '--lucent-' } | Select-Object -First 1
-if (-not $main) { throw 'lucent-obsidian is not running' }
+$main = Get-CimInstance Win32_Process -Filter "Name='airybar.exe'" | Where-Object { $_.CommandLine -notmatch '--lucent-' } | Select-Object -First 1
+if (-not $main) { throw 'airybar is not running' }
 Add-Type -AssemblyName System.Windows.Forms
 $script:screenH = [System.Windows.Forms.SystemInformation]::VirtualScreen.Height
 $pid0 = [uint32]$main.ProcessId

@@ -10,7 +10,7 @@ Pin to Start menu|固定到开始菜单
 Unpin from Start menu|从开始菜单取消固定
 Pin to dock and Start menu|固定到栏和开始菜单
 Image or GIF…|图片或 GIF…
-Back to the Lucent mark|恢复 Lucent 标志
+Back to the Airybar mark|恢复 Airybar 标志
 Always on top|始终置顶
 Only on the desktop|仅在桌面显示
 The bar shows only while the desktop and your wallpaper are in front. Any open app slides it away; the screen edge brings it back|仅当桌面和壁纸在最前时显示栏。打开任何应用都会将其隐藏，移到屏幕边缘即可恢复
@@ -24,14 +24,14 @@ Wi-Fi networks|Wi-Fi 网络
 Bluetooth devices|蓝牙设备
 More settings|更多设置
 Old themes|旧主题
-The brighter colors and Start button from before Lucent Obsidian.|Lucent Obsidian 之前更鲜艳的颜色和开始按钮。
+The brighter colors and Start button from older versions.|旧版本里更鲜艳的颜色和开始按钮。
 Music|音乐
 Volume step of the mouse wheel|鼠标滚轮音量步长
 In-game performance|游戏性能
 Game mode|游戏模式
 Quick toggles|快捷开关
 Mobile hotspot|移动热点
-Focus (Lucent)|专注 (Lucent)
+Focus (Airybar)|专注 (Airybar)
 Microphone|麦克风
 Energy saver|节能模式
 Windows dark mode|Windows 深色模式
@@ -93,7 +93,7 @@ Keep on the bar|固定在栏上
 Remove from the bar|从栏上移除
 Select a window by moving the mouse over it|鼠标悬停时选中窗口
 Work over administrator apps|在管理员应用上方也可用
-Alt+Tab and the Windows key keep opening Lucent while an app run as administrator is in front. Windows asks for permission once: a small helper is added to Program Files.|当以管理员身份运行的应用在前面时，Alt+Tab 和 Windows 键仍会打开 Lucent。Windows 只询问一次权限：会在 Program Files 中添加一个小助手。
+Alt+Tab and the Windows key keep opening Airybar while an app run as administrator is in front. Windows asks for permission once: a small helper is added to Program Files.|当以管理员身份运行的应用在前面时，Alt+Tab 和 Windows 键仍会打开 Airybar。Windows 只询问一次权限：会在 Program Files 中添加一个小助手。
 Permission was not given: nothing was changed|未获得权限：未作任何更改
 The key helper is out of date|按键助手版本过旧
 Update|更新
@@ -134,7 +134,7 @@ Automatic|自动
 Integrated (iGPU)|核显 (iGPU)
 Discrete (dGPU)|独显 (dGPU)
 Legacy mode|经典模式
-The original Lucent look: Segoe UI, clear liquid glass, the bulge. Off puts your look back.|Lucent 原始外观：Segoe UI、透明液态玻璃、气泡。关闭即恢复你的外观。
+The original look: Segoe UI, clear liquid glass, the bulge. Off puts your look back.|原始外观：Segoe UI、透明液态玻璃、气泡。关闭即恢复你的外观。
 Extra dock height|程序坞额外高度
 Copy as path|复制为路径
 Properties|属性
@@ -169,7 +169,7 @@ Play the music|播放音乐
 the web|网页
 Search {site} for {what}|在 {site} 中搜索“{what}”
 ECB daily rate|欧洲央行每日汇率
-Lucent setting|Lucent 设置
+Airybar setting|Airybar 设置
 Frost|磨砂
 Theme|主题
 Projecting to this PC|投影到此电脑
@@ -235,8 +235,8 @@ Settings › Modules turns each widget on or off. A widget turned off leaves the
 Portable layout backup|布局便携备份
 Export layout…|导出布局…
 Import layout…|导入布局…
-Export Lucent layout|导出 Lucent 布局
-Import Lucent layout|导入 Lucent 布局
+Export Airybar layout|导出 Airybar 布局
+Import Airybar layout|导入 Airybar 布局
 Layout exported|布局已导出
 Export failed|导出失败
 Layout imported|布局已导入

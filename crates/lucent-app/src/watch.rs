@@ -489,7 +489,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             }
             // Never behind a fullscreen app: only a dock on screen is put back over the taskbar.
             if !full && d.hwnd != 0 && crate::overlay::keep_above_taskbar(windows::Win32::Foundation::HWND(d.hwnd as *mut _), d.window) {
-                eprintln!("lucent-obsidian: dock {i} put back over the Windows taskbar");
+                eprintln!("airybar: dock {i} put back over the Windows taskbar");
             }
             if maximized != st.maximized {
                 st.maximized = maximized;

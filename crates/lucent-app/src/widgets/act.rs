@@ -377,7 +377,7 @@ static FAILURES: OnceLock<HostRef> = OnceLock::new();
 /// A failed act: stderr and `act:failed` (a warning toast).
 pub(crate) fn report(what: &str, r: Result<(), String>) {
     if let Err(e) = r {
-        eprintln!("lucent-obsidian: {what} failed: {e}");
+        eprintln!("airybar: {what} failed: {e}");
         if let Some(host) = FAILURES.get() {
             host.emit("act:failed", serde_json::json!({ "what": what, "error": e }));
         }
@@ -524,7 +524,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             rt.spawn(async move {
                 match lucent_core::providers::rates::fetch().await {
                     Ok(r) => host.emit("rates", value(&r)),
-                    Err(e) => eprintln!("lucent-obsidian: rates: {e}"),
+                    Err(e) => eprintln!("airybar: rates: {e}"),
                 }
             });
         }
