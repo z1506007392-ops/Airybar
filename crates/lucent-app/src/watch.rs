@@ -390,6 +390,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.hide_on_maximized, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others, s.adaptive_keep_stretched, s.adaptive_split_stretch)
         };
         let now = Instant::now();
+        lucent_core::perf::one(&lucent_core::perf::watch_n);
         let front = unsafe { GetForegroundWindow() };
         let fg = foreground_info(front);
         // SHQueryUserNotificationState only when a fullscreen hide is possible at all.
@@ -568,6 +569,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 return;
             }
         }
+        lucent_core::perf::add(&lucent_core::perf::watch_us, now);
         let wait = if fast { AUTO_HIDE_POLL } else if !auto_hide && !desktop_only { FULLSCREEN_POLL } else { AUTO_HIDE_IDLE_POLL };
         match poke.recv_timeout(wait) {
             Err(RecvTimeoutError::Disconnected) => return,

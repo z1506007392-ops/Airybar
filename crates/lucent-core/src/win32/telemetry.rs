@@ -531,28 +531,41 @@ pub fn start(sink: Sink) {
             loop {
                 // Wildcard counters list the instances alive when added: rebuild now and then so
                 // GPU engines of apps started later are counted.
-                if tick % 60 == 0 {
+                crate::perf::one(&crate::perf::tele_n);
+                let lean = crate::perf::flag("LUCENT_TELE_LEAN");
+                let t0 = Instant::now();
+                if tick % 60 == 0 && !lean {
                     pdh = Pdh::open();
+                    crate::perf::add(&crate::perf::tele_open_us, t0);
                 }
+                let t0 = Instant::now();
                 let (gpu_percent, vram_used, cores, temp) = pdh.as_ref().map(Pdh::sample).unwrap_or_default();
                 *CORES.lock() = cores;
+                crate::perf::add(&crate::perf::tele_pdh_us, t0);
+                let t0 = Instant::now();
                 // No thermal zone: ask a running hardware monitor, every other sample (a WMI round trip).
-                if temp.is_none() && tick % 2 == 0 {
+                if temp.is_none() && tick % 2 == 0 && !lean {
                     sensor_temp = sensor_cpu_temp();
                 }
+                crate::perf::add(&crate::perf::tele_wmi_us, t0);
+                let t0 = Instant::now();
                 let temp = temp.or(sensor_temp);
-                if tick % 5 == 0 {
+                if tick % 5 == 0 && !lean {
                     let (wifi, bluetooth) = radio_states();
                     radios = RadioStatus { wifi, bluetooth, hotspot: hotspot_state() };
                 }
-                if tick % 2 == 0 {
+                crate::perf::add(&crate::perf::tele_radio_us, t0);
+                let t0 = Instant::now();
+                if tick % 2 == 0 && !lean {
                     connection = network_connection();
                 }
                 if tick % 30 == 0 {
                     disk_cache = disk();
                 }
                 let (ram_used, ram_total, ram_pct) = memory();
-                let (up, down) = net.sample();
+                let (up, down) = if lean { (0.0, 0.0) } else { net.sample() };
+                crate::perf::add(&crate::perf::tele_net_us, t0);
+                let t0 = Instant::now();
                 let (has_battery, battery_percent, charging) = battery();
                 let sample = TelemetrySample {
                     ts: chrono::Utc::now().timestamp_millis(),
@@ -579,6 +592,7 @@ pub fn start(sink: Sink) {
                 if let Ok(value) = serde_json::to_value(&sample) {
                     sink.emit("telemetry:sample", value);
                 }
+                crate::perf::add(&crate::perf::tele_other_us, t0);
                 tick += 1;
                 let hidden = DOCK_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
                 std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::os::eco() { ECO_EVERY } else { VISIBLE_EVERY });
