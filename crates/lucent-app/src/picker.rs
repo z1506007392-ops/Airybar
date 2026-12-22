@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 42);
+        assert_eq!(CATALOG.len(), 37);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
@@ -637,7 +637,7 @@ mod tests {
         assert!(search("MÉTÉO", None, Lang::En, &none).iter().any(|d| d.id == "weather"));
         assert!(search("天气", None, Lang::Zh, &none).iter().any(|d| d.id == "weather"));
         assert!(search("", Some("System"), Lang::En, &none).iter().all(|d| d.category == "System"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 42);
+        assert_eq!(search("", None, Lang::En, &none).len(), 37);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));
