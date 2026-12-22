@@ -3007,7 +3007,7 @@ impl App {
                 return self.quit(event_loop, concat!("main.rs:", line!()));
             }
         }
-        if !same(&new.providers, &old.providers) || new.simulation != old.simulation {
+        if !same(&new.providers, &old.providers) {
             self.runner.send(Act::RefreshAll);
         }
         if let Some(p) = &self.picker {

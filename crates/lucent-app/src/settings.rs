@@ -659,7 +659,7 @@ fn data_dir() -> String {
 fn calendar_status(c: &Ctx) -> String {
     let p = c.data.provider("calendar");
     match text(p, "status") {
-        "ok" | "simulated" => ui_fill(c.lang, "settings.upcomingEvents", &[("count", &list(&p["data"], "events").len().to_string())]),
+        "ok" => ui_fill(c.lang, "settings.upcomingEvents", &[("count", &list(&p["data"], "events").len().to_string())]),
         "error" => format!("{} · {}", tr(c.lang, "settings.status.error"), text(p, "error")),
         _ if c.secrets.iter().any(|s| s == "ics_urls") => tr(c.lang, "common.loading").into(),
         _ => tr(c.lang, "settings.status.unconfigured").into(),
@@ -1070,7 +1070,6 @@ fn build() -> Table {
     b.sec(K("settings.ics"), Some("settings.icsDesc"));
     b.row(K("settings.saveFeeds"), Some("settings.icsStored"), Ctl::Secret("ics_urls"));
     b.row(Label::None, None, Ctl::Info(calendar_status, Some((K("settings.removeFeeds"), Cmd::Forget("ics_urls")))));
-    b.row(K("settings.simulationMode"), None, toggle!(simulation));
 
     // ------------------------------------------------ Advanced & shortcuts
     b.tab = Tab::Advanced;
@@ -1088,8 +1087,7 @@ fn build() -> Table {
     b.row(K("settings.gpuActive"), None, Ctl::Info(|_| crate::diag::gpu_line(), None));
     b.sec(K("settings.setupGuide"), Some("settings.setupGuideHint"));
     b.row(Label::None, None, Ctl::Actions(&[(K("settings.replaySetup"), Cmd::Wizard)]));
-    b.sec(K("settings.testing"), None);
-    b.row(K("settings.simulation"), Some("settings.simulationHint"), toggle!(simulation));
+    b.sec(K("settings.notices"), None);
     b.row(K("settings.dnd"), Some("settings.dndHint"), toggle!(do_not_disturb));
     b.sec(K("settings.data"), None);
     b.row(K("settings.pollMinutes"), None, Ctl::Text(number!("5", 1, 120, u32, providers.poll_minutes)));

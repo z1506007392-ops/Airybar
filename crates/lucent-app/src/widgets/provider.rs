@@ -28,13 +28,6 @@ pub enum Mark {
     Glyph(char),
 }
 
-impl View<'_> {
-    /// Simulation mode (`isSample` in the WebView): sample data, sample titles.
-    pub fn sample(&self) -> bool {
-        self.status == "simulated"
-    }
-}
-
 /// The unconfigured / error / loading tile. A click on an error tile refetches; on « Set up » it opens Settings on
 /// the row that configures the provider.
 pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, name: &str, v: &View) {

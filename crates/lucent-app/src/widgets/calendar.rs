@@ -252,8 +252,7 @@ impl DockWidget for Calendar {
             title_and_sub(ui, cx.t("calendar.noMore"), cx.t("calendar.free"), muted);
             return;
         };
-        let title = if v.sample() { cx.t("toast.test.sampleMeeting") } else { next.title };
-        ui.label(title, font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);
+        ui.label(next.title, font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);
         let minutes = (next.start - cx.now).num_seconds() as f64 / 60.0;
         let one = span == Span::One;
         let mut used = 0.0;

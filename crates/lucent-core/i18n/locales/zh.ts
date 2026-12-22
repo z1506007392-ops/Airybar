@@ -471,7 +471,7 @@ export const zh: Dictionary = {
   "settings.pomodoro": "番茄钟",
   "settings.pomodoroMinutes": "专注 / 休息分钟数",
 
-  "settings.testing": "测试",
+  "settings.notices": "通知",
   "settings.simulation": "模拟模式",
   "settings.simulationHint": "所有外部小组件都使用逼真的本地数据：无需联网，也无需密钥。数值会变化，以便触发自动化。",
   "settings.dnd": "专注 / 勿扰",

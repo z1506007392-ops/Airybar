@@ -497,7 +497,7 @@ const en = {
   "settings.pomodoro": "Pomodoro",
   "settings.pomodoroMinutes": "Focus / break minutes",
 
-  "settings.testing": "Testing",
+  "settings.notices": "Notifications",
   "settings.simulation": "Simulation mode",
   "settings.simulationHint": "Every external widget uses realistic local data, with no network and no keys. Values drift so automations fire.",
   "settings.dnd": "Focus / Do Not Disturb",

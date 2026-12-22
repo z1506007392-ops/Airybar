@@ -118,7 +118,6 @@ pub struct Settings {
     pub glass_tint: String,
     /// The first-launch Setup Wizard was finished (false only for a fresh install).
     pub has_completed_setup: bool,
-    pub simulation: bool,
     pub do_not_disturb: bool,
     pub launch_at_login: bool,
     /// Keep the Settings window above other apps after it loses focus.
@@ -300,7 +299,6 @@ impl Default for Settings {
             glass_all_monitors: false,
             glass_tint: "clear".into(),
             has_completed_setup: false,
-            simulation: false,
             do_not_disturb: false,
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,
@@ -470,10 +468,6 @@ impl Settings {
             // Revision 8: the Windows taskbar is hidden for everyone once (Lucent 2.0.2), whatever was picked before.
             // A choice made after that, the emergency hotkey included, is kept.
             settings.taskbar_mode = "completely_hidden".into();
-        }
-        if stored < 9 {
-            // Revision 9 (3.0.6): simulation mode is turned off for everyone once; widgets show real data or their setup state.
-            settings.simulation = false;
         }
         if stored < 10 {
             // Revision 10 (3.0.7): the Windows taskbar is hidden on the first start of this version, settings copied
@@ -732,10 +726,6 @@ mod tests {
         assert!(s.reserves_space());
         let (s, _) = Settings::parse(r#"{"schema":8,"windowOverlap":"reserve","autoHideDock":true}"#);
         assert!(!s.reserves_space(), "an auto-hiding dock never keeps a band of the screen");
-        let (s, _) = Settings::parse(r#"{"schema":8,"simulation":true}"#);
-        assert!(!s.simulation, "revision 9 turns simulation off");
-        let (s, _) = Settings::parse(r#"{"schema":9,"simulation":true}"#);
-        assert!(s.simulation, "a choice made after revision 9 is kept");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"24h"}"#);
         assert_eq!(s.time_format, "24h");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"25h"}"#);
