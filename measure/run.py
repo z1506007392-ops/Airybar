@@ -19,6 +19,7 @@ FAKE = {**LIVE, "LUCENT_FAKE_GPU": "1"}
 off = dict(glassBulge=False, iconMagnify=False)
 def pair(code, name, **k):
     for v in ("dist", "release"): sc(f"{code}{'a' if v == 'dist' else 'b'} {name} [{'before' if v == 'dist' else 'after'}]", exe=v, **k)
+sc("00 warm-up, not counted")
 pair("1", "solid bar, idle, CPU tile")
 pair("2", "solid bar, idle, no CPU tile", ws=nocpu)
 pair("3", "glass idle", env=FAKE, ws=nocpu, **G)
@@ -27,7 +28,8 @@ pair("5", "glass, stripes scroll behind", env=FAKE, ws=nocpu, scene="scroll", **
 pair("6", "glass, one brightness jump every 3 s", env=FAKE, ws=nocpu, scene="jump", **G)
 pair("7", "pointer moving on the bar", env=FAKE, ws=nocpu, scene="hover", **G)
 pair("8", "pointer moving beside the bar", env=FAKE, ws=nocpu, scene="beside", **G)
-pair("9", "glass, brightness changes behind, real drawing", env=LIVE, ws=nocpu, scene="pulse", **G)
+pair("c", "solid bar, idle, CPU tile, again")
+pair("d", "glass, brightness changes behind, eco", env=FAKE, ws=nocpu, scene="pulse", **{**G, "ecoMode": True})
 def setup(settings, ws):
     data.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(data / "lucent.db")
