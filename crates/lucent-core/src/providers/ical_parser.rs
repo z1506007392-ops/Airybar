@@ -560,7 +560,7 @@ pub async fn fetch_all(client: &reqwest::Client, urls: &str) -> Result<Vec<Calen
             continue;
         }
         match client.get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => match resp.text().await {
+            Ok(resp) if resp.status().is_success() => match super::api_poller::text_capped(resp, super::api_poller::MAX_BODY).await {
                 Ok(text) => match parse_ics(&text, 14) {
                     Ok(mut list) => events.append(&mut list),
                     Err(e) => errors.push(e),
