@@ -47,7 +47,7 @@ static CACHE: Lazy<Mutex<HashMap<String, ProviderResult>>> = Lazy::new(|| Mutex:
 pub static CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent(concat!("Lucent/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .user_agent(concat!("Airybar/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .build()
         .expect("build HTTP client")
 });
@@ -74,10 +74,28 @@ impl Ctx {
 // HTTP helpers
 // ---------------------------------------------------------------------------------------------
 
+/// The most a weather or calendar answer may weigh: a server that keeps sending (broken or hostile) cannot fill the memory.
+pub const MAX_BODY: usize = 16 * 1024 * 1024;
+
+/// The body as text, refused past `max` bytes (the declared length is checked first, then what actually arrives).
+pub async fn text_capped(mut resp: reqwest::Response, max: usize) -> R<String> {
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(format!("answer larger than {} MB", max / 1024 / 1024));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > max {
+            return Err(format!("answer larger than {} MB", max / 1024 / 1024));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 async fn send_json(req: RequestBuilder) -> R<Value> {
     let resp = req.send().await.map_err(|e| format!("network error: {e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| e.to_string())?;
+    let text = text_capped(resp, MAX_BODY).await?;
     if !status.is_success() {
         let snippet: String = text.chars().take(160).collect();
         return Err(format!("HTTP {}: {}", status.as_u16(), snippet.trim()));
@@ -203,7 +221,12 @@ const LOCAL_EVENTS_KEY: &str = "calendar_local_events";
 
 /// Events added from the calendar flyout's quick-add bar (kept in SQLite, merged into every feed).
 pub fn local_events(db: &crate::storage::db::Db) -> Vec<Value> {
-    db.kv_get(LOCAL_EVENTS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let mut events: Vec<Value> = db.kv_get(LOCAL_EVENTS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    // Added before the app was renamed.
+    for e in events.iter_mut().filter(|e| e["calendar"] == "Lucent") {
+        e["calendar"] = "Airybar".into();
+    }
+    events
 }
 
 pub fn save_local_events(db: &crate::storage::db::Db, events: &[Value]) -> R<()> {
@@ -231,7 +254,7 @@ pub fn add_local_event(db: &crate::storage::db::Db, title: &str, start: &str, en
         "allDay": false,
         "location": null,
         "url": null,
-        "calendar": "Lucent",
+        "calendar": "Airybar",
     }));
     // Past events are pruned so the list stays small.
     let cutoff = chrono::Utc::now() - chrono::Duration::days(30);

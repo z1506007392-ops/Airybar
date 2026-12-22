@@ -1088,7 +1088,7 @@ fn prefer_the_screens_gpu() {
             && RegSetKeyValueW(HKEY_CURRENT_USER, key, PCWSTR(exe.as_ptr()), REG_SZ.0, Some(value.as_ptr() as *const _), (value.len() * 2) as u32).is_ok()
     };
     if asked {
-        exit_log("live glass: this graphics card cannot capture the screen, Lucent uses the screen's own card from the next start");
+        exit_log("live glass: this graphics card cannot capture the screen, Airybar uses the screen's own card from the next start");
     }
 }
 

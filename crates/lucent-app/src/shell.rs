@@ -41,7 +41,7 @@ pub enum Event {
     BrightnessChanged,
 }
 
-/// `lucent-obsidian --lucent-guardian <pid>`: the guardian copy of this exe (started by `guardian::spawn`). Runs it and
+/// `airybar --lucent-guardian <pid>`: the guardian copy of this exe (started by `guardian::spawn`). Runs it and
 /// returns true when this process is one.
 pub fn run_guardian() -> bool {
     let mut args = std::env::args().skip(1);
@@ -54,15 +54,15 @@ pub fn run_guardian() -> bool {
     true
 }
 
-/// One native dock per session: `None` when another lucent-obsidian holds the mutex (the caller exits quietly).
+/// One native dock per session: `None` when another copy holds the mutex (the caller exits quietly).
 pub fn single_instance() -> Option<SingleInstanceGuard> {
     guardian::acquire_single_instance(OPTIMIZED_MUTEX)
 }
 
-/// `lucent-obsidian --quit`: close the copy that is running (the installer runs it before replacing the exe).
+/// `airybar --quit`: close the copy that is running (the installer runs it before replacing the exe).
 pub const QUIT_FLAG: &str = "--quit";
-/// What this app replaces: `--quit` closes those too (Lucent 2.x, then this exe's own former name).
-const FORMER_EXES: [&str; 2] = ["lucent.exe", "lucent-optimized.exe"];
+/// What this app replaces: `--quit` closes those too (Lucent 2.x, then this exe's own former names).
+const FORMER_EXES: [&str; 4] = ["lucent.exe", "lucent-optimized.exe", "lucent-obsidian.exe", "lucent-obsidian-preview.exe"];
 
 /// Posts WM_CLOSE to the sentinel of every other process running this same exe (a graceful `taskkill` aimed at the
 /// sentinel, so an open Settings window cannot swallow it): each one restores the taskbar and quits. One still running
@@ -104,7 +104,7 @@ pub fn quit_running(wait: std::time::Duration) -> bool {
             if WaitForSingleObject(h, left) != WAIT_OBJECT_0 {
                 // Hung: end the app process only. Its guardian (same exe, no window) sees it die, restores the
                 // taskbar from taskbar_state.json and exits; killing the guardian too would skip that repair.
-                exit_log("lucent-obsidian: --quit timed out, ending the app process (the guardian restores)");
+                exit_log("airybar: --quit timed out, ending the app process (the guardian restores)");
                 let _ = windows::Win32::System::Threading::TerminateProcess(h, 1);
             }
             let _ = CloseHandle(h);
@@ -118,7 +118,7 @@ pub fn quit_running(wait: std::time::Duration) -> bool {
             return true;
         }
         if std::time::Instant::now() >= deadline {
-            exit_log(&format!("lucent-obsidian: --quit, still running: {left:?}"));
+            exit_log(&format!("airybar: --quit, still running: {left:?}"));
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -153,11 +153,11 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
     sentinel::start(Box::new(move |event| {
         let ev = match event {
             SentinelEvent::EmergencyRestore => {
-                exit_log("lucent-obsidian: Ctrl+Alt+Shift+R");
+                exit_log("airybar: Ctrl+Alt+Shift+R");
                 Event::Quit
             }
             SentinelEvent::SessionEnding | SentinelEvent::CloseRequested => {
-                exit_log(&format!("lucent-obsidian: sentinel {event:?}"));
+                exit_log(&format!("airybar: sentinel {event:?}"));
                 // Restored right here: the session may end before the event loop gets to it.
                 if taskbar_modified() {
                     taskbar::restore_for_exit();
@@ -166,13 +166,13 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
             }
             SentinelEvent::TaskbarRecreated => Event::TaskbarRecreated,
             SentinelEvent::SessionReturned => {
-                exit_log("lucent-obsidian: session moved to or back from Remote Desktop");
+                exit_log("airybar: session moved to or back from Remote Desktop");
                 Event::SessionReturned
             }
             SentinelEvent::ForegroundChanged(_) => Event::Foreground,
             SentinelEvent::WindowStateChanged => Event::WindowState,
             SentinelEvent::Resumed => {
-                exit_log("lucent-obsidian: woke from sleep");
+                exit_log("airybar: woke from sleep");
                 Event::Resumed
             }
             SentinelEvent::SearchHotkey => Event::SearchHotkey,
@@ -202,7 +202,7 @@ const MAX_PUT_BACK: u8 = 2;
 /// Explorer's box can come a moment after it gave auto-hide up: still closed this long after auto-hide was put back.
 const LATE_BOX: Duration = Duration::from_secs(5);
 
-/// Owns the Windows taskbar while lucent-obsidian hides it. Dropping it gives everything back (the taskbar, its
+/// Owns the Windows taskbar while the app hides it. Dropping it gives everything back (the taskbar, its
 /// auto-hide state, the work areas).
 pub struct TaskbarGuard {
     mode: TaskbarMode,
@@ -220,7 +220,7 @@ impl TaskbarGuard {
     /// but changes nothing yet: `apply` runs once the dock is on screen. `None` when the Tauri Lucent runs.
     pub fn arm(mode: &str) -> Option<TaskbarGuard> {
         if guardian::instance_running(TAURI_MUTEX) {
-            eprintln!("lucent-obsidian: Lucent (Tauri) is running and owns the taskbar: --hide-taskbar ignored");
+            eprintln!("airybar: Lucent (Tauri) is running and owns the taskbar: --hide-taskbar ignored");
             return None;
         }
         // A mode change replaces TaskbarGuard, but the hooks and the guardian
@@ -240,7 +240,7 @@ impl TaskbarGuard {
     pub fn apply(&mut self) {
         if !self.applied {
             self.applied = true;
-            exit_log(&format!("lucent-obsidian: taskbar mode {:?}", self.mode));
+            exit_log(&format!("airybar: taskbar mode {:?}", self.mode));
             taskbar::apply(self.mode);
         }
     }
@@ -298,12 +298,12 @@ impl TaskbarGuard {
         }
         let dropped = taskbar::auto_hide_dropped();
         if (dropped || self.put_back_at.is_some_and(|at| at.elapsed() < LATE_BOX)) && taskbar::close_auto_hide_box() {
-            exit_log("lucent-obsidian: Explorer gave auto-hide up after the screens changed, its box closed");
+            exit_log("airybar: Explorer gave auto-hide up after the screens changed, its box closed");
         }
         if dropped && self.still_since.elapsed() >= SCREENS_STILL && self.put_back < MAX_PUT_BACK {
             self.put_back += 1;
             self.put_back_at = Some(Instant::now());
-            exit_log("lucent-obsidian: auto-hide put back after the screens changed");
+            exit_log("airybar: auto-hide put back after the screens changed");
             taskbar::reapply();
         }
     }
@@ -313,6 +313,6 @@ impl Drop for TaskbarGuard {
     fn drop(&mut self) {
         taskbar::restore_for_exit();
         HIDING.store(false, std::sync::atomic::Ordering::SeqCst);
-        exit_log("lucent-obsidian: taskbar restored");
+        exit_log("airybar: taskbar restored");
     }
 }

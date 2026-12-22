@@ -10,11 +10,12 @@ pub async fn fetch() -> Result<HashMap<String, f64>, String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(12))
-        .user_agent(concat!("LucentObsidian/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .user_agent(concat!("Airybar/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .build()
         .map_err(|e| e.to_string())?;
     let res = client.get("https://api.frankfurter.dev/v1/latest?base=EUR").send().await.map_err(|e| e.to_string())?;
-    let v: serde_json::Value = res.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let text = super::api_poller::text_capped(res.error_for_status().map_err(|e| e.to_string())?, 1024 * 1024).await?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let mut out: HashMap<String, f64> = v
         .get("rates")
         .and_then(|r| r.as_object())

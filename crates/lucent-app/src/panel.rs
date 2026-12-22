@@ -81,7 +81,7 @@ impl Panel {
     /// A hidden panel with its card's top-left at `pos` (screen px).
     pub fn new(event_loop: &ActiveEventLoop, gpus: &mut Vec<Gpu>, pos: (i32, i32), card: (f32, f32), radius: f32, lang: Lang, class: &str, exclude: bool) -> Result<Panel, String> {
         let attrs = Window::default_attributes()
-            .with_title("Lucent Obsidian")
+            .with_title("Airybar")
             .with_transparent(true)
             .with_decorations(false)
             .with_resizable(false)

@@ -37,11 +37,11 @@ jobs:
           ./scripts/build-release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
       # The preview filename lets the app skip writing the installed copy's login entry.
       - name: Prepare standalone preview
-        run: Copy-Item C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe "$env:RUNNER_TEMP/lucent-obsidian-preview.exe"
+        run: Copy-Item C:/BuildCache/lucent-optimized/dist/airybar.exe "$env:RUNNER_TEMP/airybar-preview.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: portable
-          path: ${{ runner.temp }}/lucent-obsidian-preview.exe
+          path: ${{ runner.temp }}/airybar-preview.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -49,7 +49,7 @@ jobs:
           path: C:/BuildCache/lucent-optimized/dist/bundle/nsis/*
           if-no-files-found: error
 
-  # A clean Windows with the real Lucent installed, then the installer run the way Lucent's updater runs it.
+  # A clean Windows with a real former version installed and running, then the installer.
   upgrade:
     needs: windows
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.windows.result == 'success' || inputs.installer_run) }}
@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [nsis, msi, none]
+        from: [obsidian, nsis, msi, none]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

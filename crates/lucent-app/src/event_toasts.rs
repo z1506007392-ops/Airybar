@@ -26,9 +26,7 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "tray icon" => "托盘图标",
         "task view" => "任务视图",
         "start image" => "开始按钮图片",
-        "show player" => "显示播放器",
         "settings" => "设置",
-        "seek" => "调整播放进度",
         "recent" => "最近打开",
         "radio" => "无线开关",
         "power" => "电源操作",
@@ -52,6 +50,7 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "app mute" => "应用静音",
         "app icon" => "应用图标",
         "eject" => "弹出",
+        "secret" => "保存日历订阅地址",
         _ => return None,
     })
 }

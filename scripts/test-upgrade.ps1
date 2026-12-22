@@ -1,7 +1,7 @@
-# Installs the real Lucent 2.1.6 (-From nsis | msi | none), gives it some settings, then runs the Lucent Obsidian
-# installer exactly as Lucent's updater does, and checks what is left. For a throw-away machine only (CI): it installs
-# and uninstalls for real.
-param([ValidateSet("nsis", "msi", "none")][string]$From = "nsis", [string]$SetupDir = "setup")
+# Installs a real former version (-From obsidian: Lucent Obsidian 3.0.26, this app's former name; nsis | msi: Lucent 2.1.6;
+# none), gives it some settings, then runs the Airybar installer over it while it runs, and checks what is left. For a
+# throw-away machine only (CI): it installs and uninstalls for real.
+param([ValidateSet("obsidian", "nsis", "msi", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
 $ErrorActionPreference = "Stop"
 if (-not $env:CI) { throw "throw-away machines only" }
 New-Item -ItemType Directory -Force upgrade-log | Out-Null
@@ -16,6 +16,9 @@ function Save-Screen($name) {
         $bmp.Save("$pwd\upgrade-log\$name.png")
     } catch { Write-Host "no screenshot: $_" }
 }
+# The app itself, without its helper processes (guardian, key helper).
+function Main-Process($name) { @(Get-CimInstance Win32_Process -Filter "Name='$name.exe'" | Where-Object { $_.CommandLine -notmatch "--lucent-" }) }
+function Read-Settings($folder) { python -c "import os,sqlite3;c=sqlite3.connect(os.environ['APPDATA']+'/$folder/lucent.db');print('\n'.join(str(r) for r in c.execute('select * from kv')))" }
 function Wait-For($seconds, $test) { for ($i = 0; $i -lt $seconds; $i++) { if (& $test) { return $true }; Start-Sleep 1 }; return $false }
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -30,7 +33,43 @@ $uninstall = "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $old = "$env:LOCALAPPDATA\Lucent\lucent.exe"
 $release = "https://github.com/Ayoub-Yone/Lucent/releases/download/v2.1.6"
-if ($From -eq "nsis") {
+$approved = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+$desk = [Environment]::GetFolderPath("Desktop")
+if ($From -eq "obsidian") {
+    $old = "$env:LOCALAPPDATA\Lucent Obsidian\lucent-obsidian.exe"
+    $repo = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { "z1506007392-ops/Airybar" }
+    Invoke-WebRequest "https://github.com/$repo/releases/download/v3.0.26/LucentObsidian_3.0.26_x64-setup.exe" -OutFile old.exe -UseBasicParsing
+    Start-Process .\old.exe "/S" -Wait
+    Check "Lucent Obsidian 3.0.26 is installed" (Test-Path $old)
+    Start-Process $old "--hide-taskbar"
+    Check "it makes its database" (Wait-For 60 { Test-Path "$env:APPDATA\lucent-obsidian\lucent.db" })
+    Start-Sleep 10
+    Start-Process $old "--quit" -Wait
+    @"
+import json, os, sqlite3
+c = sqlite3.connect(os.environ['APPDATA'] + '/lucent-obsidian/lucent.db')
+row = c.execute("select value from kv where key='settings'").fetchone()
+s = json.loads(row[0]) if row else {}
+s.update(hasCompletedSetup=True, theme='cobalt', language='zh', launchAtLogin=True, dockRadius=21)
+c.execute("insert or replace into kv(key, value, updated_at) values('settings', ?, 0)", (json.dumps(s),))
+c.execute("insert or replace into kv(key, value, updated_at) values('upgrade_test', 'kept', 0)")
+c.commit()
+"@ | Set-Content seed.py -Encoding ascii
+    python seed.py
+    Check "settings were seeded" ($LASTEXITCODE -eq 0)
+    New-Item -ItemType Directory -Force "$env:APPDATA\lucent-obsidian\widget_media" | Out-Null
+    Set-Content "$env:APPDATA\lucent-obsidian\widget_media\marker.txt" "kept"
+    # Turned off in Task Manager: must stay off under the new name.
+    if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
+    New-ItemProperty $approved -Name LucentObsidian -PropertyType Binary -Value ([byte[]](3,0,0,0,1,2,3,4,5,6,7,8)) -Force | Out-Null
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desk\Lucent Obsidian.lnk")
+    $link.TargetPath = $old; $link.Save()
+    Start-Process $old "--hide-taskbar"
+    Start-Sleep 20
+    Save-Screen "1-lucent-obsidian"
+    Check "Lucent Obsidian runs, the Windows taskbar hidden" ((@(Main-Process "lucent-obsidian").Count -eq 1) -and -not [Tray]::Visible())
+    Check "it starts with the session" ((Get-Item $run).Property -contains "LucentObsidian")
+} elseif ($From -eq "nsis") {
     Invoke-WebRequest "$release/Lucent_2.1.6_x64-setup.exe" -OutFile old.exe -UseBasicParsing
     Start-Process .\old.exe "/S" -Wait
 } elseif ($From -eq "msi") {
@@ -38,7 +77,7 @@ if ($From -eq "nsis") {
     Start-Process msiexec "/i old.msi /qn /norestart" -Wait
     $old = "$env:ProgramFiles\Lucent\lucent.exe"
 }
-if ($From -ne "none") {
+if ($From -in "nsis", "msi") {
     Check "Lucent 2.1.6 is installed" (Test-Path $old)
     Start-Process $old
     Check "Lucent 2.1.6 makes its database" (Wait-For 60 { Test-Path "$env:APPDATA\lucent\lucent.db" })
@@ -69,42 +108,68 @@ c.commit()
     }
 }
 
-$setup = (Get-ChildItem $SetupDir -Recurse -Filter "LucentObsidian_*_x64-setup.exe" | Select-Object -First 1).FullName
-$arguments = if ($From -eq "none") { "/S /RELAUNCH" } else { "/P /R /UPDATE /ARGS" }
+$setup = (Get-ChildItem $SetupDir -Recurse -Filter "Airybar_*_x64-setup.exe" | Select-Object -First 1).FullName
+$arguments = if ($From -in "none", "obsidian") { "/S /RELAUNCH" } else { "/P /R /UPDATE /ARGS" }
 $p = Start-Process $setup $arguments -PassThru
 Check "the installer ends" ($p.WaitForExit(180000))
 Start-Sleep 25
-Save-Screen "2-obsidian"
+Save-Screen "2-airybar"
 
-$new = "$env:LOCALAPPDATA\Lucent Obsidian\lucent-obsidian.exe"
-Check "Lucent Obsidian is installed" (Test-Path $new)
-$running = @(Get-Process lucent-obsidian -ErrorAction SilentlyContinue)
-Check "Lucent Obsidian runs" ($running.Count -ge 1)
-Check "no Lucent 2.x left running" (@(Get-Process lucent -ErrorAction SilentlyContinue).Count -eq 0)
+$new = "$env:LOCALAPPDATA\Airybar\airybar.exe"
+Check "Airybar is installed" (Test-Path $new)
+Check "one copy of Airybar runs" (@(Main-Process "airybar").Count -eq 1)
+Check "no former version left running" (@(Get-Process lucent, lucent-obsidian -ErrorAction SilentlyContinue).Count -eq 0)
 Check "the Windows taskbar is hidden" (-not [Tray]::Visible())
-Check "its Start menu shortcut exists" (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lucent Obsidian.lnk")
-Check "it is in Windows' installed apps" (Test-Path "HKCU:\$uninstall\LucentObsidian")
-Check "its data folder exists" (Test-Path "$env:APPDATA\lucent-obsidian\lucent.db")
+Check "its Start menu shortcut exists" (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Airybar.lnk")
+Check "it is in Windows' installed apps" (Test-Path "HKCU:\$uninstall\Airybar")
+Check "its data folder exists" (Test-Path "$env:APPDATA\airybar\lucent.db")
 $names = if (Test-Path $run) { (Get-Item $run).Property } else { @() }
 Write-Host "Run: $($names -join ', ')"
-Check "it starts with the session" ($names -contains "LucentObsidian")
-Check "Lucent 2.x does not" (-not ($names -contains "Lucent"))
-if ($From -ne "none") {
+Check "it starts with the session" ((Get-ItemProperty $run).Airybar -eq "`"$new`"")
+Check "no former version does" (-not ($names -like "Lucent*"))
+if ($From -eq "obsidian") {
+    Check "the old program is gone" (-not (Test-Path "$env:LOCALAPPDATA\Lucent Obsidian"))
+    Check "the old entry is gone" (-not (Test-Path "HKCU:\$uninstall\LucentObsidian"))
+    Check "the old Start menu shortcut is gone" (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lucent Obsidian.lnk"))
+    Check "the desktop shortcut moved" ((Test-Path "$desk\Airybar.lnk") -and -not (Test-Path "$desk\Lucent Obsidian.lnk"))
+    Check "the old data stays" (Test-Path "$env:APPDATA\lucent-obsidian\lucent.db")
+    $look = Read-Settings "airybar"
+    foreach ($kept in '"theme": ?"cobalt"', '"language": ?"zh"', '"hasCompletedSetup": ?true', '"dockRadius": ?21', "'upgrade_test', 'kept'") { Check "carried over: $kept" ([bool]($look -match $kept)) }
+    Check "the pictures were copied" ((Get-Content "$env:APPDATA\airybar\widget_media\marker.txt" -ErrorAction SilentlyContinue) -eq "kept")
+    $choice = Get-ItemProperty $approved
+    Check "Task Manager's choice carried over" (($choice.Airybar[0] -eq 3) -and ($null -eq $choice.LucentObsidian))
+
+    # The next update: the same installer over the running copy.
+    $p = Start-Process $setup "/S /RELAUNCH" -PassThru
+    Check "a second install ends" ($p.WaitForExit(180000))
+    Start-Sleep 20
+    Check "still one copy" (@(Main-Process "airybar").Count -eq 1)
+    Check "the settings are still there" ([bool]((Read-Settings "airybar") -match '"dockRadius": ?21'))
+    Check "the Windows taskbar is hidden again" (-not [Tray]::Visible())
+
+    # Ended by force: the guardian gives the Windows taskbar back.
+    Stop-Process -Id @(Main-Process "airybar")[0].ProcessId -Force
+    Check "the Windows taskbar comes back after a crash" (Wait-For 15 { [Tray]::Visible() })
+    Start-Process $new "--hide-taskbar"
+    Start-Sleep 15
+    Check "it starts again" ((@(Main-Process "airybar").Count -eq 1) -and -not [Tray]::Visible())
+}
+if ($From -in "nsis", "msi") {
     Check "the old exe is gone" (-not (Test-Path $old))
     Check "the old entry is gone" (-not (Test-Path "HKCU:\$uninstall\Lucent"))
     Check "the old data stays" (Test-Path "$env:APPDATA\lucent\lucent.db")
-    $look = python -c "import os,sqlite3;c=sqlite3.connect(os.environ['APPDATA']+'/lucent-obsidian/lucent.db');print('\n'.join(str(r) for r in c.execute('select * from kv')))"
+    $look = Read-Settings "airybar"
     Check "the theme and the finished setup carried over" (($look -match '"theme": ?"cobalt"') -and ($look -match '"hasCompletedSetup": ?true'))
-    Check "the data was copied" ((Get-Content "$env:APPDATA\lucent-obsidian\marker.txt" -ErrorAction SilentlyContinue) -eq "kept")
+    Check "the data was copied" ((Get-Content "$env:APPDATA\airybar\marker.txt" -ErrorAction SilentlyContinue) -eq "kept")
 }
 if ($From -eq "nsis") {
-    $desk = [Environment]::GetFolderPath("Desktop")
-    Check "the desktop shortcut moved" ((Test-Path "$desk\Lucent Obsidian.lnk") -and -not (Test-Path "$desk\Lucent.lnk"))
+    Check "the desktop shortcut moved" ((Test-Path "$desk\Airybar.lnk") -and -not (Test-Path "$desk\Lucent.lnk"))
 }
 
-Start-Process "$env:LOCALAPPDATA\Lucent Obsidian\uninstall.exe" "/S" -Wait
-Check "uninstalling closes it" (Wait-For 40 { @(Get-Process lucent-obsidian -ErrorAction SilentlyContinue).Count -eq 0 })
+Start-Process "$env:LOCALAPPDATA\Airybar\uninstall.exe" "/S" -Wait
+Check "uninstalling closes it" (Wait-For 40 { @(Get-Process airybar -ErrorAction SilentlyContinue).Count -eq 0 })
 Check "the Windows taskbar is back" (Wait-For 10 { [Tray]::Visible() })
+Check "nothing starts with the session any more" (-not ((Get-Item $run).Property -like "Airybar"))
 Save-Screen "3-uninstalled"
 Copy-Item "$env:APPDATA\lucent\exit.log" upgrade-log\ -ErrorAction SilentlyContinue
 if (Test-Path upgrade-log\exit.log) { Get-Content upgrade-log\exit.log }
