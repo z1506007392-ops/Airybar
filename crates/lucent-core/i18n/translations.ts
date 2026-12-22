@@ -192,7 +192,7 @@ const en = {
   "size.compact": "Small",
   "size.medium": "Medium",
   "size.large": "Large",
-  "size.xs": "Extra small", "settings.fullscreenDwell": "Peek after a long rest at the edge", "settings.fullscreenDwellHint": "Over a fullscreen game, hold the cursor still at the screen edge for 0.65 s to show the bar", "setup.dock.title": "Dock size and games", "setup.dock.subtitle": "Pick a bar size and how it behaves in fullscreen.", "setup.fullscreen.label": "Auto-hide bar when an app or game is fullscreen", "setup.fullscreen.hint": "Hides Lucent during fullscreen apps and borderless games like Valorant, so downward mouse flicks never bring the bar up.",
+  "size.xs": "Extra small", "setup.dock.title": "Dock size and games", "setup.dock.subtitle": "Pick a bar size and how it behaves in fullscreen.", "setup.fullscreen.label": "Auto-hide bar when an app or game is fullscreen", "setup.fullscreen.hint": "Hides Lucent during fullscreen apps and borderless games like Valorant, so downward mouse flicks never bring the bar up.",
 
   // ------------------------------------------------------------ widget catalog
 
