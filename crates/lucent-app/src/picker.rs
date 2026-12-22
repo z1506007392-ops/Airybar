@@ -44,7 +44,7 @@ pub struct Def {
     pub keywords: &'static str,
 }
 
-pub const CATEGORIES: [&str; 5] = ["Apps", "Media", "Productivity", "System", "Utilities"];
+pub const CATEGORIES: [&str; 4] = ["Apps", "Productivity", "System", "Utilities"];
 
 /// Generated from src/widgets/WidgetRegistry.ts (the parity test below re-reads it).
 pub const CATALOG: &[Def] = &[
@@ -544,11 +544,10 @@ fn rgb(r: u8, g: u8, b: u8) -> Rgba {
 }
 
 /// The sidebar icons (`assets/picker/<id>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
-/// icon-array key. Revenue and Developer have no picture yet: they keep their `cat_tile`.
-const ICONS: [(&str, &[u8]); 7] = [
+/// icon-array key.
+const ICONS: [(&str, &[u8]); 6] = [
     ("picker:all", include_bytes!("../assets/picker/all.png")),
     ("picker:apps", include_bytes!("../assets/picker/apps.png")),
-    ("picker:media", include_bytes!("../assets/picker/media.png")),
     ("picker:productivity", include_bytes!("../assets/picker/productivity.png")),
     ("picker:system", include_bytes!("../assets/picker/system.png")),
     ("picker:utilities", include_bytes!("../assets/picker/utilities.png")),
@@ -566,7 +565,6 @@ fn cat_icon(row: Option<Option<&str>>) -> Option<&'static str> {
         None => "picker:dock",
         Some(None) => "picker:all",
         Some(Some("Apps")) => "picker:apps",
-        Some(Some("Media")) => "picker:media",
         Some(Some("Productivity")) => "picker:productivity",
         Some(Some("System")) => "picker:system",
         Some(Some("Utilities")) => "picker:utilities",
@@ -579,7 +577,6 @@ fn cat_tile(c: Option<&str>) -> (Rgba, char) {
     match c {
         None => (rgb(0x0A, 0x84, 0xFF), glyph::LAYERS),
         Some("Apps") => (rgb(0x64, 0xA8, 0xF0), glyph::DESKTOPS),
-        Some("Media") => (rgb(0xFF, 0x37, 0x5F), glyph::MUSIC),
         Some("Productivity") => (rgb(0xFF, 0x9F, 0x0A), glyph::CHECK),
         Some("System") => (rgb(0x8E, 0x8E, 0x93), glyph::SETTINGS),
         _ => (rgb(0xFF, 0x6B, 0x22), glyph::TIMER),

@@ -22,7 +22,6 @@ lucent-render = { path = "../lucent-render" }
 winit = "0.30"
 windows.workspace = true
 serde_json.workspace = true
-pollster = "1"
 parking_lot.workspace = true
 # App icons (PNG from lucent-core's icon cache) and the custom Start button picture (PNG / JPG / GIF / WebP).
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }

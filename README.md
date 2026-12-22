@@ -71,7 +71,7 @@ An unsigned installer is sometimes flagged by one or two antivirus heuristics. T
 |---|---|
 | DXGI desktop duplication, `WDA_EXCLUDEFROMCAPTURE` | The glass shows what is behind the bar. Frames stay in memory, never saved or sent. |
 | `SetWinEventHook` | Know which window comes to the front, to hide the bar in front of a fullscreen game. |
-| `SetWindowsHookEx` (mouse, keyboard) | The window animation on Minimize, the Windows key and Alt+Tab. Keys are never recorded. |
+| `SetWindowsHookEx` (keyboard; mouse only while « double-click the desktop » is on) | The Windows key and Alt+Tab. Keys are never recorded. |
 | `SendInput` | Paste a clipboard item, media keys, the Windows key. |
 | `AddClipboardFormatListener` | Clipboard history. Copies from password managers are ignored. |
 

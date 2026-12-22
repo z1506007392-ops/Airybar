@@ -11,15 +11,10 @@ Unpin from Start menu|从开始菜单取消固定
 Pin to dock and Start menu|固定到栏和开始菜单
 Image or GIF…|图片或 GIF…
 Back to the Lucent mark|恢复 Lucent 标志
-Float on screen|悬浮在屏幕上
-Close floating picture|关闭悬浮图片
-Choose a picture or GIF…|选择图片或 GIF…
-Float a picture on screen…|在屏幕上悬浮图片…
 Always on top|始终置顶
 Only on the desktop|仅在桌面显示
 The bar shows only while the desktop and your wallpaper are in front. Any open app slides it away; the screen edge brings it back|仅当桌面和壁纸在最前时显示栏。打开任何应用都会将其隐藏，移到屏幕边缘即可恢复
 Adaptive|自适应
-Adaptive: a floating capsule over the desktop that stretches along the whole edge while an app is maximized.|自适应：在桌面上是悬浮胶囊，应用最大化时沿整条边缘展开。
 Hide animation|隐藏动画
 Slide|滑动
 Fade|淡出
@@ -28,20 +23,9 @@ You can also drag the bar itself up or down: it stays where you drop it, and sna
 Wi-Fi networks|Wi-Fi 网络
 Bluetooth devices|蓝牙设备
 More settings|更多设置
-Glass bridge for lyrics|歌词玻璃桥
-Lyrics position|歌词位置
-Under the song title|在歌曲标题下
-Outside the dock|在程序坞外
-Bass light for lyrics|歌词节拍灯光
-Show lyrics|显示歌词
-The floating player shows the current line of the song. Sends the artist and title to lrclib.net.|悬浮播放器显示当前歌词。会将歌手和歌名发送到 lrclib.net。
 Old themes|旧主题
 The brighter colors and Start button from before Lucent Obsidian.|Lucent Obsidian 之前更鲜艳的颜色和开始按钮。
-Come back as soon as the cursor touches the edge|光标一碰到边缘就恢复显示
 Music|音乐
-Bubble that beats with the music|随音乐跳动的气泡
-Bubble strength|气泡强度
-Media buttons in the accent color|媒体按钮使用强调色
 Volume step of the mouse wheel|鼠标滚轮音量步长
 In-game performance|游戏性能
 Game mode|游戏模式
@@ -55,7 +39,6 @@ Battery saver|省电模式
 Applies while the PC runs on battery|在电脑使用电池时生效
 Power settings|电源设置
 The widgets of this category are turned off in Settings › Modules.|此类别的小组件已在“设置 › 模块”中关闭。
-Show the Windows taskbar|显示 Windows 任务栏
 Change icon…|更改图标…
 Change icon|更改图标
 Original icon|原始图标
@@ -64,18 +47,8 @@ Gaming mode optimized|游戏模式已优化
 Memory freed: {size}|已释放内存：{size}
 Gaming|游戏
 Performance|性能
-Choose an .exe or a shortcut…|选择 .exe 或快捷方式…
-Add an installed app|添加已安装的应用
-Looking for games…|正在查找游戏…
-No games found. Add an app above.|未找到游戏。请在上方添加应用。
-Show the removed game again|重新显示已移除的游戏
-Show the {n} removed games again|重新显示已移除的 {n} 个游戏
 Undo last change|撤销上次更改
 Games|游戏
-Game mode on|游戏模式已开启
-Game mode off|游戏模式已关闭
-No games found (Steam, Epic, Riot, Battle.net…)|未找到游戏（Steam、Epic、Riot、Battle.net…）
-With a game in front, the dock steps back on every screen and Lucent goes into efficiency mode: nothing is polled, its memory goes back to Windows.|游戏在最前时，栏会从所有屏幕退下，Lucent 进入效率模式：停止轮询，并将内存还给 Windows。
 Windows settings|Windows 设置
 Add {name} to the dock|将“{name}”添加到栏
 Mic|麦克风
@@ -137,11 +110,8 @@ Open Windows settings|打开 Windows 设置
 Use Windows logo|使用 Windows 徽标
 Lock the bar size|锁定栏的大小
 Dragging the ends or the edge of the bar no longer resizes it. The size slider still works.|拖动栏的两端或边缘不再改变其大小。大小滑块仍然有效。
-Lucent links|Lucent 链接
-The Lucent Discord server and GitHub page, one click away|一键打开 Lucent 的 Discord 服务器和 GitHub 页面
 Date|日期
 The order of day, month and year on the clock. Automatic follows the language.|时钟上日、月、年的顺序。自动会跟随语言。
-Thanks to everyone who reported bugs|感谢所有报告问题的人
 The network in use, its signal, and the network list|当前网络、信号强度和网络列表
 Not connected|未连接
 Connected|已连接
@@ -163,24 +133,13 @@ In use|正在使用
 Automatic|自动
 Integrated (iGPU)|核显 (iGPU)
 Discrete (dGPU)|独显 (dGPU)
-Dynamic notch|动态刘海
-A black notch at the top centre of the screen that grows under the cursor. Drag any widget there to put it in the notch.|屏幕顶部中央的黑色刘海，光标悬停时会展开。将任意小组件拖到那里即可放入刘海。
-Desktop widgets|桌面小组件
-On your desktop, under every app|在桌面上，位于所有应用下方
-Large weather, calendar, clock and photo cards on your desktop, under every app|桌面上位于所有应用下方的大尺寸天气、日历、时钟和照片卡片
 Legacy mode|经典模式
 The original Lucent look: Segoe UI, clear liquid glass, the bulge. Off puts your look back.|Lucent 原始外观：Segoe UI、透明液态玻璃、气泡。关闭即恢复你的外观。
-Antigravity|Antigravity
-Gemini and Claude/GPT 5-hour and weekly quota from the agy CLI|来自 agy CLI 的 Gemini 和 Claude/GPT 5 小时及每周配额
-Sign in with Antigravity|使用 Antigravity 登录
-Needs the Antigravity CLI (agy 1.5.22 or later). Lucent reads the quota through « agy usage » and never sees your sign-in.|需要 Antigravity CLI（agy 1.5.22 或更高版本）。Lucent 通过 “agy usage” 读取配额，绝不会看到你的登录信息。
 Extra dock height|程序坞额外高度
 Copy as path|复制为路径
 Properties|属性
 Keep adaptive bar stretched|保持自适应栏展开
 Stay stretched while any visible maximized window is on the screen, even behind smaller windows|只要屏幕上有可见的最大化窗口就保持展开，即使它在较小的窗口后面
-Hide media widget when idle|空闲时隐藏媒体小组件
-Collapse the media tile out of the bar when nothing is playing|没有播放内容时，将媒体磁贴从栏中移除
 Auto-balance Search bar width|自动平衡搜索栏宽度
 Dynamically resize the Search tile left of the divider so both sides stay symmetrical|动态调整分隔线左侧的搜索磁贴，使两侧保持对称
 Open Search on Windows key|按 Windows 键打开搜索
@@ -191,7 +150,6 @@ Oval button|椭圆形按钮
 App Folder|应用文件夹
 Group apps in one tile, with your own picture or GIF|将应用归组到一个磁贴中，支持自定义图片或 GIF
 Launcher|启动器
-renewal, subscription|续费、订阅
 Widget|小组件
 snapshot|快照
 Mute the microphone|静音麦克风
@@ -235,83 +193,22 @@ Focus|专注
 Night light|夜间模式
 Taskbar|任务栏
 Camera|相机
-Media effects on active monitor only|仅在活动显示器上显示媒体效果
-Only pulses the bar and music ambiance on the screen where the media window is.|仅在媒体窗口所在的屏幕上让任务栏和音乐氛围律动。
 Keep stretched in split-screen|分屏时保持拉伸
 Keeps the adaptive bar stretched when snapped windows fill the screen.|当贴靠的窗口占满屏幕时，保持自适应任务栏拉伸。
 Playback buttons in previews|预览中的播放按钮
 Previous, play and next under the windows of an app that plays music or a video.|在播放音乐或视频的应用窗口下方显示上一首、播放和下一首。
 The app no longer accepts this command|该应用不再接受此命令
 Control Panel|控制面板
-Show a notification when the song changes|切换歌曲时显示通知
 Zoom|缩放
-Left to right|从左到右
 Top to bottom|从上到下
-Cover picture behind the bar|在任务栏背景显示封面
-With a solid theme. Off: the bar only takes the colors of the cover.|适用于纯色主题。关闭后，任务栏只使用封面的颜色。
 Bar text color|任务栏文字颜色
 Move windows between desktops|在桌面之间移动窗口
 Paused: Windows' animation effects are off|已暂停：Windows 动画效果已关闭
-Glass notch over games|游戏中使用玻璃刘海
-Lowers the frame rate a little, and NVIDIA can no longer record the game|帧率会略微下降，并且 NVIDIA 无法再录制游戏
-AI Chat|AI 聊天
-Talk to Claude or Antigravity with your own sign-in, and switch AI mid-conversation|使用你自己的账号与 Claude 或 Antigravity 对话，并可在对话中途切换 AI
-Ask an AI|询问 AI
 You|你
-New chat|新对话
-Message {ai}…|发消息给 {ai}…
-{ai} is answering…|{ai} 正在回答…
-Ask anything. You can switch AI between messages: it sees the whole conversation.|想问什么都可以。你可以在消息之间切换 AI，它能看到整个对话。
-Sign in to an AI or download a model in Settings › AI Chat, then open this panel again.|请在“设置 › AI 聊天”中登录 AI 或下载模型，然后重新打开此面板。
-Free API key for AI Chat (aistudio.google.com)|AI 聊天的免费 API 密钥 (aistudio.google.com)
-Free OpenRouter key for AI Chat (openrouter.ai)|AI 聊天的免费 OpenRouter 密钥 (openrouter.ai)
 Turn all on|全部开启
-Online AIs|在线 AI
-Every AI that is ready can answer in AI Chat, best first.|每个就绪的 AI 都能在 AI 聊天中回答，最好的排在前面。
-Best to worst · LMArena text score, {date}|从好到差 · LMArena 文本得分，{date}
-Click to connect|点击连接
-Free key from Google AI Studio: get it, then paste it here.|Google AI Studio 的免费密钥：获取后粘贴到这里。
-One free OpenRouter key adds GLM, Gemma and Nemotron: get it, then paste it here.|一个免费的 OpenRouter 密钥即可添加 GLM、Gemma 和 Nemotron：获取后粘贴到这里。
-DeepSeek is no longer free: it needs a DeepSeek API key (paid). Paste it here.|DeepSeek 已不再免费：需要 DeepSeek API 密钥（付费）。粘贴到这里。
-Signs in with your own {ai} account, in its official app.|使用你自己的 {ai} 账号，在其官方应用中登录。
-Ranked best to worst by LMArena text score ({date}).|按 LMArena 文本得分从好到差排序（{date}）。
-Ready|就绪
-signs in through its official app|通过官方应用登录
-free Google AI Studio key|免费的 Google AI Studio 密钥
-free OpenRouter key|免费的 OpenRouter 密钥
-Get a free key|获取免费密钥
-Free keys|免费密钥
-Models on this PC|本机模型
-Runs through Ollama, a free app. Once a model is downloaded, its answers never leave your PC.|通过免费应用 Ollama 运行。模型下载后，其回答永远不会离开你的电脑。
-Looking for Ollama…|正在查找 Ollama…
-Ollama is not installed|未安装 Ollama
-Install Ollama|安装 Ollama
-Finish the install in Ollama's window|请在 Ollama 窗口中完成安装
-Ollama is installed but not running|Ollama 已安装但未运行
-Start Ollama|启动 Ollama
-Ollama is running|Ollama 正在运行
 On this PC|本机已有
-Download a model|下载模型
 Download|下载
-Click to confirm|点击确认
-Other model, e.g. llama3.1:8b|其他模型，例如 llama3.1:8b
-Downloading {what}…|正在下载 {what}…
 {what} failed|{what} 失败
-fastest, simple answers|最快，回答简单
-quick everyday answers|快速的日常回答
-good all-rounder|全能型
-better answers, 8 GB of RAM|回答更好，需 8 GB 内存
-thinks before answering|先思考再回答
-best answers, 16 GB of RAM|回答最好，需 16 GB 内存
-about 2 GB to download, 3.7 GB installed|下载约 2 GB，安装后 3.7 GB
-What this PC can run|本机可运行的模型
-This PC: {gpu} · RAM {ram}|本机：{gpu} · 内存 {ram}
-no graphics card used|未使用显卡
-Speeds estimated from this PC's memory. Green runs well, orange is slow, red will not run well.|速度根据本机内存估算。绿色运行流畅，橙色较慢，红色无法良好运行。
-Runs well · {n} tokens/s|运行流畅 · {n} token/秒
-Slow · {n} tokens/s|较慢 · {n} token/秒
-Too slow · {n} tokens/s|太慢 · {n} token/秒
-Too big for this PC|对本机来说太大
 Day and night themes|日间和夜间主题
 Switch between two themes on their own, with Windows' light and dark mode or at sunrise and sunset in your weather city.|跟随 Windows 的浅色和深色模式，或在天气城市日出和日落时，自动在两个主题之间切换。
 Off|关闭
@@ -345,7 +242,4 @@ Export failed|导出失败
 Layout imported|布局已导入
 Import failed|导入失败
 Items missing on this PC left out: {n}|已跳过本机不存在的项目：{n}
-Notch locked, clicks go through it|刘海已锁定，点击会穿透它
-To unlock it: the padlock in the middle of the notch|解锁方法：点击刘海中间的锁
-Lock the notch (only its padlock stays clickable)|锁定刘海（只有锁仍可点击）
 License|许可证
