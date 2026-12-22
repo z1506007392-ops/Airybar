@@ -529,6 +529,8 @@ pub fn start(sink: Sink) {
             let gpu = gpu_adapter();
             let mut tick: u64 = 0;
             loop {
+                let measured = Instant::now();
+                crate::perf::one(&crate::perf::tele_n);
                 // Wildcard counters list the instances alive when added: rebuild now and then so
                 // GPU engines of apps started later are counted.
                 if tick % 60 == 0 {
@@ -579,6 +581,7 @@ pub fn start(sink: Sink) {
                 if let Ok(value) = serde_json::to_value(&sample) {
                     sink.emit("telemetry:sample", value);
                 }
+                crate::perf::add(&crate::perf::tele_us, measured);
                 tick += 1;
                 let hidden = DOCK_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
                 std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::os::eco() { ECO_EVERY } else { VISIBLE_EVERY });

@@ -376,6 +376,7 @@ fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: A
         let own = |h: isize| apps_enum::window_pid(HWND(h as *mut core::ffi::c_void)) == own_pid;
         let mut front = None::<isize>;
         while !shared.gone.load(Ordering::Relaxed) {
+            lucent_core::perf::one(&lucent_core::perf::cursor_n);
             let p = overlay::cursor();
             let menu = shared.menu_open.load(Ordering::Relaxed);
             let r = shared.window();
@@ -424,7 +425,10 @@ fn start_apps_thread(proxy: EventLoopProxy<UserEvent>, wake: Receiver<()>) {
         let mut last: Option<(Vec<AppEntry>, HashSet<String>)> = None;
         loop {
             note_foreground(own);
+            let t0 = Instant::now();
             let list = apps_enum::list_apps();
+            lucent_core::perf::add(&lucent_core::perf::apps_us, t0);
+            lucent_core::perf::one(&lucent_core::perf::apps_n);
             let attention = dock::attention::app_ids(&list);
             if last.as_ref().is_none_or(|(l, a)| *l != list || *a != attention) {
                 last = Some((list.clone(), attention.clone()));
@@ -799,6 +803,7 @@ impl Bar {
             self.sync_capture();
             self.shown = true;
             self.dirty = true;
+            lucent_core::perf::shown();
         }
         if self.main() && self.live() {
             graphics::set_paused(false);
@@ -975,7 +980,10 @@ impl Bar {
         let ink_goal = if self.live() { ink_target(self.rel_lum_target, self.ink) } else { 0.0 };
         self.ink = if self.ink < 0.0 { ink_goal } else { self.ink + (ink_goal - self.ink) * (1.0 - (-dt / LUM_TAU).exp()) };
         self.dock.glass_ink = if self.live() { self.ink } else { 0.0 };
+        let t0 = Instant::now();
         let frame = self.dock.frame(dt, self.renderer.text(), s);
+        lucent_core::perf::add(&lucent_core::perf::scene_us, t0);
+        lucent_core::perf::one(&lucent_core::perf::draws);
         let r = self.dock.placement(self.base, self.scale);
         // A newly opened card (an app's right-click menu) needs a taller surface. Moving the window first showed the
         // last compact frame at the new, higher top for a frame or two: a faded second bar above the dock. So the
@@ -1054,12 +1062,16 @@ impl Bar {
             self.window.pre_present_notify();
             let started = Instant::now();
             // The scene cache is valid only after the swapchain accepts the frame.
-            if !self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) {
+            // LUCENT_FAKE_GPU: no drawing, only the wait for the next screen refresh. Counts how often the bar asks to be drawn.
+            let drawn = if lucent_core::perf::flag("LUCENT_FAKE_GPU") { unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_ok() } else { self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) };
+            if !drawn {
                 self.dirty = true;
                 if cfg!(debug_assertions) {
                     eprintln!("lucent-obsidian: {} frame not presented", self.label);
                 }
             }
+            lucent_core::perf::add(&lucent_core::perf::present_us, started);
+            lucent_core::perf::one(&lucent_core::perf::presents);
             // LUCENT_PERF=1: a dock frame that took long enough to compete with a genie on the same device.
             let took = started.elapsed().as_secs_f32() * 1e3;
             if took > 4.0 {
@@ -1113,7 +1125,14 @@ impl Bar {
             let retry = now + Duration::from_millis(120);
             self.wake_at = Some(self.wake_at.map_or(retry, |w| w.min(retry)));
         }
-        if moving && !genie && !self.dirty {
+        let lum_only = moving && !frame.moving && (ink_goal - self.ink).abs() <= 0.002 && !(captured && shown < 1.0);
+        if lum_only {
+            lucent_core::perf::one(&lucent_core::perf::lum_only_draws);
+        }
+        if lum_only && lucent_core::perf::flag("LUCENT_LUM_CAP") {
+            let next = now + Duration::from_millis(33);
+            self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
+        } else if moving && !genie && !self.dirty {
             self.redraw();
         } else {
             // Settled: the next animation starts with a fresh dt instead of the idle gap.
@@ -1734,12 +1753,13 @@ impl App {
                 g
             }
         };
-        let body = if gpu.is_software && body == Body::Live {
+        let force_live = lucent_core::perf::flag("LUCENT_FORCE_LIVE");
+        let body = if gpu.is_software && body == Body::Live && !force_live {
             Body::Solid
         } else {
             body
         };
-        if gpu.is_software {
+        if gpu.is_software && !force_live {
             lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {label} drawn by the processor, no graphics card could"));
             if self.body == Body::Live {
                 self.body = Body::Solid;
@@ -4769,6 +4789,7 @@ fn main() {
     if shell::run_guardian() {
         return;
     }
+    lucent_core::perf::start_meter();
     // « Over administrator apps »: the elevated copy that installs or removes the key helper.
     if args.first().is_some_and(|a| a == admin_keys::SETUP_FLAG) {
         std::process::exit(admin_keys::run_setup(&args[1..]));

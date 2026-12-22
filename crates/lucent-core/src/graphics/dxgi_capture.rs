@@ -947,6 +947,13 @@ struct Capture {
     read_at: Instant,
 }
 
+struct ReadTimer(Instant);
+impl Drop for ReadTimer {
+    fn drop(&mut self) {
+        crate::perf::add(&crate::perf::capture_us, self.0);
+    }
+}
+
 /// See `Capture::read_at`. Frames identical to the published one are still dropped, so a still desktop costs nothing.
 const STALE_READ: Duration = Duration::from_secs(2);
 
@@ -1132,6 +1139,8 @@ impl Capture {
     fn read_region(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], slot: usize, target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
         let w = (local.right - local.left) as u32;
         let h = (local.bottom - local.top) as u32;
+        crate::perf::one(&crate::perf::captures_read);
+        let _timer = ReadTimer(Instant::now());
         let staging = self.staging_for(slot, w, h)?;
         let region = D3D11_BOX {
             left: local.left as u32,
