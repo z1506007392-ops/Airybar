@@ -651,6 +651,8 @@ const en = {
   "settings.tab.modules": "Modules & recipes",
   "settings.appsScope": "Apps shown",
   "settings.appsScopeHint": "Only the windows on the dock's screen, or every window",
+  "settings.appsScope.all": "All screens",
+  "settings.appsScope.monitor": "This screen",
   "settings.allMonitors": "Dock on every screen",
   "settings.allMonitorsHint": "Shows the dock on each connected screen, with the same widgets",
 

@@ -624,6 +624,8 @@ export const zh: Dictionary = {
   "settings.tab.modules": "模块和配方",
   "settings.appsScope": "显示的应用",
   "settings.appsScopeHint": "只显示程序坞所在屏幕的窗口，或显示所有窗口",
+  "settings.appsScope.all": "所有屏幕",
+  "settings.appsScope.monitor": "此屏幕",
   "settings.allMonitors": "每个屏幕都显示程序坞",
   "settings.allMonitorsHint": "在每个已连接的屏幕上显示带相同小组件的程序坞",
 
