@@ -1552,11 +1552,10 @@ impl StartMenu {
         // The options: two columns of rows like the Tauri menu, a glassy switch (or a chevron) at the end of each.
         let ethernet = cx.data.sample().is_some_and(|s| text(s, "networkType") == "ethernet");
         let st = &cx.settings;
-        let opts: [(char, &str, Opt); 8] = [
+        let opts: [(char, &str, Opt); 7] = [
             (if ethernet { glyph::ETHERNET } else { glyph::WIFI }, if ethernet { "sysmenu.ethernet" } else { "sysmenu.wifi" }, if ethernet { Opt::Link("ms-settings:network-ethernet") } else { Opt::Radio(0) }),
             (glyph::BLUETOOTH, "sysmenu.bluetooth", Opt::Radio(1)),
             (glyph::SUN, "sysmenu.clear", Opt::Flag("clear", st.clear_mode)),
-            (glyph::MUSIC, "sysmenu.ambiance", Opt::Flag("ambiance", st.music_ambiance)),
             (glyph::BELL_OFF, "sysmenu.dnd", Opt::Flag("dnd", st.do_not_disturb)),
             ('', "sysmenu.bulge", Opt::Flag("bulge", st.glass_bulge)),
             ('', "sysmenu.captureVisible", Opt::Flag("capture", st.capture_visible)),

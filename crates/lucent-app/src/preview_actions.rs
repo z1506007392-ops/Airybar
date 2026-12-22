@@ -35,7 +35,7 @@ impl Action {
     }
 }
 
-/// A new target or a session event clears the age. Keep a fallback for missed Windows events.
+/// A new target or an action clears the age. Keep a fallback for changes made in the player itself.
 pub fn refresh_due(pending: bool, age: Option<Duration>) -> bool {
     !pending && age.is_none_or(|age| age >= Duration::from_secs(15))
 }
@@ -140,7 +140,17 @@ pub fn start(proxy: EventLoopProxy<UserEvent>) -> Sender<Request> {
                 media = MediaManager::RequestAsync().and_then(|op| op.join()).ok();
             }
             let session = media.as_ref().and_then(|m| media_session(m, &target));
+            let before = session.as_ref().map(media_actions);
             let result = action.map(|a| session.as_ref().is_some_and(|s| act(s, a)));
+            // The player takes a moment to report its new state: the follow-up query (main.rs) should see it.
+            if let (Some(true), Some(s)) = (result, &session) {
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if Some(media_actions(s)) != before {
+                        break;
+                    }
+                }
+            }
             let actions = session.as_ref().map(media_actions).unwrap_or_default();
             if proxy.send_event(UserEvent::PreviewActions { bar, target, actions, result }).is_err() {
                 break;

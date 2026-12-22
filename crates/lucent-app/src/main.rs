@@ -28,7 +28,6 @@
 #[allow(non_upper_case_globals)]
 pub static RTSSHooksCompatibility: u32 = 0;
 
-mod ambiance;
 mod event_toasts;
 mod diag;
 mod dock;
@@ -37,12 +36,9 @@ mod genie_gpu;
 mod motion;
 mod a11y;
 mod hover;
-mod island;
 mod preview_actions;
 mod pinned;
 
-/// `kv` key of the media widget floating as the LiveIsland (its layout item; empty = closed).
-const KV_ISLAND: &str = "island_widget";
 /// Set once the notch got its notification hub page.
 const KV_NOTCH_HUB: &str = "notch_hub_added";
 
@@ -74,7 +70,7 @@ use std::time::{Duration, Instant};
 use lucent_core::events::{EventSink, Sink};
 use lucent_core::host::{HostRef, SimpleHost};
 use lucent_core::providers::api_poller;
-use lucent_core::win32::{app_search, audio, clipboard, media_smtc, screen_time, telemetry};
+use lucent_core::win32::{app_search, audio, clipboard, screen_time, telemetry};
 use lucent_core::graphics::{self, dxgi_capture};
 use lucent_core::i18n::{self, Lang};
 use lucent_core::storage::db::Db;
@@ -112,8 +108,6 @@ use widgets::{Act, Need};
 /// Eased-luminance time constant (s), as `LUM_TAU` in LiquidGlassCanvas.
 const LUM_TAU: f32 = 0.35;
 /// Cursor polling: fast while it is near the dock (or a menu is open), slow otherwise.
-/// Room above and below the capsule for the music's swell (CSS px).
-const WAVE_REACH: f32 = 70.0;
 /// How long after a keyboard flyout opened the keyboard is asked for again when another window has it.
 const FOCUS_SETTLE: Duration = Duration::from_millis(600);
 /// The least frost (« Clair ↔ Givré », 0..1) behind a flyout or a menu, and how fast the glass comes in (s).
@@ -150,8 +144,6 @@ enum UserEvent {
     Picture(String, Option<(Vec<Vec<u8>>, [f32; 4])>),
     /// Every frame of an animated widget picture (GIF), with its display time.
     PictureFrames(String, Vec<(Vec<Vec<u8>>, Duration)>),
-    /// The playing cover's colors (`ambient:<hash>` key), for « Ambiance Musique ».
-    Ambient(String, Option<ambiance::Cover>),
     Shell(shell::Event),
     Watch(watch::Event),
     /// A core event or a poll result for the widgets (`audio:state`, `telemetry:sample`, `usb`…).
@@ -493,17 +485,11 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
     tx
 }
 
-/// Decodes widget pictures (album art, image frames) off the UI thread.
+/// Decodes widget pictures (image frames, folder faces) off the UI thread.
 fn start_picture_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<(String, String)> {
     let (tx, rx) = mpsc::channel::<(String, String)>();
     let _ = std::thread::Builder::new().name("lucent-pictures".into()).spawn(move || {
         for (key, src) in rx {
-            if key.starts_with("ambient:") {
-                if proxy.send_event(UserEvent::Ambient(key, ambiance::Cover::decode(&src))).is_err() {
-                    return;
-                }
-                continue;
-            }
             let bytes = ui::icons::picture_bytes(&src);
             let pic = bytes.as_deref().and_then(ui::icons::picture_mips);
             if proxy.send_event(UserEvent::Picture(key.clone(), pic)).is_err() {
@@ -517,43 +503,6 @@ fn start_picture_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<(String, Str
         }
     });
     tx
-}
-
-/// Side of the square the playing cover is decoded to once per track.
-const COVER_SIDE: u32 = 96;
-
-const COVER_STEP: Duration = Duration::from_millis(50);
-
-/// A 4:1 band of the square cover (never the whole cover squashed into the bar), drifting slowly over it with `t`
-/// seconds, and dimmed so a white cover never blinds: mean luminance at most `COVER_MAX_LUM`. BGRA, 128x32.
-fn cover_frame(img: &image::RgbaImage, t: f32) -> (u32, u32, Vec<u8>) {
-    const COVER_MAX_LUM: f32 = 0.34;
-    let (w, h) = (128u32, 32u32);
-    let n = COVER_SIDE as f32;
-    let (bw, bh) = (n * 0.9, n * 0.9 / 4.0);
-    let wave = |period: f32| 0.5 + 0.5 * (t * std::f32::consts::TAU / period).sin();
-    let (x0, y0) = ((n - bw) * wave(31.0), (n - bh) * wave(23.0));
-    let mut px = Vec::with_capacity((w * h * 4) as usize);
-    let mut lum = 0.0f32;
-    for y in 0..h {
-        for x in 0..w {
-            let sx = (x0 + (x as f32 + 0.5) / w as f32 * bw).min(n - 1.0) as u32;
-            let sy = (y0 + (y as f32 + 0.5) / h as f32 * bh).min(n - 1.0) as u32;
-            let p = img.get_pixel(sx, sy).0;
-            lum += 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
-            px.extend_from_slice(&[p[2], p[1], p[0], 255]);
-        }
-    }
-    let mean = lum / (w * h) as f32 / 255.0;
-    if mean > COVER_MAX_LUM {
-        let k = COVER_MAX_LUM / mean;
-        for p in px.chunks_exact_mut(4) {
-            for c in &mut p[..3] {
-                *c = (*c as f32 * k) as u8;
-            }
-        }
-    }
-    (w, h, px)
 }
 
 /// The capture and card are in physical screen pixels, possibly on a negative-origin monitor.
@@ -712,10 +661,6 @@ struct Bar {
     thumbs: Vec<(i64, [f32; 4])>,
     /// A hover delay ends then: draw again.
     wake_at: Option<Instant>,
-    made: Instant,
-    /// Current blend of the cover art and when its drifting band was last uploaded.
-    cover: Option<Arc<image::RgbaImage>>,
-    cover_at: Instant,
     /// Where the window sits (work area or whole monitor): a flyout grows the window inside it.
     base: RECT,
     /// A rect Windows kept the window at after it was placed again (a size it refuses): not fought every tick.
@@ -873,18 +818,6 @@ impl Bar {
     /// Solid / pure themes and the frosted fallback: the glass refracts a flat frame of the surface colour.
     fn upload_flat(&mut self) {
         self.origin = None;
-        // Under the cover backdrop the frame is the cover itself, stretched over the capsule: the glass blurs and refracts
-        // it, and the bulge past the capsule shows the cover's own edges.
-        if self.dock.has_music_backdrop() && !self.test_pill {
-            if let Some(img) = &self.cover {
-                let t = if motion::reduced() { 0.0 } else { self.made.elapsed().as_secs_f32() };
-                let (w, h, bgra) = cover_frame(img, t);
-                self.renderer.upload(w, h, &bgra);
-                self.frame_size = (w, h);
-                self.cover_at = Instant::now();
-                return;
-            }
-        }
         let c = self.dock.theme.surface;
         let px = |v: f32| ((v * c[3] + 0.25 * (1.0 - c[3])).clamp(0.0, 1.0) * 255.0).round() as u8;
         let flat: Vec<u8> = if self.test_pill { [0x30u8, 0x80, 0xF0, 0xFF] } else { [px(c[2]), px(c[1]), px(c[0]), 0xFF] }.repeat(32 * 16);
@@ -943,17 +876,8 @@ impl Bar {
             frost.pure = 1.0;
             body = [t.surface[0], t.surface[1], t.surface[2]];
         }
-        // The cover backdrop (« Ambiance Musique » on a solid theme): the glass refracts the cover itself (`upload_flat`),
-        // bulge included, with no white veil / rim lifting it (Frost White's glass did).
-        let colours = !d.settings.ambiance_cover && d.ambient.is_some() && !self.live();
-        if d.has_music_backdrop() || colours {
-            frost.pure = 0.0;
-            frost.tint = 0.0;
-            frost.rim *= 0.3;
-        }
-        // « Ambiance Musique » (the playing cover) wins over « Teinte du verre »; both colour the live glass only, and the
-        // cover's colours a solid theme that does not show the cover.
-        let tint = if self.live() || colours { d.ambient.or_else(|| ui::theme::tint_palette(&d.settings.glass_tint)) } else { None };
+        // « Teinte du verre » colours the live glass only.
+        let tint = if self.live() { ui::theme::tint_palette(&d.settings.glass_tint) } else { None };
         Look {
             frost,
             radius: d.radius(),
@@ -967,13 +891,13 @@ impl Bar {
             ambient: tint.unwrap_or([[1.0; 3]; 3]),
             ambient_mix: if tint.is_some() { 1.0 } else { 0.0 },
             // A solid theme keeps its own colour under the glow.
-            tint_fill: if tint.is_some() && !colours { 1.0 } else { 0.0 },
+            tint_fill: if tint.is_some() { 1.0 } else { 0.0 },
             // « Mode Clear »: no bar background, the items carry their own capsules (dock.rs).
             opacity: if d.settings.clear_mode { 0.0 } else { d.opacity() },
             hollow: t.id == "transparent",
             blob: d.melt_shape(),
             blob_ext: d.melt_ext(),
-            reach: if d.dropping() { MELT_REACH } else if d.beat > 0.0 { WAVE_REACH } else { 0.0 },
+            reach: if d.dropping() { MELT_REACH } else { 0.0 },
         }
     }
 
@@ -998,18 +922,8 @@ impl Bar {
         if !self.live() {
             return;
         }
-        let mut pill = self.dock.screen_target_pill();
-        // The music's crests refract what is beyond the capsule's own margin.
-        if self.dock.beat > 0.0 {
-            pill[1] -= if self.dock.top() { 0.0 } else { dock::WAVE_MAX };
-            pill[3] += dock::WAVE_MAX;
-        }
+        let pill = self.dock.screen_target_pill();
         let mut target = Self::rect_of(self.to_screen(pill));
-        if let Some(line) = self.dock.lyric_bridge {
-            let r = Self::rect_of(self.to_screen(line));
-            target.top = target.top.min(r.top);
-            target.bottom = target.bottom.max(r.bottom);
-        }
         if let Some(c) = self.card_area {
             target = RECT { left: target.left.min(c.left), top: target.top.min(c.top), right: target.right.max(c.right), bottom: target.bottom.max(c.bottom) };
         }
@@ -1095,12 +1009,6 @@ impl Bar {
             Some(RECT { left: a.left.min(r.left).max(w.left), top: a.top.min(r.top).max(w.top), right: a.right.max(r.right).min(w.right), bottom: a.bottom.max(r.bottom).min(w.bottom) })
         });
         self.sync_capture();
-        // The cover backdrop drifts: a new band about 20 times a second (a texture change alone presents nothing).
-        let drifting = !self.test_pill && !self.live() && self.cover.is_some() && !motion::reduced() && self.dock.has_music_backdrop();
-        if drifting && self.cover_at.elapsed() >= COVER_STEP {
-            self.upload_flat();
-            self.dirty = true;
-        }
         let pill = frame.pill;
         let screen = self.to_screen(pill);
         let inner = if let Some(origin) = self.origin {
@@ -1108,27 +1016,15 @@ impl Bar {
         } else {
             [0.0, 0.0, self.frame_size.0 as f32, self.frame_size.1 as f32]
         };
-        let mut glass = GlassDraw {
+        let glass = GlassDraw {
             look: self.look(),
             hover: frame.hover,
             viewport: {
-                let reach = if self.dock.dropping() { MELT_REACH } else if self.dock.beat > 0.0 { WAVE_REACH } else { 0.0 };
+                let reach = if self.dock.dropping() { MELT_REACH } else { 0.0 };
                 [(pill[0] - PAD) * s, (pill[1] - PAD - reach) * s, (pill[2] + 2.0 * PAD) * s, (pill[3] + 2.0 * (PAD + reach)) * s]
             },
             inner,
         };
-        if let Some([x, y, w, h]) = self.dock.lyric_bridge {
-            // Centre the existing widget drop in the gap. Its ends are buried under the bar and caption.
-            let cx = x + w * 0.5 - (pill[0] + pill[2] * 0.5);
-            let edge = if self.dock.top() { y } else { y + h };
-            let gap = (edge - (pill[1] + pill[3] * 0.5)).abs() - pill[3] * 0.5;
-            let cy = (pill[3] + gap) * 0.5 * if self.dock.top() { 1.0 } else { -1.0 };
-            glass.look.blob = [cx, cy, gap * 0.5 + 6.0, 20.0];
-            let extra = (gap - glass.look.reach).max(0.0);
-            glass.look.reach += extra;
-            glass.viewport[1] -= extra * s;
-            glass.viewport[3] += 2.0 * extra * s;
-        }
         let cards: Vec<GlassDraw> = match self.origin.filter(|_| shown > 0.0 && self.live()) {
             Some(o) => {
                 let look = self.card_look();
@@ -1208,10 +1104,6 @@ impl Bar {
         self.wake_at = frame.wake.map(|w| now + Duration::from_secs_f32(w));
         if settling {
             let next = now + Duration::from_millis(60);
-            self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
-        }
-        if drifting {
-            let next = self.cover_at + COVER_STEP;
             self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
         }
         if changed && (genie || self.dirty) {
@@ -1303,9 +1195,6 @@ struct App {
     boosted: std::collections::HashSet<u32>,
     boosted_at: Option<Instant>,
     mods: ModifiersState,
-    /// The LiveIsland, made on the first track; when it wants its next frame.
-    island: Option<island::Island>,
-    island_wake: Option<Instant>,
     /// The toast overlay; when its next timer runs out.
     toasts: toast::Toasts,
     toast_due: Option<Instant>,
@@ -1339,14 +1228,7 @@ struct App {
     drag_hover: Option<(i64, Instant, bool)>,
     pinned: Vec<pinned::Pinned>,
     pinned_pending: Vec<pinned::Saved>,
-    /// The media widget pulled off the bar: it floats as the LiveIsland. None = no island at all.
-    island_item: Option<widgets::Item>,
     float_pending: Vec<floating::Saved>,
-    /// The cover whose palette tints the glass (`ambient:<hash>`), empty while none does.
-    ambient_key: String,
-    ambiance: ambiance::Ambiance,
-    /// Keep the outgoing colors briefly while the media session publishes the next cover.
-    ambient_cover_due: Option<Instant>,
     /// Each screen's own bar look (`bars_per_screen`), by monitor name (`kv.screen_settings`).
     screen_settings: std::collections::BTreeMap<String, Settings>,
     /// The PC woke from sleep: the bars are made again then, once the screens are back.
@@ -1375,8 +1257,6 @@ fn copy_look(to: &mut Settings, from: &Settings) {
     to.glass_tint = from.glass_tint.clone();
     to.glass_frost_level = from.glass_frost_level;
     to.clear_mode = from.clear_mode;
-    to.sound_wave = from.sound_wave;
-    to.music_bulge = from.music_bulge;
     to.glass_bulge = from.glass_bulge;
     to.icon_magnify = from.icon_magnify;
     to.icon_magnify_in_place = from.icon_magnify_in_place;
@@ -1598,15 +1478,11 @@ impl App {
         self.demand = needs;
     }
 
-    /// What is read whatever the docks show (island, pinned widgets, picker).
+    /// What is read whatever the docks show (pinned widgets, picker).
     fn extra_needs(&self, needs: &mut Vec<Need>) {
-        // The LiveIsland follows the media session whatever the dock shows; pinned widgets read what they read on the bar.
+        // Pinned widgets read what they read on the bar.
         // The wheel over app icons sets their volume: the mixer is always read.
         needs.push(Need::Mixer);
-        // The music bulge and the cover ambiance follow the player even with no music widget on the bar.
-        if self.island_item.is_some() || self.settings.sound_wave || self.settings.music_ambiance {
-            needs.push(Need::Media);
-        }
         needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
         if let Some(p) = &self.picker {
             needs.extend(p.needs());
@@ -1671,7 +1547,6 @@ impl App {
             Need::Telemetry => telemetry::start(self.sink.clone()),
             // The per-app mixer runs on the same worker: without it every app volume read failed (empty mixer).
             Need::Audio | Need::Mixer => audio::start(self.sink.clone()),
-            Need::Media => media_smtc::start(self.sink.clone()),
             Need::ScreenTime => screen_time::start(self.host.clone()),
             Need::Clipboard => {
                 if let Err(e) = clipboard::ensure_started(&self.host) {
@@ -1914,9 +1789,6 @@ impl App {
             peek: false,
             thumbs: Vec::new(),
             wake_at: None,
-            made: Instant::now(),
-            cover: None,
-            cover_at: Instant::now(),
             base,
             focused: false,
             focus_at: None,
@@ -2006,7 +1878,6 @@ impl App {
         self.icon_rects.clear();
         self.sync_icon_rects();
         self.sync_keys();
-        self.sync_media_monitor();
         self.bars_failed = 0;
         Ok(())
     }
@@ -2140,7 +2011,6 @@ impl App {
             bar.dock.widgets.data = d.clone();
             bar.redraw();
         }
-        self.apply_ambient();
     }
 
     /// A lone Win press toggles Lucent's Start menu (press 1 opens, 2 closes, 3 opens); a lone press never opens
@@ -2272,11 +2142,6 @@ impl App {
 
     fn sync_panels_excluded(&mut self) {
         let exclude = self.panels_excluded();
-        if let Some(is) = &self.island {
-            if is.panel.live.is_none() {
-                overlay::set_excluded(is.panel.hwnd, exclude);
-            }
-        }
         if let Some(p) = &self.picker {
             overlay::set_excluded(p.panel.hwnd, exclude);
         }
@@ -2345,7 +2210,6 @@ impl App {
         }
         win_key::set_enabled(None, false, false, false, false, false);
         self.switcher = None;
-        self.island = None;
         self.pinned.clear();
         self.toasts = toast::Toasts::default();
         self.picker = None;
@@ -2375,10 +2239,6 @@ impl App {
         if self.preview_actions.send(req).is_ok() {
             bar.preview_pending = true;
             bar.preview_checked = Some((target.clone(), Instant::now()));
-            // The first visible preview can be the only consumer of session events.
-            if self.started.insert(Need::Media) {
-                self.start_service(Need::Media);
-            }
         }
     }
 
@@ -2554,10 +2414,6 @@ impl App {
                 }
                 // The title-bar genie is refused behind a fullscreen app.
                 set_overlays_hidden(self.bars.iter().any(|b| b.full));
-                if let Some(is) = &mut self.island {
-                    // Shown over every app, fullscreen apps and games included (user's choice, 2026-12-13).
-                    is.sync_visible();
-                }
                 // Silent over a fullscreen app (the WebView's overlay was too).
                 if i == 0 && full {
                     self.toasts.dismiss_all();
@@ -2677,7 +2533,6 @@ impl App {
                 }
                 if moved {
                     self.sync_watch();
-                self.sync_media_monitor();
                     self.sync_bands();
                     self.icon_rects.clear();
                     self.sync_icon_rects();
@@ -2737,29 +2592,6 @@ impl App {
         }
     }
 
-    /// A media event for the LiveIsland, made the first time a track shows up.
-    fn island_data(&mut self, event_loop: &ActiveEventLoop, topic: &str, v: serde_json::Value) {
-        let has_track = v.get("available").and_then(serde_json::Value::as_bool) == Some(true) && v.get("title").and_then(serde_json::Value::as_str).is_some_and(|t| !t.is_empty());
-        if self.island.is_none() && has_track && self.island_item.is_some() {
-            // The first media state can come before the docks exist: placed from the primary monitor, not a dock.
-            let Some(monitor) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) else { return };
-            let Some((work, _)) = overlay::areas(hmonitor(&monitor)) else { return };
-            let pos = island::saved_pos(self.host.db().kv_get(island::KV_POS).as_deref()).unwrap_or_else(|| island::default_pos(work, monitor.scale_factor()));
-            let exclude = self.panels_excluded();
-            match island::Island::new(event_loop, &mut self.gpus, self.lang, pos, exclude) {
-                Ok(is) => {
-                    // Shown over every app; behind a game or fullscreen app in front (overlay::start_float_keeper).
-                    self.island = Some(is);
-                    self.apply_ambient();
-                }
-                Err(e) => eprintln!("lucent-obsidian: live island: {e}"),
-            }
-        }
-        if let Some(is) = &mut self.island {
-            is.apply(topic, v);
-        }
-    }
-
     /// Panels hide from screen capture only while live glass captures the desktop (it must not refract them).
     fn panels_excluded(&self) -> bool {
         self.body == Body::Live && !self.snapshot()
@@ -2780,54 +2612,6 @@ impl App {
         self.watch.set_docks(docks, rules);
     }
 
-    fn island_event(&mut self, event: WindowEvent) {
-        let Some(is) = self.island.as_mut() else { return };
-        if !matches!(event, WindowEvent::RedrawRequested) {
-            if is.window_event(&event) {
-                // Right-click: the media widget goes back on the dock.
-                self.island = None;
-                let _ = self.host.db().kv_set(KV_ISLAND, "");
-                if let Some(item) = self.island_item.take() {
-                    self.dock_widget_back(item);
-                }
-            }
-            if matches!(event, WindowEvent::Moved(_)) {
-                self.update_lures();
-            }
-            return;
-        }
-        let Some(bar) = self.bars.first() else { return };
-        // Like the floating widgets: live liquid glass only on a liquid-glass theme, else the blurred cover.
-        // The player stays opaque (blurred cover, Liner band tucked under it): no live glass.
-        let live = false;
-        is.panel.set_live(live.then(|| island::LABEL.to_string()));
-        is.panel.opacity = if is.panel.ambient.is_some() && !live { 0.0 } else { 1.0 };
-        // The mixer the bar already read (the poller sends only changes).
-        let mixer = bar.dock.widgets.data.get("mixer").clone();
-        if !mixer.is_null() {
-            is.data.apply("mixer", mixer);
-        }
-        let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
-        let frame = is.draw(&style);
-        for a in frame.acts {
-            self.runner.send(a);
-        }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => is.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
-        if frame.moving {
-            is.panel.redraw();
-        }
-        self.island_wake = frame.wake.map(|w| Instant::now() + Duration::from_secs_f32(w));
-    }
-
 /// The widget picker, centred on the main dock's monitor; a second « Add Widgets… » brings it back to the front.
     fn open_picker(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(p) = &self.picker {
@@ -2846,128 +2630,21 @@ impl App {
         }
     }
 
-    fn dock_ambiance_enabled(&self, media: &serde_json::Value) -> bool {
-        self.settings.music_ambiance && matches!(widgets::data::text(media, "status"), "Playing" | "Changing")
-    }
-
-    /// Which dock (`0..bars.len()`) should animate `soundWave` and `musicAmbiance` for `source_app`:
-    /// visible window's monitor first, else minimized window's monitor, else secondary monitor (for background players).
-    fn media_target_bar(&self, source_app: &str) -> Option<usize> {
-        if !self.settings.per_monitor_media || self.bars.len() <= 1 || source_app.is_empty() {
-            return None;
-        }
-        let rects: Vec<RECT> = self.bars.iter().map(|b| b.monitor_rect).collect();
-        pick_media_bar(source_app, &self.apps, &rects, |hwnd| monitor_rect_of(HWND(hwnd as *mut _)))
-    }
-
-    fn sync_media_monitor(&mut self) {
-        let source = self.bars.first().map(|b| widgets::data::text(b.dock.widgets.data.get("media:state"), "sourceApp").to_string()).unwrap_or_default();
-        let target = self.media_target_bar(&source);
-        let mut changed = false;
-        for (i, bar) in self.bars.iter_mut().enumerate() {
-            let active = target.is_none_or(|t| t == i);
-            if bar.dock.media_active != active {
-                bar.dock.media_active = active;
-                bar.redraw();
-                changed = true;
-            }
-        }
-        if changed {
-            self.apply_ambient();
-        }
-    }
-
-    /// Ask for the new cover and keep the old colors until the next decode.
-    fn sync_ambient(&mut self) {
-        let Some(bar) = self.bars.first() else { return };
-        let m = bar.dock.widgets.data.get("media:state");
-        let thumb = widgets::data::text(m, "thumbnail");
-        let dock_wanted = self.dock_ambiance_enabled(m);
-        // The floating player always wants it (its glass takes the cover's colours), playing or paused.
-        if !(dock_wanted || self.island.is_some()) {
-            self.ambient_key.clear();
-            self.ambient_cover_due = None;
-            self.ambiance = Default::default();
-            self.apply_ambient();
-            return;
-        }
-        if thumb.is_empty() {
-            self.ambient_key.clear();
-            if self.ambiance.current.is_some() {
-                self.ambient_cover_due.get_or_insert(Instant::now() + Duration::from_secs(2));
-            }
-        } else {
-            self.ambient_cover_due = None;
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            thumb.hash(&mut h);
-            let key = format!("ambient:{:x}", h.finish());
-            if key != self.ambient_key {
-                self.ambient_key = key.clone();
-                let _ = self.pictures.send((key, thumb.to_string()));
-            }
-        }
-        if (dock_wanted && self.ambiance.current.is_some()) != bar.dock.ambient.is_some() {
-            self.apply_ambient();
-        }
-    }
-
-    fn apply_ambient(&mut self) {
-        let cover = self.ambiance.current.as_ref();
-        // The docks only while « Ambiance Musique » plays; the island whenever there is a cover.
-        let enabled = self.bars.first().is_some_and(|b| self.dock_ambiance_enabled(b.dock.widgets.data.get("media:state")));
-        let dock_cover = cover.filter(|_| enabled);
-        let mut dock_changed = false;
-        for bar in &mut self.bars {
-            let bar_cover = dock_cover.filter(|_| bar.dock.media_active);
-            let bar_pal = bar_cover.map(|cover| cover.palette);
-            if bar_cover.is_none() && bar.dock.ambient.is_none() {
-                continue;
-            }
-            bar.dock.ambient = bar_pal;
-            bar.cover = bar_cover.map(|cover| cover.backdrop.clone());
-            if !bar.live() && (bar.dock.has_music_backdrop() || bar_cover.is_none()) {
-                bar.upload_flat();
-            }
-            bar.dock.widgets.data.apply("ambient:palette", serde_json::json!(bar_pal));
-            bar.force();
-            dock_changed = true;
-        }
-        if let Some(is) = &mut self.island {
-            is.apply("ambient:palette", serde_json::json!(cover.map(|cover| cover.palette)));
-        }
-        if dock_changed {
-            for p in &self.pinned {
-                p.panel.redraw();
-            }
-        }
-    }
-
     /// A widget dropped off the bar at `at` (CSS px in dock `i`): it leaves the layout and floats there.
     fn float_widget(&mut self, event_loop: &ActiveEventLoop, i: usize, item: widgets::Item, at: (f32, f32)) {
         let Some(bar) = self.bars.get(i) else { return };
         let r = bar.to_screen([at.0, at.1, 0.0, 0.0]);
         let pos = (r[0] as i32, r[1] as i32);
-        // Let go in the top centre of a screen: it hangs as the dynamic notch (the media player too).
+        // Let go in the top centre of a screen: it hangs as the dynamic notch.
         let zone = pinned::in_notch_zone(pos, pinned::monitor_at(pos), bar.scale);
         let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| it.instance != item.instance).collect();
         self.apply_layout(&items);
-        if item.widget == "media" && !zone {
-            let db = self.host.db();
-            let _ = db.kv_set(KV_ISLAND, &widgets::layout_json(std::slice::from_ref(&item)));
-            let _ = db.kv_set(island::KV_POS, &serde_json::json!({ "x": pos.0, "y": pos.1 }).to_string());
-            self.island_item = Some(item);
-            self.island = None;
-            let state = self.bars.first().map(|b| b.dock.widgets.data.get("media:state").clone()).unwrap_or_default();
-            self.island_data(event_loop, "media:state", state);
-        } else {
-            let n = self.pinned.len();
-            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new(), locked: false });
-            if zone && self.pinned.len() > n {
-                self.hang_notch(event_loop, n);
-            }
-            self.save_pinned();
+        let n = self.pinned.len();
+        self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new(), locked: false });
+        if zone && self.pinned.len() > n {
+            self.hang_notch(event_loop, n);
         }
+        self.save_pinned();
         self.sync_demand();
     }
 
@@ -2992,7 +2669,7 @@ impl App {
         for bar in &mut self.bars {
             let s = bar.scale as f32;
             let (l, t) = (bar.window_rect.left as f32, bar.window_rect.top as f32);
-            let lure = self.pinned.iter().map(|p| &p.panel).chain(self.island.as_ref().map(|is| &is.panel)).map(|p| {
+            let lure = self.pinned.iter().map(|p| &p.panel).map(|p| {
                 let ps = p.scale as f32;
                 [(p.pos.0 as f32 - l) / s, (p.pos.1 as f32 - t) / s, p.card.0 * ps / s, p.card.1 * ps / s]
             }).find(|r| {
@@ -3062,7 +2739,7 @@ impl App {
             use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
             let mon = overlay::areas(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }).map(|(_, m)| m);
             let pos = mon.map_or((0, 0), |m| ((m.left + m.right) / 2, m.top));
-            let item = widgets::Item { instance: pinned::NOTCH_MEDIA.into(), widget: "media".into(), span: widgets::Span::Two };
+            let item = pinned::notch_clock();
             self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: true, desk: false, pages: vec![pinned::hub()], locked: false });
         } else if !self.settings.dynamic_notch {
             while let Some(k) = self.pinned.iter().position(|p| p.notch) {
@@ -3152,15 +2829,12 @@ impl App {
         if notch && self.pinned[k].locked != self.settings.notch_locked {
             self.pinned[k].set_locked(self.settings.notch_locked);
         }
-        let theme = bar.dock.music_theme().unwrap_or_else(|| bar.dock.theme.clone());
+        let theme = bar.dock.theme.clone();
         let live = matches!(bar.dock.theme.id.as_str(), "liquid-glass" | "matte-glass");
         let pin = &mut self.pinned[k];
-        pin.cover = if notch { None } else { bar.dock.backdrop_thumb() };
-        pin.panel.ambient = bar.dock.ambient;
-        // The music widget stays opaque off the bar, no glass behind it (the notch is the bar's glass).
         // Over a game, no capture of the screen behind it unless asked for: it costs the game frames.
         let in_game = notch && self.notch_over && self.settings.notch_game_glass;
-        let live = live && (notch || pin.item.widget != "media") && (self.gaming.is_none() || in_game);
+        let live = live && (self.gaming.is_none() || in_game);
         pin.panel.set_live(live.then(|| format!("pinned-{}", pin.item.instance)));
         let style = panel::Style { settings: &self.settings, theme: &theme, size: &bar.dock.size, lang: self.lang };
         let frame = self.pinned[k].draw(&style, &bar.dock.widgets.data);
@@ -3605,9 +3279,6 @@ impl App {
         if new.launch_at_login != old.launch_at_login {
             set_autostart(new.launch_at_login);
         }
-        if new.music_ambiance != old.music_ambiance {
-            self.sync_ambient();
-        }
         // Imported panels must be open before sync_notch can write their list.
         if new.dynamic_notch != old.dynamic_notch && self.pinned_pending.is_empty() {
             self.sync_notch(event_loop);
@@ -3638,9 +3309,6 @@ impl App {
             lucent_render::set_font(&new.font);
             for bar in &mut self.bars {
                 bar.renderer.set_locale(lang.code());
-            }
-            if let Some(is) = &mut self.island {
-                is.panel.set_locale(lang);
             }
             // The picker's names and search are in the old language: it opens again in the new one.
             self.picker = None;
@@ -3769,9 +3437,6 @@ impl App {
                     bar.sync_hit(i, &self.watch);
                 }
             }
-            if new.per_monitor_media != old.per_monitor_media {
-                self.sync_media_monitor();
-            }
             self.sync_bands();
         }
         if new.admin_keys != old.admin_keys {
@@ -3825,9 +3490,6 @@ impl App {
         // repaint: a theme change, by hand or the day / night switch, left them in the old colours until then.
         for p in &self.pinned {
             p.panel.redraw();
-        }
-        if let Some(is) = &self.island {
-            is.panel.redraw();
         }
         for f in &self.floaters {
             f.panel.redraw();
@@ -4122,12 +3784,6 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     return;
                 }
-                if label == island::LABEL {
-                    if let Some(is) = &mut self.island {
-                        is.panel.on_frame();
-                    }
-                    return;
-                }
                 let Some(i) = self.bars.iter().position(|b| b.label == label) else { return };
                 self.bars[i].on_frame();
             }
@@ -4185,7 +3841,6 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Apps(list, attention) => {
                 self.apps = list;
-                self.sync_media_monitor();
                 if dock::tray_pins::enabled(&self.settings.app_order) {
                     self.sync_tray_entries();
                 }
@@ -4240,18 +3895,6 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Picture(key, pic) => {
                 self.requested.remove(&key);
                 if let Some((mips, uv)) = pic {
-                    if key.starts_with("island-") {
-                        if let Some(is) = &mut self.island {
-                            is.panel.set_picture(&key, &mips, uv);
-                            is.panel.redraw();
-                        }
-                        // The media card's large player (the notch's) shows the same cover.
-                        for p in self.pinned.iter_mut().filter(|p| p.item.widget == "media" || p.notch) {
-                            p.panel.set_picture(&key, &mips, uv);
-                            p.panel.redraw();
-                        }
-                        return;
-                    }
                     for bar in self.bars.iter_mut().filter(|b| b.dock.pictures.layers.wants(&key)) {
                         let layer = bar.dock.pictures.assign(&key, uv);
                         bar.renderer.set_picture(layer, &mips);
@@ -4316,7 +3959,6 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     // The Start menu's switches (`Act::Flag`).
                     s.clear_mode = w.clear_mode;
-                    s.music_ambiance = w.music_ambiance;
                     s.glass_bulge = w.glass_bulge;
                     s.capture_visible = w.capture_visible;
                     // Search answers (`Act::Tweak`): dock settings said in words.
@@ -4327,8 +3969,6 @@ impl ApplicationHandler<UserEvent> for App {
                     s.glass_frost_level = w.glass_frost_level;
                     s.glass_refraction = w.glass_refraction;
                     s.auto_hide_dock = w.auto_hide_dock;
-                    s.sound_wave = w.sound_wave;
-                    s.show_lyrics = w.show_lyrics;
                     s.app_icons = w.app_icons;
                     s.game_mode = w.game_mode;
                     s.tray_pinned = w.tray_pinned;
@@ -4412,12 +4052,9 @@ impl ApplicationHandler<UserEvent> for App {
                         apps_enum::load_pins(db);
                         // Drop the old panels and their delayed drag saves before any
                         // settings callback gets a chance to persist the old list.
-                        let (panels, island) = detached_widgets(db);
+                        let panels = detached_widgets(db);
                         self.pinned.clear();
                         self.pinned_pending = panels;
-                        self.island = None;
-                        self.island_wake = None;
-                        self.island_item = island;
                         self.edit_bar = 0;
                         self.layout = shared_layout;
                         self.apply_settings(event_loop, new_settings, false);
@@ -4434,8 +4071,6 @@ impl ApplicationHandler<UserEvent> for App {
                                 self.sync_notch(event_loop);
                             }
                         }
-                        let media = self.bars.first().map(|b| b.dock.widgets.data.get("media:state").clone()).unwrap_or_default();
-                        self.island_data(event_loop, "media:state", media);
                         self.update_lures();
                         self.sync_demand();
                         for k in lucent_core::storage::profiles::NOTE_KEYS {
@@ -4489,40 +4124,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.open_floater(event_loop, &floating::Saved { name: name.into(), pos, h: 240.0 });
                 self.save_floaters();
             }
-            UserEvent::Ambient(key, cover) => {
-                if key == self.ambient_key && self.ambiance.retarget(cover, Instant::now(), motion::reduced()) {
-                    self.apply_ambient();
-                }
-            }
-            UserEvent::Data(topic, _) if topic == "media:controls" => {
-                for i in 0..self.bars.len() {
-                    if self.bars[i].dock.preview_target().is_some() {
-                        self.bars[i].preview_checked = None;
-                        self.sync_preview_actions(i);
-                    }
-                }
-            }
             UserEvent::Data(topic, v) => {
-                if topic == "lyrics" {
-                    if let Some(is) = &mut self.island {
-                        is.apply(&topic, v.clone());
-                    }
-                    // The widest media tile on the bar shows them too.
-                    for bar in &mut self.bars {
-                        if bar.dock.widgets.data.apply(&topic, v.clone()) {
-                            bar.redraw();
-                        }
-                    }
-                    // The notch shows the sung line too.
-                    for p in self.pinned.iter().filter(|p| p.notch) {
-                        p.panel.redraw();
-                    }
-                    return;
-                }
-                // The mixer too: the wheel over the floating player sets the playing app's volume.
-                if topic == "media:state" || topic == "mixer" {
-                    self.island_data(event_loop, &topic, v.clone());
-                }
                 self.automate(event_loop, &topic, &v);
                 let mut changed = false;
                 for bar in &mut self.bars {
@@ -4554,10 +4156,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if let Some(p) = self.settings_panel.as_ref().filter(|_| changed) {
                     p.panel.redraw();
-                }
-                if topic == "media:state" {
-                    self.sync_media_monitor();
-                    self.sync_ambient();
                 }
             }
             UserEvent::WinKey(press) => self.on_win_key(press),
@@ -4630,9 +4228,6 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self.island.as_ref().is_some_and(|is| is.panel.window.id() == id) {
-            return self.island_event(event);
-        }
         if self.toasts.owns(id) {
             return self.toast_event(id, event);
         }
@@ -4861,13 +4456,6 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        if self.ambient_cover_due.is_some_and(|due| now >= due) {
-            self.ambient_cover_due = None;
-            self.ambiance = Default::default();
-            self.apply_ambient();
-        } else if self.ambiance.tick(now) {
-            self.apply_ambient();
-        }
         for f in &mut self.floaters {
             f.tick(now);
         }
@@ -4957,42 +4545,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
         }
-        if self.island_wake.is_some_and(|w| now >= w) {
-            self.island_wake = None;
-            if let Some(is) = &self.island {
-                is.panel.redraw();
-            }
-        }
-        // Still carried (Windows move loop): dock it the moment the button is let go.
-        if key_down(VK_LBUTTON.0) {
-            if let Some(is) = self.island.as_mut().filter(|is| is.save_at.is_some_and(|t| now >= t)) {
-                is.save_at = Some(now + Duration::from_millis(40));
-            }
-        }
-        if self.island.as_ref().is_some_and(|is| is.save_at.is_some_and(|t| now >= t) && self.over_dock(&is.panel)) {
-            self.island = None;
-            let _ = self.host.db().kv_set(KV_ISLAND, "");
-            if let Some(item) = self.island_item.take() {
-                self.dock_widget_back(item);
-            }
-        }
-        if let Some(pos) = self.island.as_ref().filter(|is| is.save_at.is_some_and(|t| now >= t) && in_notch_zone(&is.panel)).map(|is| is.panel.pos) {
-            self.island = None;
-            let _ = self.host.db().kv_set(KV_ISLAND, "");
-            if let Some(item) = self.island_item.take() {
-                let n = self.pinned.len();
-                self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new(), locked: false });
-                if self.pinned.len() > n {
-                    self.hang_notch(event_loop, n);
-                }
-            }
-        }
-        if let Some(is) = self.island.as_mut().filter(|is| is.save_at.is_some_and(|t| now >= t)) {
-            is.save_at = None;
-            if let Err(e) = self.host.db().kv_set(island::KV_POS, &is.pos_json()) {
-                eprintln!("lucent-obsidian: island position: {e}");
-            }
-        }
         if let Some(p) = self.picker.as_mut().filter(|p| p.wake.is_some_and(|w| now >= w)) {
             p.wake = None;
             p.panel.redraw();
@@ -5021,9 +4573,7 @@ impl ApplicationHandler<UserEvent> for App {
                 s.reveal();
             }
         }
-        let save = self.island.as_ref().and_then(|is| is.save_at);
-        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(save).chain(self.toast_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
-        let next = next.into_iter().chain(self.ambiance.due()).chain(self.ambient_cover_due).min();
+        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.toast_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
@@ -5197,11 +4747,8 @@ fn set_autostart(on: bool) {
 }
 
 /// Startup and portable imports restore the same window state.
-fn detached_widgets(db: &Db) -> (Vec<pinned::Saved>, Option<widgets::Item>) {
-    let db_pinned = db.kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default();
-    // Empty = closed (an unreadable layout would read as the default one, which has a media widget).
-    let db_island = db.kv_get(KV_ISLAND).filter(|j| !j.trim().is_empty()).and_then(|j| widgets::layout(Some(&j), &[]).into_iter().find(|it| it.widget == "media"));
-    (db_pinned, db_island)
+fn detached_widgets(db: &Db) -> Vec<pinned::Saved> {
+    db.kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default()
 }
 
 fn main() {
@@ -5343,7 +4890,7 @@ fn main() {
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
     // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
     lucent_core::storage::secrets::prune(host.db());
-    let (db_pinned, db_island) = detached_widgets(host.db());
+    let db_pinned = detached_widgets(host.db());
     let db_floats = host.db().kv_get("floating_pictures").map(|j| floating::parse(&j)).unwrap_or_default();
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
@@ -5400,9 +4947,6 @@ fn main() {
         boosted: Default::default(),
         boosted_at: None,
         mods: ModifiersState::default(),
-        island: None,
-        island_wake: None,
-        island_item: db_island,
         toasts: toast::Toasts::default(),
         toast_due: None,
         switcher: None,
@@ -5422,9 +4966,6 @@ fn main() {
         pinned: Vec::new(),
         pinned_pending: db_pinned,
         float_pending: db_floats,
-        ambient_key: String::new(),
-        ambiance: Default::default(),
-        ambient_cover_due: None,
     };
     match event_loop.run_app(&mut app) {
         Ok(()) => lucent_core::win32::exit_log("lucent-obsidian: run loop exit"),
@@ -5448,50 +4989,6 @@ fn main() {
         lucent_core::win32::exit_log(&format!("lucent-obsidian: stopped: {err}"));
         std::process::exit(1);
     }
-}
-
-/// Which bar owns the per-monitor media wave/ambiance for `source_app`: prefers the active visible window, then
-/// any visible window, then a minimized window, and falls back to the secondary monitor (`1`) for windowless
-/// background players.
-fn pick_media_bar(
-    source_app: &str,
-    apps: &[lucent_core::win32::apps_enum::AppEntry],
-    bars: &[RECT],
-    monitor_of: impl Fn(i64) -> Option<RECT>,
-) -> Option<usize> {
-    if bars.len() <= 1 || source_app.is_empty() {
-        return None;
-    }
-    let key = lucent_core::win32::meter::exe_key(source_app);
-    if !key.is_empty() {
-        let mut visible_bar = None;
-        let mut minimized_bar = None;
-        let matches = |app: &&lucent_core::win32::apps_enum::AppEntry| {
-            app.exe_path.as_deref().is_some_and(|p| lucent_core::win32::meter::same_app(&key, &lucent_core::win32::meter::exe_key(p)))
-                || lucent_core::win32::meter::same_app(&key, &lucent_core::win32::meter::exe_key(&app.id))
-        };
-        for app in apps.iter().filter(matches) {
-            for w in &app.windows {
-                let Some(mon) = monitor_of(w.hwnd) else { continue };
-                let Some(idx) = bars.iter().position(|&b| b == mon) else { continue };
-                if w.is_active && !w.is_minimized {
-                    return Some(idx);
-                }
-                if !w.is_minimized {
-                    visible_bar.get_or_insert(idx);
-                } else {
-                    minimized_bar.get_or_insert(idx);
-                }
-            }
-        }
-        if visible_bar.is_some() {
-            return visible_bar;
-        }
-        if minimized_bar.is_some() {
-            return minimized_bar;
-        }
-    }
-    Some(1)
 }
 
 #[cfg(test)]
@@ -5688,33 +5185,6 @@ mod tests {
         assert_eq!(bar_index_for_point(&[], (100, 100)), 0);
     }
 
-    #[test]
-    fn per_monitor_media_prefers_active_visible_window() {
-        use lucent_core::win32::apps_enum::{AppEntry, AppWindow};
-        let mon0 = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
-        let mon1 = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
-        let bars = [mon0, mon1];
-        let win = |hwnd, is_active, is_minimized| AppWindow { hwnd, title: String::new(), is_minimized, is_active };
-        let apps = vec![AppEntry {
-            id: r"C:\Program Files\Google\Chrome\Application\chrome.exe".into(),
-            name: "Chrome".into(),
-            exe_path: Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe".into()),
-            icon_key: String::new(),
-            pinned_path: None,
-            launch_path: None,
-            windows: vec![win(2, false, false), win(1, true, false)],
-            is_active: true,
-        }];
-        let mon_of = |hwnd: i64| match hwnd {
-            1 => Some(mon0),
-            2 => Some(mon1),
-            _ => None,
-        };
-        assert_eq!(pick_media_bar("chrome.exe", &apps, &bars, mon_of), Some(0));
-        assert_eq!(pick_media_bar("com.google.chrome", &apps, &bars, mon_of), Some(0));
-        assert_eq!(pick_media_bar("Spotify.exe", &apps, &bars, mon_of), Some(1));
-        assert_eq!(pick_media_bar("", &apps, &bars, mon_of), None);
-    }
 }
 
 /// Bar index whose monitor rect contains `pt` (`[left, right) × [top, bottom)`), or 0 (primary).

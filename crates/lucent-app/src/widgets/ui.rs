@@ -318,8 +318,6 @@ pub struct Ui<'a> {
     pub m: &'a mut dyn Measure,
     pub input: &'a mut Input,
     pub acts: &'a mut Vec<Act>,
-    /// Only dock tiles can place one line outside the bar.
-    pub dock_lyric: Option<&'a mut Option<(f32, String)>>,
     pub cx: &'a Cx<'a>,
     /// Fade of everything drawn (flyout in / out).
     pub alpha: f32,
@@ -331,8 +329,6 @@ pub struct Ui<'a> {
     /// The tile asked to open / close its flyout; the flyout asked to close.
     pub toggle_flyout: bool,
     pub close_flyout: bool,
-    /// The card already paints the cover behind (the notch's blurred cover): the media tile draws none of its own.
-    pub backdrop_cover: bool,
     /// A control is animating: draw again.
     pub moving: bool,
     /// Draw again after this long (s).
@@ -345,7 +341,7 @@ pub struct Ui<'a> {
 
 impl<'a> Ui<'a> {
     pub fn new(p: &'a mut Painter, m: &'a mut dyn Measure, input: &'a mut Input, acts: &'a mut Vec<Act>, cx: &'a Cx<'a>, alpha: f32) -> Ui<'a> {
-        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, dock_lyric: None, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, backdrop_cover: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new() }
+        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new() }
     }
 
     pub fn id(&self, n: u64) -> u64 {
@@ -601,15 +597,6 @@ impl<'a> Ui<'a> {
         true
     }
 
-    /// The glass music note standing in for a missing cover, centred in `art`.
-    pub fn music_note(&mut self, art: [f32; 4], color: Rgba) {
-        let s = art[2] * 0.7;
-        let (cx, cy) = (art[0] + art[2] / 2.0, art[1] + art[3] / 2.0);
-        if !self.loaded_mask("metric:music", [cx - s / 2.0, cy - s / 2.0, s, s], color) {
-            self.glyph(glyph::MUSIC, s * 0.7, cx, cy, color);
-        }
-    }
-
     /// A picture (`src`: a data URL or an image-frame file) in `r` with corner `radius`: `cover` crops it to fill
     /// the rect, else it is letterboxed inside. False until it is loaded (the caller draws a placeholder).
     pub fn picture(&mut self, key: &str, src: &str, r: [f32; 4], cover: bool, radius: f32) -> bool {
@@ -663,18 +650,6 @@ impl<'a> Ui<'a> {
         true
     }
 
-    /// A picture cropped to fill r, blurred lod mip levels down (Liner's cover backdrop).
-    pub fn picture_blurred(&mut self, key: &str, src: &str, r: [f32; 4], radius: f32, lod: f32) -> bool {
-        let Some((layer, b)) = self.cx.pictures.peek(key) else {
-            self.pictures.push((key.to_string(), src.to_string()));
-            return false;
-        };
-        self.pictures.push((key.to_string(), String::new()));
-        // The whole cover stretched over the rect (no crop): blurred, every colour of it reaches the edges.
-        self.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).radius(radius).picture(layer, b).blurred(lod));
-        true
-    }
-
     pub fn glyph(&mut self, g: char, size: f32, cx: f32, cy: f32, color: Rgba) {
         // « Mode Legacy »: the 2.x web bar's Lucide icon in place of the Segoe Fluent glyph (the glyph until it is loaded).
         if self.cx.settings.legacy_mode {
@@ -687,21 +662,6 @@ impl<'a> Ui<'a> {
         }
         let c = self.fade(color);
         self.p.glyph(self.m, g, size, cx, cy, c);
-    }
-
-    /// A karaoke line at (`x`, `cy`): the whole `text` dimmed, then its sung share (`fill`, 0..1, from the reading
-    /// start) over it in full `color`. Returns its width.
-    #[allow(clippy::too_many_arguments)]
-    pub fn karaoke(&mut self, text: &str, size: f32, weight: u16, x: f32, cy: f32, color: Rgba, fill: f32) -> f32 {
-        let w = self.measure(text, size, weight);
-        self.a11y_text(text, x, w, cy, size);
-        self.text(text, size, weight, x, cy, [color[0], color[1], color[2], color[3] * 0.38]);
-        if fill > 0.0 {
-            let fw = w * fill.min(1.0);
-            let from = if self.rtl() { x + w - fw } else { x };
-            self.clipped([from, cy - size * 1.5, fw, size * 3.0], |ui| ui.text(text, size, weight, x, cy, color));
-        }
-        w
     }
 
     pub fn clipped<T>(&mut self, r: [f32; 4], f: impl FnOnce(&mut Ui) -> T) -> T {
@@ -932,11 +892,6 @@ impl<'a> Ui<'a> {
         self.quad(Quad::new(kx - k / 2.0, cy - k / 2.0 + 1.0, k, k, [0.0, 0.0, 0.0, 0.3]).radius(k / 2.0).soft(3.0));
         self.quad(Quad::new(kx - k / 2.0, cy - k / 2.0, k, k, self.t().text).radius(k / 2.0));
         out.filter(|o| (o - value).abs() > 1e-4)
-    }
-
-    /// The media transport colour, with an accent override when « accent_controls » is on.
-    pub fn media_ink(&self, foreground: Rgba) -> Rgba {
-        if self.cx.settings.accent_controls { self.t().accent } else { foreground }
     }
 
     /// A round icon button (`lb-icon-btn`). True on a click.

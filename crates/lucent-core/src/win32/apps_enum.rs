@@ -1911,36 +1911,6 @@ fn activate_packaged(aumid: &str, args: &str) -> windows::core::Result<u32> {
 /// Restore + focus a visible top-level window whose process is `exe`. False when there is none, or
 /// when Windows refused to restore it (an elevated window): the caller then relaunches, and the
 /// app's own single-instance logic surfaces it.
-/// The media tile's « open the player ». SMTC names a desktop player by its bare exe (`Spotify.exe`), never a path, so
-/// the shell could not run it (« The system cannot find the file ») or started a second copy. Its own window by exe
-/// name, a packaged player by AUMID, else its running executable again (single-instance players show their window
-/// from the tray). A player that is not running is never started.
-pub fn show_player(source: &str) -> Result<(), String> {
-    use super::meter::{exe_key, same_app};
-    let source = source.to_string();
-    on_launch_thread(move || {
-        unsafe {
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
-        }
-        if source.contains('!') {
-            return activate_packaged(&source, "").map(drop).map_err(|e| e.to_string());
-        }
-        let key = exe_key(&source);
-        if key.is_empty() {
-            return Ok(());
-        }
-        if let Some(w) = enumerate_windows().into_iter().find(|w| w.app_id.is_none() && same_app(&key, &exe_key(&w.exe))) {
-            if surface_existing(&w.exe) {
-                return Ok(());
-            }
-        }
-        match super::tray_icons::processes().into_iter().find(|(_, path)| same_app(&key, &exe_key(path))) {
-            Some((_, path)) => shell_open(&path, None),
-            None => Ok(()),
-        }
-    })
-}
-
 fn surface_existing(exe: &str) -> bool {
     // Every folder window is explorer.exe: "open File Explorer" must not just focus one of them.
     if Path::new(exe).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) {
@@ -2064,6 +2034,20 @@ fn shell_exec(verb: &str, target: &str, args: Option<&str>, show: SHOW_WINDOW_CM
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| format!("ShellExecuteExW failed ({e})"))
+}
+
+
+/// An app path, AUMID or exe name -> lower-case exe name without `.exe`.
+pub fn exe_key(name: &str) -> String {
+    let base = name.rsplit('!').next().unwrap_or(name);
+    let base = base.rsplit(['\\', '/']).next().unwrap_or(base).to_lowercase();
+    base.strip_suffix(".exe").map(str::to_string).unwrap_or(base)
+}
+
+/// The SMTC source and a mixer exe are the same app: equal keys, or a reverse-domain AUMID ending in the exe's name
+/// (Liner reports « com.hkamori.liner », its session is « liner.exe »).
+pub fn same_app(source: &str, exe: &str) -> bool {
+    !exe.is_empty() && (source == exe || source.rsplit('.').next() == Some(exe))
 }
 
 #[cfg(test)]

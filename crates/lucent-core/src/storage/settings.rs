@@ -149,11 +149,6 @@ pub struct Settings {
     pub glass_frost_level: f64,
     /// « Mode Clear »: no bar background, every widget floats in its own capsule.
     pub clear_mode: bool,
-    /// The media transport icons in the accent colour instead of white.
-    pub accent_controls: bool,
-    /// « Onde sonore »: the playing app's level swells the glass bulge in the middle of the capsule (on by default).
-    pub sound_wave: bool,
-    pub lyrics_bass_light: bool,
     /// « Encoche dynamique »: a black notch at the top centre of the main screen (a widget dropped there joins it).
     pub dynamic_notch: bool,
     /// Live glass on the notch over a borderless game too (off: it costs frames, and NVIDIA's recorder stops).
@@ -175,21 +170,8 @@ pub struct Settings {
     pub game_mode: bool,
     /// « Changer l'icône… »: dock apps drawn with the user's own picture (app id -> `widget_media` file name).
     pub app_icons: std::collections::BTreeMap<String, String>,
-    /// Volume change per wheel notch (%), on the media widget, the player and the app icons (fast spins: twice).
+    /// Volume change per wheel notch (%) on the volume widget (fast spins: twice).
     pub volume_step: f64,
-    /// Height of the music bulge (1 = default, 0 = flat, 2 = twice as tall).
-    pub music_bulge: f64,
-    /// « Ambiance Musique »: soft glow tinted by the playing track's cover art.
-    pub music_ambiance: bool,
-    /// « Ambiance Musique » on a solid theme paints the cover itself behind the bar; off: the theme, tinted with the
-    /// cover's colours.
-    pub ambiance_cover: bool,
-    /// « Afficher les paroles »: the floating player shows the current line of the synced lyrics (LRCLIB). Off by
-    /// default: it sends the playing track to lrclib.net.
-    pub show_lyrics: bool,
-    /// Where the dock media tile shows its line. Floating players keep their own layout.
-    pub lyrics_placement: String,
-    pub lyrics_glass_bridge: bool,
     /// « Effet de bulle »: the capsule swells under the cursor (shader droplet + icon room).
     pub glass_bulge: bool,
     /// App icons grow and make room under the cursor (macOS magnification). Off: they stay put, the bubble remains.
@@ -251,16 +233,12 @@ pub struct Settings {
     pub adaptive_bar: bool,
     /// Keep the adaptive bar stretched while any visible, uncloaked maximized window exists on the monitor.
     pub adaptive_keep_stretched: bool,
-    /// Hide the in-bar media widget (width 0) while nothing is playing.
-    pub hide_idle_media: bool,
     /// Windows key and Start button open the Search widget instead of the Start menu when Search is on the bar.
     pub win_key_opens_search: bool,
     /// Dynamically resize the Search widget left of the divider (40..260 px) so both sides stay balanced.
     pub auto_balance_search: bool,
     /// Keep the adaptive bar stretched when snapped split-screen windows fill the monitor.
     pub adaptive_split_stretch: bool,
-    /// Only show sound wave and music ambiance on the monitor hosting the media app window.
-    pub per_monitor_media: bool,
     /// Auto-hide motion: "slide" | "fade" | "scale" (« Moderne »: sinks while it shrinks and fades).
     pub auto_hide_style: String,
     /// « Contour » (every theme): the bar border, its inner lip, the tile rings and the glass rim. Off = no line at all.
@@ -354,9 +332,6 @@ impl Default for Settings {
             language: "fr".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
-            accent_controls: false,
-            sound_wave: true,
-            lyrics_bass_light: false,
             dynamic_notch: false,
             notch_game_glass: false,
             notch_locked: false,
@@ -367,12 +342,6 @@ impl Default for Settings {
             quick_toggles: ["wifi", "bluetooth", "hotspot", "focus"].map(String::from).to_vec(),
             widget_options: std::collections::BTreeMap::new(),
             volume_step: 2.0,
-            music_bulge: 1.0,
-            music_ambiance: false,
-            ambiance_cover: true,
-            show_lyrics: false,
-            lyrics_placement: "dock".into(),
-            lyrics_glass_bridge: false,
             glass_bulge: true,
             icon_magnify: true,
             icon_magnify_in_place: false,
@@ -402,11 +371,9 @@ impl Default for Settings {
             full_width: false,
             adaptive_bar: false,
             adaptive_keep_stretched: false,
-            hide_idle_media: false,
             win_key_opens_search: false,
             auto_balance_search: false,
             adaptive_split_stretch: false,
-            per_monitor_media: false,
             auto_hide_style: "slide".into(),
             bar_outline: true,
             time_format: "auto".into(),
@@ -585,9 +552,6 @@ impl Settings {
         }
         if !matches!(settings.auto_theme.as_str(), "windows" | "sun") {
             settings.auto_theme = "off".into();
-        }
-        if settings.lyrics_placement != "outside" {
-            settings.lyrics_placement = "dock".into();
         }
         if !matches!(settings.position.as_str(), "top" | "left" | "right") {
             settings.position = "bottom".into();

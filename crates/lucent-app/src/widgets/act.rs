@@ -39,7 +39,6 @@ pub enum Act {
     AppVolume(u32, u32),
     AppMute(u32, bool),
     Media(MediaCommand),
-    Seek(i64),
     Brightness(String, u32),
     /// Every display: a level, or (true) a step up or down.
     BrightnessAll(i32, bool),
@@ -92,8 +91,6 @@ pub enum Act {
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
     DarkMode(bool),
-    /// The media tile's corner button: the playing app's window (its SMTC source id).
-    ShowPlayer(String),
     /// The launcher: an app of the index added (path, name), Windows' Open dialog for a program or shortcut (owner,
     /// title), an added app taken out.
     GameAdd(String, String),
@@ -111,8 +108,6 @@ pub enum Act {
     AppIconReset(String),
     /// Put one more widget of this kind at the end of the dock (main.rs, topic `widget:add`).
     AddWidget(&'static str),
-    /// Synced lyrics of a track (artist, title, album, duration in ms, sourceApp): answers `lyrics` with `{ key, lines }`.
-    Lyrics(String, String, String, i64, String),
     /// Todos of one list (the widget instance); every change answers with `todos:<list>`.
     LoadTodos(String),
     TodoAdd(String, String),
@@ -144,14 +139,12 @@ pub enum Act {
     Poke(Need),
     /// « Focus » (Lucent's own do-not-disturb), saved to the settings.
     Dnd(bool),
-    /// A Start menu switch: `clear`, `ambiance`, `bulge` or `capture`.
+    /// A Start menu switch: `clear`, `bulge` or `capture`.
     Flag(&'static str, bool),
     /// Join a Wi-Fi network with its saved profile (or an open one).
     WifiConnect(String),
     /// Leave the connected Wi-Fi network.
     WifiDisconnect,
-    /// Bring Liner forward, or start it.
-    OpenLiner,
     /// Read a note; answered as the topic `note:<id>` (a string).
     LoadNote(String),
     /// Every indexed app, A to Z (`apps:all`, the Start menu list).
@@ -231,7 +224,7 @@ fn poll_of(need: Need) -> Option<(&'static str, Option<Duration>)> {
         Need::Clipboard => ("clipboard:changed", None),
         // Local maths from the weather location, which Settings can change.
         Need::Sun => ("sun", Some(s(15 * 60))),
-        Need::Telemetry | Need::Media | Need::Providers | Need::AppIndex => return None,
+        Need::Telemetry | Need::Providers | Need::AppIndex => return None,
     })
 }
 
@@ -378,7 +371,7 @@ impl Runner {
             while let Ok(mut act) = rx.recv() {
                 // Latest intent wins: a drag queues many.
                 while let Ok(next) = rx.try_recv() {
-                    let same = matches!((&act, &next), (Act::Volume(_), Act::Volume(_)) | (Act::Seek(_), Act::Seek(_)))
+                    let same = matches!((&act, &next), (Act::Volume(_), Act::Volume(_)))
                         || matches!((&act, &next), (Act::Brightness(a, _), Act::Brightness(b, _)) if a == b)
                         || matches!((&act, &next), (Act::AppVolume(a, _), Act::AppVolume(b, _)) if a == b);
                     if !same {
@@ -404,14 +397,6 @@ pub fn uninstall(target: String, name: String) {
 
 fn slow(name: &str, f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(format!("lucent-act-{name}")).spawn(f);
-}
-
-/// Lyrics already fetched this session, by `lyrics_key` (an empty list = LRCLIB has none).
-static LYRICS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
-
-/// The track a `lyrics` answer belongs to.
-pub fn lyrics_key(artist: &str, title: &str) -> String {
-    format!("{}\u{1f}{}", artist.to_lowercase(), title.to_lowercase())
 }
 
 /// « Jeux »: Lucent's own entry among the apps (Start menu, search, folders), which opens the launcher. It is also the
@@ -578,7 +563,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             Err(e) => report("app mute", Err(e)),
         },
         Act::Media(c) => report("media", media_smtc::send(c)),
-        Act::Seek(ms) => report("seek", media_smtc::seek(ms)),
         Act::Brightness(id, p) => {
             report("brightness", brightness::set(&id, p).map(drop));
             poller.now(Need::Brightness);
@@ -599,37 +583,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::DeskWidget(id) => emit("desk:toggle", Value::String(id)),
         Act::ClipDelete(id) => emit("clipboard:changed", value(&clipboard::delete(id))),
         Act::ClipClear => emit("clipboard:changed", value(&clipboard::clear())),
-        Act::Lyrics(artist, title, album, dur_ms, source) => {
-            let key = lyrics_key(&artist, &title);
-            if let Some(lines) = LYRICS.lock().ok().and_then(|c| c.get(&key).cloned()) {
-                emit("lyrics", serde_json::json!({ "key": key, "lines": lines }));
-                return;
-            }
-            let host = host.clone();
-            rt.spawn(async move {
-                let lines = match lucent_core::providers::lyrics::fetch_for(&source, &artist, &title, &album, dur_ms).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        // Offline or LRCLIB down: no line, retried on the next track.
-                        eprintln!("lucent-obsidian: lyrics: {e}");
-                        return;
-                    }
-                };
-                let is_spotifast = lucent_core::providers::spotifast::is_spotifast_aumid(&source);
-                let cacheable = !lines.is_empty() || !is_spotifast;
-                let lines = value(&lines);
-                if cacheable {
-                    if let Ok(mut c) = LYRICS.lock() {
-                        // A small cache: the same tracks come back, the rest is cheap to ask again.
-                        if c.len() >= 64 {
-                            c.clear();
-                        }
-                        c.insert(key.clone(), lines.clone());
-                    }
-                }
-                host.emit("lyrics", serde_json::json!({ "key": key, "lines": lines }));
-            });
-        }
         Act::CopyText(t) => report("copy", clipboard::copy_text(&t)),
         Act::Tweak(t) => {
             use super::answer::Tweak;
@@ -642,10 +595,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 Tweak::Refraction(v) => s.glass_refraction = v,
                 Tweak::Flag(id, on) => match id {
                     "autohide" => s.auto_hide_dock = on,
-                    "wave" => s.sound_wave = on,
-                    "lyrics" => s.show_lyrics = on,
                     "bulge" => s.glass_bulge = on,
-                    "ambiance" => s.music_ambiance = on,
                     "game" => s.game_mode = on,
                     _ => {}
                 },
@@ -747,7 +697,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             emit(&format!("note:{id}"), Value::String(text));
         }
         Act::LoadNote(id) => emit(&format!("note:{id}"), Value::String(host.db().get_note(&id))),
-        Act::OpenLiner => slow("liner", || report("liner", lucent_core::win32::liner::focus_or_launch().map(drop))),
         Act::Poke(n) => poller.now(n),
         Act::Refresh(id) => refresh(host, rt, &id),
         Act::Setup(id) => emit("open:setup", Value::String(id)),
@@ -894,7 +843,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 report("launch game", open_game(&target, &args));
             })
         }
-        Act::ShowPlayer(source) => slow("player", move || report("show player", apps_enum::show_player(&source))),
         Act::DarkMode(on) => slow("dark mode", move || report("dark mode", lucent_core::win32::color_mode::set_dark(on))),
         Act::AppIconReset(id) => {
             edit_settings(host, |s| {
@@ -933,7 +881,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Dnd(on) => edit_settings(host, |s| s.do_not_disturb = on),
         Act::Flag(name, on) => edit_settings(host, |s| match name {
             "clear" => s.clear_mode = on,
-            "ambiance" => s.music_ambiance = on,
             "bulge" => s.glass_bulge = on,
             "capture" => s.capture_visible = on,
             _ => {}

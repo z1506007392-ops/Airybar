@@ -151,13 +151,11 @@ impl Kind {
 }
 
 /// The tile icons cut from the user's render (`scripts/gen_metric_icons.py`), white masks.
-const METRIC_ICONS: [(&str, &[u8]); 5] = [
+const METRIC_ICONS: [(&str, &[u8]); 4] = [
     ("metric:cpu", include_bytes!("../../assets/metrics/cpu.png")),
     ("metric:gpu", include_bytes!("../../assets/metrics/gpu.png")),
     ("metric:ram", include_bytes!("../../assets/metrics/ram.png")),
     ("metric:network", include_bytes!("../../assets/metrics/network.png")),
-    // The media tiles' glass note (`scripts/gen_music_icon.py`).
-    ("metric:music", include_bytes!("../../assets/metrics/music.png")),
 ];
 
 pub fn metric_png(key: &str) -> Option<&'static [u8]> {

@@ -332,43 +332,6 @@ pub fn load_media(bytes: &[u8], max_h: u32) -> Option<Media> {
     Some(Media { w, h, frames: frames.into_iter().filter(|(f, _)| f.dimensions() == (w, h)).map(|(f, d)| (f.into_raw(), d)).collect() })
 }
 
-/// « Ambiance Musique »: three colours of a cover, most present first (linear 0..1 sRGB). Pixels are binned by hue
-/// (12 bins) weighted by saturation x value, so a vivid accent beats a large grey area; a grey cover gives its mean.
-pub fn cover_palette(image: &image::DynamicImage) -> Option<[[f32; 3]; 3]> {
-    let img = image.thumbnail(32, 32).to_rgb8();
-    let mut bins = [([0.0f32; 3], 0.0f32); 12];
-    let (mut mean, mut n) = ([0.0f32; 3], 0.0f32);
-    for px in img.pixels() {
-        let [r, g, b] = px.0.map(|c| c as f32 / 255.0);
-        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-        mean = [mean[0] + r, mean[1] + g, mean[2] + b];
-        n += 1.0;
-        let sat = if max > 0.0 { (max - min) / max } else { 0.0 };
-        let w = sat * max;
-        if w < 0.08 {
-            continue;
-        }
-        let d = max - min;
-        let hue = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
-        let bin = &mut bins[((hue * 2.0) as usize).min(11)];
-        bin.0 = [bin.0[0] + r * w, bin.0[1] + g * w, bin.0[2] + b * w];
-        bin.1 += w;
-    }
-    if n == 0.0 {
-        return None;
-    }
-    let mean = mean.map(|c| c / n);
-    let mut ranked: Vec<[f32; 3]> = {
-        let mut b: Vec<_> = bins.iter().filter(|b| b.1 > 0.0).collect();
-        b.sort_by(|a, c| c.1.total_cmp(&a.1));
-        b.iter().map(|(sum, w)| sum.map(|c| c / w)).collect()
-    };
-    while ranked.len() < 3 {
-        ranked.push(ranked.first().copied().unwrap_or(mean));
-    }
-    Some([ranked[0], ranked[1], ranked[2]])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,24 +349,6 @@ mod tests {
         assert_eq!(native_icon_rect([0.0, 0.0, 22.0, 22.0], 32, 1.0), [0.0, 0.0, 22.0, 22.0]);
         assert_eq!(native_icon_rect([0.0, 0.0, 40.0, 40.0], 256, 2.0), [0.0, 0.0, 40.0, 40.0]);
         assert_eq!(native_icon_rect([0.0, 0.0, 80.0, 80.0], 256, 2.0), [8.0, 8.0, 64.0, 64.0]);
-    }
-
-    #[test]
-    fn a_cover_palette_puts_its_vivid_colour_first() {
-        // Mostly grey with a red band: red leads, grey never wins over a colour.
-        let mut img = RgbaImage::from_pixel(40, 40, image::Rgba([128, 128, 128, 255]));
-        for y in 0..10 {
-            for x in 0..40 {
-                img.put_pixel(x, y, image::Rgba([220, 30, 30, 255]));
-            }
-        }
-        let mut bytes = Vec::new();
-        img.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
-        let p = cover_palette(&image::load_from_memory(&bytes).unwrap()).expect("palette");
-        assert!(p[0][0] > 0.7 && p[0][1] < 0.3, "{p:?}");
-        // All grey: the mean colour three times.
-        let grey = cover_palette(&image::load_from_memory(&png(8, 8, [100, 100, 100, 255])).unwrap()).expect("palette");
-        assert!((grey[0][0] - 100.0 / 255.0).abs() < 0.02 && grey[0] == grey[2]);
     }
 
     fn png(w: u32, h: u32, px: [u8; 4]) -> Vec<u8> {

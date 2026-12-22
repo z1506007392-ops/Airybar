@@ -42,7 +42,6 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "mute" => "静音",
         "microphone" => "麦克风",
         "media" => "媒体控制",
-        "liner" => "Liner",
         "launch" => "启动应用",
         "launch game" => "启动游戏",
         "keyboard layout" => "切换键盘布局",

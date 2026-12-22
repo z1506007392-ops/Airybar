@@ -1,4 +1,4 @@
-//! A glass card in a window of its own: the LiveIsland, each toast, the widget picker. One rounded glass shape over
+//! A glass card in a window of its own: each toast, the widget picker. One rounded glass shape over
 //! a flat frosted frame of the theme surface (no screen capture: nothing runs while it rests), its own winit window
 //! and renderer on the docks' GPU, and the widgets' immediate-mode `Ui` for its content.
 //!
@@ -74,10 +74,7 @@ pub struct Panel {
     /// The shape actually drawn and hit inside the card (CSS px from the card's top-left); None = the whole card. The
     /// notch animates this instead of resizing its window every frame (a resize per frame flashed).
     view: Option<[f32; 4]>,
-    /// Replaces the theme surface (the live island tinted by the cover); None = the theme's.
-    pub body: Option<[f32; 3]>,
-    /// Cover colours for the rim glow around the card (the island), and how opaque its glass is (1 = solid).
-    pub ambient: Option<[[f32; 3]; 3]>,
+    /// How opaque its glass is (1 = solid).
     pub opacity: f32,
     /// The widget instance its content reads notes and per-instance data for (`panel` for the built-in cards).
     pub instance: String,
@@ -148,8 +145,6 @@ impl Panel {
             dirty: true,
             region: (0, 0, 0, 0, 0),
             view: None,
-            body: None,
-            ambient: None,
             opacity: 1.0,
             instance: "panel".into(),
             live: None,
@@ -498,9 +493,6 @@ impl Panel {
         // Live: the iOS glass over what is behind, softened over bright backdrops like the dock.
         let lum = if live { (10.0 * crate::smoothstep(0.4, 0.8, self.lum)).round() / 10.0 } else { 0.0 };
         let mut frost = bright_diffusion(frost, lum);
-        if let (true, Some(p)) = (live, &self.ambient) {
-            crate::dock::music_veil(&mut frost, p);
-        }
         if !live {
             frost.pure = 1.0;
         }
@@ -510,14 +502,12 @@ impl Panel {
             pad: PAD,
             dpr: self.scale as f32,
             lum: if live { self.lum } else { 0.0 },
-            body: self.body.unwrap_or([t.surface[0], t.surface[1], t.surface[2]]),
+            body: [t.surface[0], t.surface[1], t.surface[2]],
             bulge: 0.0,
             edge_dir: 1.0,
-            ambient: self.ambient.unwrap_or([[1.0; 3]; 3]),
-            // No ambient mix: the shader would paint a cover-coloured glow outside the card (the panel tints itself).
+            ambient: [[1.0; 3]; 3],
             ambient_mix: 0.0,
-            // Live glass takes the cover's colours, like the dock's « Ambiance Musique ».
-            tint_fill: if live { self.ambient.as_ref().map_or(0.0, crate::dock::music_tint) } else { 0.0 },
+            tint_fill: 0.0,
             opacity: self.opacity,
             hollow: false,
             blob: [0.0; 4],

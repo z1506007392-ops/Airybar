@@ -59,7 +59,7 @@ pub struct Look {
     pub bulge: f32,
     /// +1 docked at the bottom, −1 at the top.
     pub edge_dir: f32,
-    /// Ambient palette (Ambiance Musique) and how much of it shows; white / 0 when off.
+    /// Accent tint palette (« Teinte du verre ») and how much of it shows; white / 0 when off.
     pub ambient: [[f32; 3]; 3],
     pub ambient_mix: f32,
     pub tint_fill: f32,

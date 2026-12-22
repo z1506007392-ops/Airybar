@@ -45,15 +45,13 @@ const PANE: u64 = 10;
 const RESULTS: u64 = 11;
 /// A search jump outlines its row this long.
 const FLASH: Duration = Duration::from_millis(1400);
-/// City / mosque search starts this long after the last key.
+/// City search starts this long after the last key.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
     General,
     Appearance,
-    /// Everything that follows the music (bulge, ambiance, lyrics, transport, volume).
-    Music,
     /// Game mode and the performance switches that matter while playing.
     Gaming,
     Widgets,
@@ -66,17 +64,16 @@ pub enum Tab {
 /// The sidebar (`NAV` in SettingsModal.tsx), the report tab replaced by About (the version).
 const NAV: [(&str, &[Tab]); 4] = [
     ("settings.group.general", &[Tab::General]),
-    ("settings.group.appearance", &[Tab::Appearance, Tab::Music, Tab::Gaming]),
+    ("settings.group.appearance", &[Tab::Appearance, Tab::Gaming]),
     ("settings.group.widgets", &[Tab::Widgets, Tab::Modules, Tab::Calendar]),
     ("settings.group.system", &[Tab::Advanced, Tab::About]),
 ];
 
 /// The tab's icon (`assets/settings/<tab>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
 /// its icon-array key.
-const NAV_ICONS: [(Tab, &str, &[u8]); 9] = [
+const NAV_ICONS: [(Tab, &str, &[u8]); 8] = [
     (Tab::General, "settings:general", include_bytes!("../assets/settings/general.png")),
     (Tab::Appearance, "settings:appearance", include_bytes!("../assets/settings/appearance.png")),
-    (Tab::Music, "settings:music", include_bytes!("../assets/settings/music.png")),
     (Tab::Gaming, "settings:gaming", include_bytes!("../assets/settings/gaming.png")),
     (Tab::Widgets, "settings:widgets", include_bytes!("../assets/settings/widgets.png")),
     (Tab::Modules, "settings:modules", include_bytes!("../assets/settings/modules.png")),
@@ -99,7 +96,6 @@ fn nav_tint(tab: Tab) -> [f32; 4] {
     let (r, g, b) = match tab {
         Tab::General => (0x8E, 0x8E, 0x93),
         Tab::Appearance => (0x2C, 0x2C, 0x2E),
-        Tab::Music => (0xFA, 0x2D, 0x48),
         Tab::Gaming => (0x30, 0xB4, 0x50),
         Tab::Widgets => (0x0A, 0x84, 0xFF),
         Tab::Modules => (0xAF, 0x52, 0xDE),
@@ -116,7 +112,6 @@ impl Tab {
         Some(match id {
             "general" => Tab::General,
             "appearance" => Tab::Appearance,
-            "music" | "musique" => Tab::Music,
             "gaming" | "jeu" => Tab::Gaming,
             "widgets" => Tab::Widgets,
             "modules" => Tab::Modules,
@@ -131,7 +126,6 @@ impl Tab {
 pub fn tab_label(lang: Lang, tab: Tab) -> &'static str {
     let key = match tab {
         Tab::About => return native(lang, Text::About),
-        Tab::Music => return lucent_core::i18n::bi(lang, "Musique", "Music"),
         Tab::Gaming => return lucent_core::i18n::bi(lang, "Mode gaming", "Gaming"),
         Tab::General => "settings.tab.general",
         Tab::Appearance => "settings.tab.appearance",
@@ -859,7 +853,6 @@ fn build() -> Table {
         ),
     );
     b.row(K("settings.adaptiveKeepStretched"), Some("settings.adaptiveKeepStretchedHint"), toggle!(adaptive_keep_stretched)).show = |s| s.adaptive_bar;
-    b.row(K("settings.hideIdleMedia"), Some("settings.hideIdleMediaHint"), toggle!(hide_idle_media));
     b.row(K("settings.autoBalanceSearch"), Some("settings.autoBalanceSearchHint"), toggle!(auto_balance_search));
     b.row(K("settings.adaptiveSplitStretch"), Some("settings.adaptiveSplitStretchHint"), toggle!(adaptive_split_stretch)).show = |s| s.adaptive_bar;
     b.row(K("settings.dockOffset"), Some("settings.dockOffsetHint"), Ctl::Slider { get: |s| s.dock_offset.min(48.0), set: |s, v| s.dock_offset = v, min: 0.0, max: 48.0, step: 1.0, fmt: px });
@@ -1059,29 +1052,6 @@ fn build() -> Table {
     );
 
     // ------------------------------------------------ Widgets
-    // ------------------------------------------------ Music
-    b.tab = Tab::Music;
-    b.sec(K("settings.music"), None);
-    b.row(K("settings.soundWave"), None, toggle!(sound_wave));
-    b.row(K("settings.musicBulge"), None, Ctl::Slider { get: |s| s.music_bulge, set: |s, v| s.music_bulge = v, min: 0.2, max: 2.0, step: 0.05, fmt: |_, v| format!("{} %", (v * 100.0).round()) });
-    b.row(K("sysmenu.ambiance"), Some("settings.ambianceHintUi"), toggle!(music_ambiance));
-    b.row(K("settings.ambianceCover"), Some("settings.ambianceCoverHint"), toggle!(ambiance_cover));
-    b.row(K("settings.perMonitorMedia"), Some("settings.perMonitorMediaHint"), toggle!(per_monitor_media));
-    b.row(K("settings.showLyrics"), Some("settings.showLyricsHint"), toggle!(show_lyrics));
-    b.row(K("settings.lyricsGlassBridge"), None, toggle!(lyrics_glass_bridge)).show = |s| s.show_lyrics && s.lyrics_placement == "outside"
-        && !s.side() && !s.clear_mode && matches!(s.theme.as_str(), "liquid-glass" | "matte-glass");
-    b.row(
-        K("settings.lyricsPlacement"),
-        None,
-        seg(&["dock", "outside"], |s| s.lyrics_placement.clone(), |s, v| s.lyrics_placement = v.into(), |l, v| {
-            tr(l, if v == "dock" { "settings.lyricsInDock" } else { "settings.lyricsOutside" }).into()
-        }),
-    )
-    .show = |s| s.show_lyrics;
-    b.row(K("settings.lyricsBassLight"), None, toggle!(lyrics_bass_light)).show = |s| s.show_lyrics && s.lyrics_placement == "outside" && !s.side();
-    b.row(K("settings.accentControls"), None, toggle!(accent_controls));
-    b.row(K("settings.volumeStep"), None, Ctl::Slider { get: |s| s.volume_step, set: |s, v| s.volume_step = v, min: 1.0, max: 20.0, step: 1.0, fmt: |_, v| format!("{} %", v.round()) });
-
     // ------------------------------------------------ Gaming
     b.tab = Tab::Gaming;
     b.sec(K(LAUNCHER_KEY), None);
@@ -1098,7 +1068,7 @@ fn build() -> Table {
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
     b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
     b.row(K("settings.dynamicNotch"), Some("settings.dynamicNotchHint"), toggle!(dynamic_notch));
-    b.row(Label::Bi("Verrouiller l'encoche (seuls le cadenas et les boutons de musique restent cliquables)", "Lock the notch (only its padlock and music buttons stay clickable)"), None, toggle!(notch_locked)).show = |s| s.dynamic_notch;
+    b.row(Label::Bi("Verrouiller l'encoche (seul le cadenas reste cliquable)", "Lock the notch (only its padlock stays clickable)"), None, toggle!(notch_locked)).show = |s| s.dynamic_notch;
     b.row(Label::Bi("Encoche en verre dans les jeux", "Glass notch over games"), None, toggle!(notch_game_glass)).show = |s| s.dynamic_notch && matches!(s.theme.as_str(), "liquid-glass" | "matte-glass");
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
@@ -1111,6 +1081,7 @@ fn build() -> Table {
         Some("settings.appVolumeStepHint"),
         seg(&["1", "2", "5"], |s| s.app_volume_step.to_string(), |s, v| s.app_volume_step = v.parse().unwrap_or(2), |l, v| format::percent(l, v.parse().unwrap_or(0.0))),
     );
+    b.row(K("settings.volumeStep"), None, Ctl::Slider { get: |s| s.volume_step, set: |s, v| s.volume_step = v, min: 1.0, max: 20.0, step: 1.0, fmt: |_, v| format!("{} %", v.round()) });
     b.row(
         Label::TrayIconSize,
         None,

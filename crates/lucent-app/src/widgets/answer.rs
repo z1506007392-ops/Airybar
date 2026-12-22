@@ -469,12 +469,9 @@ fn tweak(q: &str, lang: Lang) -> Vec<Answer> {
             out.push(t(format!("{}{colon}{shown}", bi(lang, "Thème", "Theme")), sub, Tweak::Theme(id)));
         }
     }
-    let flags: [(&[&str], &'static str, &'static str); 6] = [
+    let flags: [(&[&str], &'static str, &'static str); 3] = [
         (&["auto hide", "autohide", "masquer auto", "masquage auto", "cacher le dock"], "autohide", "settings.autoHideDock"),
-        (&["visualiseur", "visualizer", "bulle musique", "bulle qui bat", "sound wave", "onde sonore"], "wave", "settings.soundWave"),
-        (&["paroles", "lyrics"], "lyrics", "settings.showLyrics"),
         (&["effet de bulle", "bulge", "goutte"], "bulge", "sysmenu.bulge"),
-        (&["ambiance"], "ambiance", "sysmenu.ambiance"),
         (&["game mode", "mode jeu"], "game", "settings.gameMode"),
     ];
     for (keys, id, label_key) in flags {
@@ -604,7 +601,7 @@ mod tests {
         assert_eq!(tw("corner radius 100"), vec![Tweak::Radius(34.0)]);
         assert_eq!(tw("make it pink"), vec![Tweak::Accent("#FF5FA2".into())]);
         assert_eq!(tw("theme cobalt"), vec![Tweak::Theme("cobalt")]);
-        assert_eq!(tw("lyrics off"), vec![Tweak::Flag("lyrics", false)]);
+        assert_eq!(tw("game mode off"), vec![Tweak::Flag("game", false)]);
         assert!(tw("chrome").is_empty());
         assert!(matches!(pages("display", Lang::Fr).first(), Some(Answer::Page { uri: "ms-settings:display", .. })));
         assert!(matches!(pages("sound", Lang::Ru).first(), Some(Answer::Page { title, .. }) if title == "Звук"));

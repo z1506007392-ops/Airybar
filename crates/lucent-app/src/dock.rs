@@ -38,53 +38,6 @@ use crate::ui::drag;
 pub const PAD: f32 = 23.0;
 /// Leave space for hover labels, the magnified row and shadows without resizing.
 const COMPACT_ROOM: f32 = 70.0;
-/// The music's tallest crest, at « Intensité de la bulle » 200 % (CSS px): with the cursor's droplet and the glass's shadow it
-/// stays inside the room the window keeps beyond the bar (`PAD + COMPACT_ROOM`).
-pub const WAVE_MAX: f32 = 74.0;
-
-/// Height of the music's crests (CSS px): the slider scales it, the beat (0..2) drives it.
-fn wave_height(beat: f32, strength: f32) -> f32 {
-    WAVE_MAX * strength.clamp(0.0, 2.0) / 2.0 * (beat / 2.0).clamp(0.0, 1.0).powf(0.8)
-}
-
-/// A player turned down low moves the glass as much as a loud one: `top` = its loudest level of the last seconds.
-/// At most x5, so near silence stays still.
-fn beat_gain(top: f32) -> f32 {
-    (0.8 / top.max(0.01)).clamp(1.0, 5.0)
-}
-
-/// Two highlights travel outwards on a rising peak. A sustained note only triggers once.
-#[derive(Default)]
-struct LyricPulse {
-    age: f32,
-    strength: f32,
-    above: bool,
-}
-
-impl LyricPulse {
-    fn step(&mut self, kick: f32, dt: f32) {
-        self.age += dt;
-        let above = kick >= 0.033;
-        if above && !self.above && (self.strength == 0.0 || self.age > 0.27) {
-            self.age = 0.0;
-            self.strength = (kick * 6.0).clamp(0.28, 1.0);
-        } else if self.age >= 0.46 {
-            self.strength = 0.0;
-        }
-        self.above = above;
-    }
-
-    /// Distance from centre, streak width and opacity. Stay on the straight part of the border.
-    fn highlights(&self, width: f32, height: f32) -> Option<(f32, f32, f32)> {
-        let span = (width - height) * 0.5;
-        if self.strength == 0.0 || span < 5.0 { return None; }
-        let t = (self.age / 0.46).clamp(0.0, 1.0);
-        let opacity = self.strength * (t * 9.0).min(1.0) * (1.0 - t * t);
-        let width = (span * 0.4).min(42.0);
-        Some((width * 0.5 + (span - width) * t, width, opacity))
-    }
-}
-
 /// A preview card, its lift and shadow, or a widget drop.
 const POPUP_ROOM: f32 = 198.0;
 /// Keep the same swapchain across quick reopens of the Start menu.
@@ -185,7 +138,7 @@ pub enum Command {
     /// Remove this widget instance from the stored layout (its drop already melted out of the capsule).
     RemoveWidget(String),
     /// A widget pulled off the bar and dropped at this point (CSS px in the dock window): it leaves the bar and floats
-    /// there (`pinned.rs`; the media widget as the LiveIsland).
+    /// there (`pinned.rs`).
     FloatWidget(widgets::Item, (f32, f32)),
     /// Start button right-click Â« Image ou GIFâ€¦ Â»: pick a picture for it.
     PickStartPicture,
@@ -447,8 +400,6 @@ pub struct Dock {
     pub pictures: crate::ui::icons::Pictures,
     pub media: Option<Media>,
     pub media_frame: usize,
-    /// Â« Ambiance Musique Â»: the playing cover's palette (main.rs), it wins over the glass tint.
-    pub ambient: Option<[[f32; 3]; 3]>,
     pub menu: Option<Menu>,
     /// Window size, CSS px.
     window: (f32, f32),
@@ -468,19 +419,6 @@ pub struct Dock {
     best: Option<usize>,
     over_strip: bool,
     droplet: Droplet,
-    /// Window-local CSS bounds of the line actually painted this frame. Never a hit target.
-    pub lyric_bridge: Option<[f32; 4]>,
-    /// Â« Onde sonore Â»: the playing app's eased level, 0..1, swelling the glass bulge.
-    pub beat: f32,
-    lyric_pulse: LyricPulse,
-    /// Whether this dock sits on the monitor currently hosting the active media source.
-    pub media_active: bool,
-    /// Slow average of the music level: a beat is the level jumping above it.
-    beat_avg: f32,
-    /// Its loudest level lately (`beat_gain`).
-    beat_top: f32,
-    /// Where the music's bulges are along the bar (radians).
-    beat_phase: f32,
     label: f32,
     label_app: Option<String>,
     press: Option<Press>,
@@ -577,59 +515,6 @@ fn approach(v: &mut f32, target: f32, k: f32, eps: f32) -> bool {
 }
 
 /// Inside the rounded capsule `r` (signed distance <= 0).
-/// Â« Ambiance Musique Â» on live glass: a light cover tint (1.0 washed the desktop out) and a saturation boost.
-pub const MUSIC_TINT: f32 = 0.55;
-
-/// How much colour a cover really has, 0..1: a black / white / grey cover (its palette is noise) gives 0, and then
-/// Â« Ambiance Musique Â» leaves the glass as it is (a B&W album had the red wallpaper pushed to pink).
-pub fn music_weight(p: &[[f32; 3]; 3]) -> f32 {
-    smoothstep01((saturation(music_colour(p)) - 0.15) / 0.35)
-}
-
-/// HSV saturation: a dark green is as colourful as a bright one; black, white and grey are 0.
-fn saturation(c: [f32; 3]) -> f32 {
-    let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-    if hi < 0.06 { 0.0 } else { (hi - lo) / hi }
-}
-
-/// The cover's most colourful palette entry.
-fn music_colour(p: &[[f32; 3]; 3]) -> [f32; 3] {
-    *p.iter().max_by(|a, b| saturation(**a).total_cmp(&saturation(**b))).unwrap_or(&p[0])
-}
-pub fn music_tint(p: &[[f32; 3]; 3]) -> f32 {
-    MUSIC_TINT * music_weight(p)
-}
-
-/// The glass veil leans toward the cover's mean colour, darkened, with a little more saturation, all in proportion to
-/// how colourful the cover is.
-pub fn music_veil(frost: &mut lucent_render::Frost, p: &[[f32; 3]; 3]) {
-    let w = music_weight(p);
-    // The most colourful entry brought to a visible brightness (a dark cover's green would read as black).
-    let c = music_colour(p);
-    let hi = c[0].max(c[1]).max(c[2]).max(1e-3);
-    let m = |i: usize| c[i] / hi * 0.55;
-    for i in 0..3 {
-        frost.tint_rgb[i] += (m(i) - frost.tint_rgb[i]) * w;
-    }
-    frost.tint += (frost.tint.max(0.42) - frost.tint) * w;
-    frost.vibrancy *= 1.0 + (MUSIC_VIBRANCY - 1.0) * w;
-    // A dark cover keeps dark edges, colourful or not: the white rim / bevel fade with its brightness.
-    let raw = |i: usize| (p[0][i] + p[1][i] + p[2][i]) / 3.0;
-    let lum = 0.2126 * raw(0) + 0.7152 * raw(1) + 0.0722 * raw(2);
-    frost.rim *= smoothstep01(lum / 0.45);
-}
-
-/// The thin dark outline the glass gets under a dark cover (black album: black edges), alpha 0..0.6.
-pub fn music_edge(p: &[[f32; 3]; 3]) -> f32 {
-    let raw = |i: usize| (p[0][i] + p[1][i] + p[2][i]) / 3.0;
-    let lum = 0.2126 * raw(0) + 0.7152 * raw(1) + 0.0722 * raw(2);
-    0.6 * (1.0 - smoothstep01(lum / 0.45))
-}
-fn smoothstep01(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-pub const MUSIC_VIBRANCY: f32 = 1.7;
 
 /// Half-width of the separator's drag handle, CSS px.
 const SEP_GRAB: f32 = 7.0;
@@ -655,13 +540,6 @@ impl Dock {
         let side = settings.side();
         let mut dock = Dock {
             droplet: Droplet::new(size.height),
-            lyric_bridge: None,
-            beat: 0.0,
-            lyric_pulse: LyricPulse::default(),
-            media_active: true,
-            beat_avg: 0.0,
-            beat_top: 0.0,
-            beat_phase: 0.0,
             settings,
             lang,
             theme,
@@ -671,7 +549,6 @@ impl Dock {
             pictures: Default::default(),
             media: None,
             media_frame: 0,
-            ambient: None,
             menu: None,
             window: (1.0, 1.0),
             cursor: (-1.0e4, -1.0e4),
@@ -952,7 +829,7 @@ impl Dock {
             }
             // Widgets that take the wheel themselves keep it.
             if let Some(Key::Widget(i)) = self.key_at(self.cursor) {
-                if self.widgets.items.get(i).is_some_and(|it| matches!(it.widget.as_str(), "volume" | "brightness" | "media" | "desktops")) {
+                if self.widgets.items.get(i).is_some_and(|it| matches!(it.widget.as_str(), "volume" | "brightness" | "desktops")) {
                     break;
                 }
             }
@@ -965,7 +842,7 @@ impl Dock {
     /// The wheel over an app icon sets that app's own volume (its mixer session, matched by exe). False when the
     /// app plays no sound (no session): the wheel then does what it did before.
     fn app_volume(&mut self, id: &str, lines: f32) -> bool {
-        use crate::widgets::media::{exe_key, same_app};
+        use lucent_core::win32::apps_enum::{exe_key, same_app};
         let Some(app) = self.apps.iter().find(|a| a.id == id) else { return false };
         let key = exe_key(app.exe_path.as_deref().unwrap_or(&app.id));
         let mixer = self.widgets.data.get("mixer");
@@ -1729,13 +1606,11 @@ impl Dock {
 
     /// Advance the animations by `dt` seconds and build the frame. `s`: CSS -> physical px.
     pub fn frame(&mut self, dt: f32, m: &mut dyn Measure, s: f32) -> Frame {
-        self.lyric_bridge = None;
         // Over the cover backdrop the tiles and the Start button turn see-through (the theme's opaque cards hid it);
         // over bright live glass the bar foreground eases to dark ink while menus/flyouts keep the base theme.
         // The real theme is restored at the end of the frame (and for flyouts/menus inside `frame_inner`).
-        let music = self.music_theme();
-        let inked = music.is_none() && self.theme.body == Body::Live && !self.settings.clear_mode && self.glass_ink > 0.001;
-        let base_theme = music.unwrap_or_else(|| self.theme.clone());
+        let inked = self.theme.body == Body::Live && !self.settings.clear_mode && self.glass_ink > 0.001;
+        let base_theme = self.theme.clone();
         let mut bar = if inked { theme::adapt_glass_ink(&base_theme, self.glass_ink) } else { base_theme.clone() };
         // The user's own text colour, on the bar only: the flyouts have a background of their own.
         if let Some(c) = theme::hex(&self.settings.bar_text) {
@@ -1747,83 +1622,9 @@ impl Dock {
         frame
     }
 
-    /// The theme the tiles take over the cover backdrop (the floating widgets too); None = no backdrop playing.
-    pub fn music_theme(&self) -> Option<Theme> {
-        if !self.has_music_backdrop() {
-            return None;
-        }
-        let mut t = self.theme.clone();
-        {
-            let t = &mut t;
-            // Tiles clear: they show the very glass (the refracted cover) under them, same colour as the capsule.
-            t.card[3] = 0.0;
-            // Hover: a white lift whatever the theme (its own hover colour over the cover read pink).
-            t.card_hover = [1.0, 1.0, 1.0, 0.2];
-            t.track[3] *= 0.5;
-            // The cover is dimmed (`cover_frame`): white type on it, whatever the cover.
-            {
-                t.text = [1.0, 1.0, 1.0, 1.0];
-                t.muted = [1.0, 1.0, 1.0, 0.9];
-                t.faint = [1.0, 1.0, 1.0, 0.72];
-                // A faint smoke under the tiles so the type holds over the cover's bright patches.
-                t.card = [0.0, 0.0, 0.0, 0.24];
-                // Menus and flyouts keep their own background: a dark one under the white type, never white on white.
-                t.menu = [0.09, 0.09, 0.1, 0.94];
-            }
-            // The Start tile is see-through like the tiles: the cover's colour, not white over red (pink).
-            t.surface = t.card;
-        }
-        Some(t)
-    }
-
-    /// Â« Onde sonore Â»: the level of the app playing the current media (never the rest of the PC's sound) swells the
-    /// glass bulge in the middle of the capsule, no bars. Returns the next redraw (~60 Hz while it moves).
-    fn step_beat(&mut self, dt: f32, caption: bool) -> Option<f32> {
-        let m = self.widgets.data.get("media:state");
-        let text = |k: &str| m.get(k).and_then(serde_json::Value::as_str).unwrap_or_default();
-        let playing = self.media_active && self.slide <= 0.5 && text("status") == "Playing";
-        let on = playing && self.settings.sound_wave;
-        let light = playing && caption && self.settings.lyrics_bass_light && !crate::motion::reduced();
-        if !light {
-            self.lyric_pulse = LyricPulse::default();
-        }
-        if !on && !light && self.beat < 0.003 {
-            self.beat = 0.0;
-            return None;
-        }
-        let dt = dt.clamp(0.0, 0.05);
-        // Perceptual curve. The level alone only breathes: the bulge jumps on each kick (the level rising above its
-        // own ~0.5 s average) on top of a body that follows the loudness, and can swell past the cursor droplet.
-        // A bar without the media, easing out, must not overwrite the shared source with "".
-        let v = if on || light {
-            let source = lucent_core::win32::meter::exe_key(text("sourceApp"));
-            lucent_core::win32::meter::level(&source).sqrt()
-        } else {
-            0.0
-        };
-        self.beat_top = v.max(self.beat_top * (-dt / 8.0).exp());
-        let v = v * beat_gain(self.beat_top);
-        self.beat_avg += (v - self.beat_avg) * (1.0 - (-dt * 4.0).exp());
-        let kick = (v - self.beat_avg).max(0.0);
-        if light {
-            self.lyric_pulse.step(kick, dt);
-        }
-        if !on && self.beat < 0.003 {
-            self.beat = 0.0;
-            // Do not animate the glass when only the lyric light is enabled.
-            return Some(if self.lyric_pulse.strength > 0.0 { 1.0 / 60.0 } else if v < 0.003 { 0.25 } else { 1.0 / 30.0 });
-        }
-        let target = if on { (1.1 * v + 10.0 * kick).min(2.0) } else { 0.0 };
-        let rate = if target > self.beat { 70.0 } else { 14.0 };
-        self.beat += (target - self.beat) * (1.0 - (-dt * rate).exp());
-        // The bulges travel along the bar, faster on each kick.
-        self.beat_phase = (self.beat_phase + dt * (1.6 + 30.0 * kick)) % (100.0 * std::f32::consts::TAU); // 0.37 x 100 turns: the slow sway wraps seamlessly too
-        Some(if v < 0.003 && self.beat < 0.003 && self.lyric_pulse.strength == 0.0 { 0.25 } else { 1.0 / 60.0 })
-    }
-
-    /// The glass droplet under the cursor, and the music's bulges all along the capsule.
+    /// The glass droplet under the cursor.
     fn hover(&self) -> Hover {
-        Hover { wave: wave_height(self.beat, self.settings.music_bulge as f32), phase: self.beat_phase, ..self.droplet.hover() }
+        self.droplet.hover()
     }
 
     /// Â« Mode Clear Â»: the bar's own capsule is gone (main.rs draws it at opacity 0); the Start button, the open-apps
@@ -1861,16 +1662,6 @@ impl Dock {
             p.quad(Quad::new(c[0], c[1] + 3.0, c[2], c[3], [0.0, 0.0, 0.0, 0.22]).radius(radius).soft(6.0));
             p.quad(Quad::new(c[0], c[1], c[2], c[3], fill).radius(radius).border(1.0, t.border));
         }
-    }
-
-    /// The playing cover, when Â« Ambiance Musique Â» paints it behind a solid / matte theme's capsule.
-    pub fn has_music_backdrop(&self) -> bool {
-        self.ambient.is_some() && self.settings.ambiance_cover && !matches!(self.theme.id.as_str(), "liquid-glass" | "matte-glass" | "transparent")
-    }
-
-    pub fn backdrop_thumb(&self) -> Option<String> {
-        let thumb = widgets::data::text(self.widgets.data.get("media:state"), "thumbnail");
-        (self.has_music_backdrop() && !thumb.is_empty()).then(|| thumb.to_string())
     }
 
     fn frame_inner(&mut self, dt: f32, m: &mut dyn Measure, s: f32, base_theme: &Theme) -> Frame {
@@ -2206,10 +1997,9 @@ impl Dock {
             fades: self.fades(1),
             widgets: self.widget_scroll_ids.clone(),
         });
-        let mut wf = widgets::Frame { painter: &mut p, lyric: None, acts: Vec::new(), moving: false, wake: None };
+        let mut wf = widgets::Frame { painter: &mut p, acts: Vec::new(), moving: false, wake: None };
         // Flyouts paint over opaque dark `menu` surfaces, so the bar's own ink stays on the bar only.
         self.widgets.paint(&mut wf, &parts, base_theme, m, &tiles, self.window, dt);
-        let lyric = wf.lyric;
         let (mut acts, wmoving, wwake) = (wf.acts, wf.moving, wf.wake);
         // A widget asked for the glass menu (a hidden icon's right click, Start's power button): opened at the cursor.
         if let Some(req) = acts.iter().position(|a| matches!(a, Act::TrayMenu(..) | Act::PowerMenu)).map(|i| acts.remove(i)) {
@@ -2234,12 +2024,6 @@ impl Dock {
         // Tooltips, previews and context menus sit on `menu` cards: `base_theme`, without the bar's own ink.
         let (mut quads, mut texts) = (std::mem::take(&mut p.quads), std::mem::take(&mut p.texts));
         let bar_theme = std::mem::replace(&mut self.theme, base_theme.clone());
-        let lyric = lyric.filter(|_| calm && !self.tray_dragging() && self.menu.is_none() && self.preview.is_none()
-            && self.widgets.flyout.is_none() && self.label < 0.003);
-        let wave_wake = self.step_beat(dt, lyric.is_some());
-        if let Some((center, line)) = lyric {
-            self.paint_lyric(&mut p, m, center, &line);
-        }
         if !self.tray_dragging() { self.paint_label(&mut p, m, &slots); }
         self.paint_preview(&mut p, m);
         self.paint_menu(&mut p, m);
@@ -2278,8 +2062,6 @@ impl Dock {
                 load_pictures.push((k, src));
             }
         }
-        // Â« Ambiance Musique Â» on a solid / matte theme (no liquid glass to tint): the floating player's backdrop under everything,
-        // the whole cover stretched over the capsule and blurred, nothing over it.
         let fade = self.opacity();
         if fade < 1.0 {
             for q in &mut quads {
@@ -2289,7 +2071,7 @@ impl Dock {
                 t.color[3] *= fade;
             }
         }
-        let wake = [wake, wave_wake, attention_wake].into_iter().flatten().reduce(f32::min);
+        let wake = [wake, attention_wake].into_iter().flatten().reduce(f32::min);
         // A menu over a flyout is opaque (`paint_menu`): no glass of its own.
         let menu = self.menu.as_ref().filter(|_| self.widgets.flyout.is_none()).map(|m| (m.rect, 1.0));
         let cards = self.widgets.card.into_iter().chain(menu).filter_map(|(r, a)| Some((self.to_window(r)?, a * fade))).collect();
@@ -2477,39 +2259,6 @@ impl Dock {
         let size = (side * 0.42).max(10.0);
         let tw = m.measure(&label, TextStyle { size: size * p.s, weight: 700, icons: false })[0] / p.s;
         p.text(m, &label, size, 700, false, cx - tw / 2.0, cy, false, [1.0, 1.0, 1.0, a]);
-    }
-
-    // A non-interactive caption in the existing tooltip space. No extra window or hit area.
-    fn paint_lyric(&mut self, p: &mut Painter, m: &mut dyn Measure, center: f32, line: &str) {
-        let font = self.size.font.clamp(12.0, 18.0);
-        let style = TextStyle { size: font * p.s, weight: 600, icons: false };
-        let [tw, th] = m.measure(line, style);
-        let w = (tw / p.s + 24.0).min(540.0).min(self.window.0 - 8.0);
-        let h = th / p.s + 10.0;
-        if w <= 24.0 { return; }
-        let x = (center - w / 2.0).clamp(4.0, (self.window.0 - w - 4.0).max(4.0));
-        let pill = self.pill();
-        let dx = x + w * 0.5 - (pill[0] + pill[2] * 0.5);
-        // Keep the drop under the label, away from the rounded ends of the bar.
-        let bridge = self.settings.lyrics_glass_bridge && !self.settings.clear_mode && !self.dropping()
-            && matches!(self.theme.id.as_str(), "liquid-glass" | "matte-glass")
-            && w >= 42.0 && dx.abs() + 24.0 <= pill[2] * 0.5;
-        let gap = if bridge { 26.0 } else { LABEL_GAP };
-        let y = if self.top() { pill[1] + pill[3] + gap } else { pill[1] - gap - h };
-        if y < 0.0 || y + h > self.window.1 { return; }
-        let t = &self.theme;
-        if bridge {
-            self.lyric_bridge = Some([x, y, w, h]);
-        }
-        p.quad(Quad::new(x, y, w, h, t.menu).radius(h / 2.0).border(1.0, t.border));
-        if let Some((offset, width, a)) = self.lyric_pulse.highlights(w, h) {
-            let edge = if self.top() { y + h - 1.0 } else { y + 1.0 };
-            for cx in [x + w * 0.5 - offset, x + w * 0.5 + offset] {
-                p.quad(Quad::new(cx - width * 0.5, edge - 2.0, width, 4.0, with_alpha(t.accent, a * 0.88)).radius(2.0).soft(5.0));
-                p.quad(Quad::new(cx - width * 0.4, edge - 1.0, width * 0.8, 2.0, with_alpha(t.text, a)).radius(1.0));
-            }
-        }
-        p.label(m, line, font, 600, x + 12.0, w - 24.0, y + h / 2.0, crate::ui::paint::Align::Center, t.text);
     }
 
     fn paint_label(&self, p: &mut Painter, m: &mut dyn Measure, slots: &[(usize, f32, f32)]) {
@@ -3927,8 +3676,7 @@ mod tests {
     #[test]
     fn the_bulge_is_as_wide_as_the_widget_under_the_cursor() {
         let mut d = dock(Lang::En);
-        d.set_layout(vec![Item { instance: "clock".into(), widget: "clock".into(), span: Span::One }, Item { instance: "song".into(), widget: "media".into(), span: Span::Two }]);
-        d.widgets.data.apply("media:state", serde_json::json!({ "available":true, "artist":"Artist", "title":"Title", "status":"Paused", "durationMs":10000 }));
+        d.set_layout(vec![Item { instance: "clock".into(), widget: "clock".into(), span: Span::One }, Item { instance: "weather".into(), widget: "weather".into(), span: Span::Two }]);
         for _ in 0..5 { d.frame(1.0, &mut Fixed, 1.0); }
         let mut seen = Vec::new();
         for k in 0..2 {
@@ -3943,163 +3691,6 @@ mod tests {
         // The bar's own background keeps the default size.
         let pill = d.pill();
         assert_eq!(d.bulge_radius((pill[0] + 1.0, pill[1] - 50.0)), None);
-    }
-
-    #[test]
-    fn a_press_on_a_playback_button_never_seeks_too() {
-        // A short bar: the buttons reach down into the seek bar's hit area.
-        for lang in [Lang::En, Lang::Ar] {
-            let mut d = dock(lang);
-            d.apply_settings(Settings { size: "xs".into(), ..d.settings.clone() }, lang);
-            d.set_layout(vec![Item { instance: "song".into(), widget: "media".into(), span: Span::Two }]);
-            d.widgets.data.apply("media:state", serde_json::json!({
-                "available":true, "artist":"Artist", "title":"Title", "status":"Paused", "canSeek":true,
-                "canNext":true, "canPrevious":true, "durationMs":10000, "positionMs":1500
-            }));
-            for _ in 0..5 { d.frame(1.0, &mut Fixed, 1.0); }
-            let pill = d.frame(1.0, &mut Fixed, 1.0).pill;
-            let (mut next, mut seek, mut both) = (0, 0, 0);
-            for x in (0..pill[2] as i32).step_by(3) {
-                for y in 0..pill[3] as i32 {
-                    let p = (pill[0] + x as f32 + 0.5, pill[1] + y as f32 + 0.5);
-                    d.pointer_move(p);
-                    d.pointer_down(Button::Left, p, None);
-                    let mut acts = d.frame(0.016, &mut Fixed, 1.0).acts;
-                    d.pointer_up(Button::Left, p, &mut Fixed, 1.0);
-                    acts.extend(d.frame(0.016, &mut Fixed, 1.0).acts);
-                    let n = acts.iter().any(|a| matches!(a, Act::Media(_)));
-                    let s = acts.iter().any(|a| matches!(a, Act::Seek(_)));
-                    (next, seek, both) = (next + n as u32, seek + s as u32, both + (n && s) as u32);
-                    d.dismiss();
-                }
-            }
-            assert!(next > 0 && seek > 0, "both still work: {next} {seek}");
-            assert_eq!(both, 0, "one press, one command");
-        }
-    }
-
-    #[test]
-    fn lyric_bridge_is_optional_and_yields_to_menus_and_clear_mode() {
-        let (mut settings, _) = Settings::parse("{}");
-        assert!(!settings.lyrics_glass_bridge);
-        settings.lyrics_glass_bridge = true;
-        assert!(Settings::parse(&serde_json::to_string(&settings).unwrap()).0.lyrics_glass_bridge);
-        for edge in ["top", "bottom"] {
-            let mut d = dock(Lang::En);
-            d.apply_settings(Settings {
-                position: edge.into(), theme: "liquid-glass".into(), clear_mode: false, show_lyrics: true,
-                lyrics_placement: "outside".into(), lyrics_glass_bridge: true, ..d.settings.clone()
-            }, Lang::En);
-            d.set_layout(vec![Item { instance: "song".into(), widget: "media".into(), span: Span::Two }]);
-            d.widgets.data.apply("media:state", serde_json::json!({
-                "available":true, "artist":"Artist", "title":"Title", "status":"Playing", "durationMs":10000, "positionMs":1500
-            }));
-            let key = widgets::act::lyrics_key("Artist", "Title");
-            d.widgets.data.apply("lyrics", serde_json::json!({"key":key, "lines":[[1000,"Current"]]}));
-            for _ in 0..5 { d.frame(1.0, &mut Fixed, 1.0); }
-            let [x, y, w, h] = d.lyric_bridge.expect("visible caption");
-            let pill = d.pill();
-            assert!((x + w * 0.5 - pill[0] - pill[2] * 0.5).abs() + 24.0 <= pill[2] * 0.5);
-            let gap = if edge == "top" { y - pill[1] - pill[3] } else { pill[1] - y - h };
-            assert!((gap - 26.0).abs() < 0.1);
-            d.open_menu(None, (450.0, 60.0), &mut Fixed, 1.0);
-            d.frame(1.0, &mut Fixed, 1.0);
-            assert!(d.lyric_bridge.is_none());
-            d.menu = None;
-            d.settings.clear_mode = true;
-            d.frame(1.0, &mut Fixed, 1.0);
-            assert!(d.lyric_bridge.is_none());
-            d.settings.clear_mode = false;
-            d.settings.lyrics_placement = "dock".into();
-            d.frame(1.0, &mut Fixed, 1.0);
-            assert!(d.lyric_bridge.is_none());
-        }
-    }
-
-    #[test]
-    fn outside_lyrics_use_one_line_on_the_free_side_and_never_show_a_stale_track() {
-        assert_eq!(Settings::parse(r#"{"showLyrics":true}"#).0.lyrics_placement, "dock");
-        for (edge, lang) in [("bottom", Lang::En), ("top", Lang::Ar)] {
-            let mut d = dock(lang);
-            d.apply_settings(Settings { position: edge.into(), show_lyrics: true, lyrics_placement: "outside".into(), ..d.settings.clone() }, lang);
-            d.set_layout(vec![Item { instance: "song".into(), widget: "media".into(), span: Span::Two }]);
-            d.widgets.data.apply("media:state", serde_json::json!({
-                "available":true, "artist":"Artist", "title":"Title", "status":"Playing",
-                "durationMs":10000, "positionMs":1500
-            }));
-            let key = widgets::act::lyrics_key("Artist", "Title");
-            d.widgets.data.apply("lyrics", serde_json::json!({"key":key, "lines":[[1000,"Current"],[3000,"Next"]]}));
-            for _ in 0..5 { d.frame(1.0, &mut Fixed, 1.0); }
-            let frame = d.frame(1.0, &mut Fixed, 1.0);
-            let lines: Vec<_> = frame.texts.iter().filter(|t| t.text == "Current").collect();
-            assert_eq!(lines.len(), 1);
-            let y = lines[0].y;
-            assert!(y > 0.0 && y < d.window.1);
-            assert!(if edge == "top" { y > frame.pill[1] + frame.pill[3] } else { y < frame.pill[1] });
-            assert!(frame.texts.iter().any(|t| t.text == "Artist"));
-            d.open_menu(None, (450.0, 60.0), &mut Fixed, 1.0);
-            assert!(!d.frame(1.0, &mut Fixed, 1.0).texts.iter().any(|t| t.text == "Current"));
-            d.menu = None;
-            d.settings.lyrics_placement = "dock".into();
-            let inline = d.frame(1.0, &mut Fixed, 1.0);
-            assert!(inline.texts.iter().any(|t| t.text == "Current" && t.y >= inline.pill[1] && t.y < inline.pill[1] + inline.pill[3]));
-            d.settings.lyrics_placement = "outside".into();
-            d.widgets.data.apply("media:state", serde_json::json!({
-                "available":true, "artist":"Artist", "title":"Title", "status":"Paused",
-                "durationMs":10000, "positionMs":3500
-            }));
-            assert!(d.frame(1.0, &mut Fixed, 1.0).texts.iter().any(|t| t.text == "Next"));
-            d.settings.show_lyrics = false;
-            assert!(!d.frame(1.0, &mut Fixed, 1.0).texts.iter().any(|t| t.text == "Next"));
-            d.settings.show_lyrics = true;
-            d.widgets.data.apply("lyrics", serde_json::json!({"key":"old", "lines":[[0,"Old"]]}));
-            assert!(!d.frame(1.0, &mut Fixed, 1.0).texts.iter().any(|t| t.text == "Old"));
-        }
-    }
-
-    #[test]
-    fn bass_light_triggers_once_per_peak_and_stays_on_the_caption() {
-        let (mut settings, _) = Settings::parse("{}");
-        assert!(!settings.lyrics_bass_light);
-        settings.lyrics_bass_light = true;
-        assert!(Settings::parse(&serde_json::to_string(&settings).unwrap()).0.lyrics_bass_light);
-        let mut pulse = LyricPulse::default();
-        assert!(pulse.highlights(210.0, 30.0).is_none());
-        pulse.step(0.20, 0.01);
-        pulse.step(0.20, 0.12);
-        let (first, width, a) = pulse.highlights(210.0, 30.0).unwrap();
-        assert!(a > 0.5 && first > width * 0.5);
-        assert!(pulse.highlights(31.0, 30.0).is_none());
-        pulse.step(0.20, 0.22);
-        let (next, _, _) = pulse.highlights(210.0, 30.0).unwrap();
-        assert!(next > first && next + width * 0.5 <= 90.0);
-        pulse.step(0.20, 0.15);
-        assert!(pulse.highlights(210.0, 30.0).is_none());
-        pulse.step(0.0, 0.01);
-        pulse.step(0.20, 0.01);
-        assert!(pulse.strength > 0.0);
-        let mut d = dock(Lang::En);
-        d.settings.sound_wave = false;
-        d.settings.lyrics_bass_light = true;
-        d.lyric_pulse = pulse;
-        assert!(d.step_beat(0.01, false).is_none());
-        assert_eq!(d.lyric_pulse.strength, 0.0);
-        d.lyric_pulse.step(0.20, 0.01);
-        d.widgets.data.apply("media:state", serde_json::json!({"status":"Paused"}));
-        assert!(d.step_beat(0.01, true).is_none());
-        assert_eq!(d.lyric_pulse.strength, 0.0);
-    }
-
-    #[test]
-    fn the_music_wave_follows_its_slider_and_stays_in_the_window() {
-        // A loud beat: four times the crest from 50 % to 200 %, where every setting used to level off at 18 px.
-        assert!((wave_height(2.0, 2.0) / wave_height(2.0, 0.5) - 4.0).abs() < 1e-3);
-        assert!(wave_height(2.0, 2.0) > 4.0 * 18.0 && wave_height(0.5, 2.0) > 18.0);
-        assert!(wave_height(0.2, 1.0) < wave_height(0.6, 1.0) && wave_height(0.0, 2.0) == 0.0);
-        // A player at 15 % volume (0.39 after the square root) swells the glass like a loud one; a loud one is untouched.
-        assert!((0.39 * beat_gain(0.39) - 0.8).abs() < 1e-3 && beat_gain(0.95) == 1.0 && beat_gain(0.0) == 5.0);
-        // Tallest crest, the droplet on it (its 13.71 - 5.21 px peak) and the soft shadow: nothing cut at the window top.
-        assert!(WAVE_MAX + 8.5 + 8.0 <= PAD + COMPACT_ROOM);
     }
 
     #[test]

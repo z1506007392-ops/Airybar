@@ -27,8 +27,8 @@ mod clock;
 mod day;
 pub mod devices;
 mod folder;
-pub(crate) mod media;
-pub use media::{frame_file, frame_ratio, frame_with_ratio, FRAME_MAX_RATIO};
+mod frame;
+pub use frame::{frame_file, frame_ratio, frame_with_ratio, FRAME_MAX_RATIO};
 mod notifications;
 mod provider;
 mod search;
@@ -159,7 +159,6 @@ struct StoredItem {
 const DEFAULT_LAYOUT: &[(&str, &str, &str)] = &[
     ("apps-default", "apps", "auto"),
     ("search-default", "search", "2x1"),
-    ("media-default", "media", "2x1"),
     ("calendar-default", "calendar", "2x1"),
     ("cpu-default", "cpu", "1x1"),
     ("weather-default", "weather", "2x1"),
@@ -195,7 +194,7 @@ pub fn note_with_ratio(data: &Data, id: &str, ratio: f32) -> String {
 /// Every widget id of the registry, with its default span (`apps` is the dock's own app strip).
 pub const KNOWN: &[(&str, &str)] = &[
     ("apps", "auto"),
-    ("media-frame", "auto"), ("media", "2x1"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
+    ("media-frame", "auto"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
     ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
@@ -244,7 +243,6 @@ pub enum Need {
     Audio,
     /// The per-app mixer (only while the volume flyout is open).
     Mixer,
-    Media,
     Clipboard,
     /// The HTTPS providers (weather, calendar).
     Providers,
@@ -389,7 +387,7 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     system::make(id)
         .or_else(|| devices::make(id))
         .or_else(|| audio::make(id))
-        .or_else(|| media::make(id))
+        .or_else(|| frame::make(id))
         .or_else(|| clock::make(id))
         .or_else(|| search::make(id))
         .or_else(|| tray::make(id))
@@ -706,12 +704,6 @@ impl Widgets {
             }
             ui.id_base = i as u64 * 1_000_003;
             ui.open = open == Some(i);
-            if !self.side && cx.settings.lyrics_placement == "outside" && clipped.is_none_or(|c| {
-                let center = r[0] + r[2] / 2.0;
-                center >= c.rect[0] && center <= c.rect[0] + c.rect[2]
-            }) {
-                ui.dock_lyric = Some(&mut out.lyric);
-            }
             self.inst[i].tile(&mut ui, r, span_on(self.items[i].span, self.side));
             out.moving |= ui.moving;
             self.want_icons.append(&mut ui.icons);
@@ -922,7 +914,6 @@ impl Widgets {
 pub struct Frame<'p> {
     pub painter: &'p mut crate::ui::paint::Painter,
     pub acts: Vec<Act>,
-    pub lyric: Option<(f32, String)>,
     pub moving: bool,
     pub wake: Option<f32>,
 }
@@ -972,7 +963,7 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 43, "the widgets this build ships");
+        assert_eq!(KNOWN.len(), 42, "the widgets this build ships");
     }
 
     #[test]

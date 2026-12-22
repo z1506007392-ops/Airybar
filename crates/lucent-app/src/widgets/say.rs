@@ -31,7 +31,7 @@ enum W {
     Big, Small,
     // Things
     Sound, Mute, Unmute, Bright, Screen, Dark, Light, Mode, Wifi, Bluetooth, Hotspot, Mic, Music, Pc, Session, Lock, Sleep, Restart,
-    Shutdown, Desktop, Ram, Saver, Dnd, Dock, Colour, Theme, Lyrics, Bulge, Game, Shot, TaskMgr, Settings, Clipboard, Folder,
+    Shutdown, Desktop, Ram, Saver, Dnd, Dock, Colour, Theme, Game, Shot, TaskMgr, Settings, Clipboard, Folder,
     Downloads, Documents, Pictures, Trash,
     /// Small words that carry nothing here.
     Filler,
@@ -90,8 +90,6 @@ const VOC: &[(W, &str)] = &[
     (Dock, "dock barre barres bar taskbar lucent barra leiste taskleiste balk taakbalk cubuk cubugu панель панели док شريط الشريط نوار ドック バー 독 작업표시줄 任务栏 程序坞"),
     (Colour, "couleur couleurs accent color colour colores farbe akzent colore cor cores kleur renk rengi цвет لون رنگ 色 색 색상 颜色"),
     (Theme, "theme themes tema thema тему тема السمه پوسته テーマ 테마 主题"),
-    (Lyrics, "paroles parole lyrics letra letras liedtext songtext testo testi songteksten sozleri текст كلمات متن 歌詞 가사 歌词"),
-    (Bulge, "bulle bulles bulge bubble bubbles visualiseur visualizer burbuja blase bolla bolha bubbel balon пузырь فقاعه バブル 버블 气泡"),
     (Game, "jeu jeux gaming gamer game juego juegos spiel gioco giochi jogo jogos spel oyun игра игровой العاب لعب بازی ゲーム 게임 游戏"),
     (Shot, "capture screenshot screenshots captura bildschirmfoto screenshotten schermafbeelding schermata скриншот لقطه اسکرینشات スクリーンショット スクショ 스크린샷 캡처 截图 截屏"),
     (TaskMgr, "taskmanager taskmgr gorevyoneticisi タスクマネージャー 작업관리자 任务管理器"),
@@ -392,12 +390,6 @@ fn says(q: &str, lang: Lang) -> Vec<Say> {
     }
     if s.is(Wifi) && s.on_off().is_some() {
         return flag(ui(lang, "sysmenu.wifi"), &|on| Act::Radio("wifi", on));
-    }
-    if s.is(Lyrics) {
-        return flag(ui(lang, "settings.showLyrics"), &tweak("lyrics"));
-    }
-    if s.is(Bulge) {
-        return flag(ui(lang, "settings.soundWave"), &tweak("wave"));
     }
     if s.is(Game) && s.is(Mode) {
         return flag(ui(lang, "settings.gameMode"), &tweak("game"));
