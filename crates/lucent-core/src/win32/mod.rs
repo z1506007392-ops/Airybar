@@ -25,7 +25,6 @@ pub mod microphone;
 pub mod os;
 pub mod power;
 pub mod recent;
-pub mod screen_time;
 pub mod sentinel;
 pub mod taskbar;
 pub mod telemetry;

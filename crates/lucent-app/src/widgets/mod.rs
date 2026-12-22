@@ -190,7 +190,7 @@ pub fn note_with_ratio(data: &Data, id: &str, ratio: f32) -> String {
 /// Every widget id of the registry, with its default span (`apps` is the dock's own app strip).
 pub const KNOWN: &[(&str, &str)] = &[
     ("apps", "auto"),
-    ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
+    ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
     ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
@@ -282,7 +282,6 @@ pub enum Need {
     /// System monitor flyout snapshot.
     Details,
     Desktops,
-    ScreenTime,
     /// The launcher index (search).
     AppIndex,
     Tray,
@@ -982,7 +981,7 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 40, "the widgets this build ships");
+        assert_eq!(KNOWN.len(), 39, "the widgets this build ships");
     }
 
     #[test]
