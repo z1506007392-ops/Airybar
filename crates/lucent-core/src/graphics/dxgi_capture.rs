@@ -140,6 +140,13 @@ const PARK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long AcquireNextFrame blocks (in the kernel) waiting for the desktop to change.
 const ACQUIRE_TIMEOUT_MS: u32 = 250;
 
+/// The dock or Settings waits for a picture of its new place. Each flag counts only while its window is captured: it stays
+/// set while there is none (Settings closed).
+fn place_waiting() -> bool {
+    let (dock, panel) = targets();
+    (dock.is_some() && FORCE_FULL.load(Ordering::SeqCst)) || (panel.is_some() && PANEL_FORCE.load(Ordering::SeqCst))
+}
+
 /// Sleep until `FRAME_BUDGET` after `started`, less when a new place is waiting for its picture (`forced`).
 fn pace(started: Instant, forced: impl Fn() -> bool) {
     loop {
@@ -1466,7 +1473,7 @@ pub fn start(sink: Sink) {
                 // Cap the loop at 15 fps whether or not a region changed: changes elsewhere on screen
                 // (video, scrolling) would otherwise wake this thread at the refresh rate. DXGI
                 // accumulates dirty rects across the frames skipped meanwhile.
-                pace(started, || FORCE_FULL.load(Ordering::SeqCst) || PANEL_FORCE.load(Ordering::SeqCst));
+                pace(started, place_waiting);
             }
         })
         .expect("spawn DXGI capture thread");
