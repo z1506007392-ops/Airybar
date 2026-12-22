@@ -31,3 +31,18 @@ pub fn log(msg: &str) {
         let _ = writeln!(&*f, "{at} {msg}");
     }
 }
+
+// ---- comparison build only: which way the glass is made, and what was done.
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+pub const NEW_15: u32 = 0;
+pub const OLD_15: u32 = 1;
+pub const NEW_30: u32 = 2;
+pub static MODE: AtomicU32 = AtomicU32::new(NEW_15);
+/// Pictures taken, of these on the graphics card, bars drawn.
+pub static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+pub fn count(i: usize) {
+    COUNTS[i].fetch_add(1, Relaxed);
+}
+pub fn flag(name: &str) -> bool {
+    std::env::var_os(name).is_some()
+}

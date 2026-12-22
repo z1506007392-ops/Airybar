@@ -741,6 +741,68 @@ fn pdh_array(counter: PDH_HCOUNTER, format: PDH_FMT) -> Vec<(String, f64)> {
     }
 }
 
+/// Comparison build only: what processes ask of the graphics cards between `start` and `read`.
+pub struct GpuMeter(Pdh);
+impl GpuMeter {
+    pub fn start() -> Option<GpuMeter> {
+        Pdh::open(&MONITOR_COUNTERS[..1]).map(GpuMeter)
+    }
+    /// Percent of a card for each process (all its engines), and the busiest engine as Task Manager has it.
+    pub fn read(&self, pids: &[u32]) -> (Vec<f64>, f64) {
+        self.0.collect();
+        let all = self.0.counters[0].map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).unwrap_or_default();
+        (pids.iter().map(|p| all.iter().filter(|(n, _)| n.starts_with(&format!("pid_{p}_"))).map(|(_, v)| v).sum()).collect(), gpu_busy(&all))
+    }
+}
+
+pub fn process_named(name: &str) -> Option<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok && found.is_none() {
+            let exe = String::from_utf16_lossy(&e.szExeFile);
+            found = exe.trim_end_matches('\0').split('\0').next().is_some_and(|n| n.eq_ignore_ascii_case(name)).then_some(e.th32ProcessID);
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+        found
+    }
+}
+
+pub fn private_bytes(pid: u32) -> usize {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let _ = GetProcessMemoryInfo(h, (&raw mut m).cast::<PROCESS_MEMORY_COUNTERS>(), std::mem::size_of_val(&m) as u32);
+            let _ = windows::Win32::Foundation::CloseHandle(h);
+        }
+    }
+    m.PrivateUsage
+}
+
+pub fn card_names() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return out };
+        let mut i = 0;
+        while let Ok(a) = factory.EnumAdapters1(i) {
+            i += 1;
+            if let Ok(d) = a.GetDesc1() {
+                let name = crate::win32::from_wide(&d.Description);
+                if d.VendorId != 0x1414 && !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Task Manager's GPU figure: per engine, the sum over processes; then the busiest engine.
 /// Instances look like `pid_1234_luid_0x0_0xD1C3_phys_0_eng_0_engtype_3D`.
 fn gpu_busy(instances: &[(String, f64)]) -> f64 {

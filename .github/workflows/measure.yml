@@ -1,0 +1,33 @@
+name: compare
+on:
+  push:
+    branches: [glass/compare]
+permissions:
+  contents: read
+concurrency:
+  group: compare
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { cache-directories: C:/BuildCache/lucent-optimized, cache-on-failure: false, save-if: false, shared-key: "", key: "" }
+      - shell: powershell
+        run: |
+          cargo build --profile dist -p lucent-app
+          mkdir C:/exe
+          Copy-Item C:/BuildCache/lucent-optimized/dist/lucent-obsidian.exe C:/exe/lucent-obsidian-preview.exe
+          python -m pip install pillow
+      - uses: actions/upload-artifact@v4
+        with: { name: lucent-obsidian-preview, path: C:/exe/lucent-obsidian-preview.exe }
+      - shell: powershell
+        continue-on-error: true
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python measure/compare.py C:/exe/lucent-obsidian-preview.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: measure, path: measure-out }

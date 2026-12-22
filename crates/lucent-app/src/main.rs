@@ -28,6 +28,7 @@
 pub static RTSSHooksCompatibility: u32 = 0;
 
 mod event_toasts;
+mod compare;
 mod diag;
 mod dock;
 mod motion;
@@ -233,7 +234,7 @@ fn parse_args() -> Result<Options, String> {
             "--demo-toasts" => o.demo_toasts = true,
             "--open-picker" => o.open_picker = true,
             "--setup-wizard" => o.setup_wizard = true,
-            RESTART_FLAG => {}
+            RESTART_FLAG | compare::BAR => {}
             "--open-settings" => {
                 let tab = args.peek().and_then(|a| settings::Tab::parse(a));
                 if tab.is_some() {
@@ -1070,6 +1071,7 @@ impl Bar {
             self.window.pre_present_notify();
             let started = Instant::now();
             // The scene cache is valid only after the swapchain accepts the frame.
+            lucent_core::perf::count(2);
             if !self.renderer.render(&glass, &cards, &frame.quads, &frame.texts, frame.over) {
                 self.dirty = true;
                 if cfg!(debug_assertions) {
@@ -1718,12 +1720,13 @@ impl App {
                 g
             }
         };
-        let body = if gpu.is_software && body == Body::Live {
+        let force_live = lucent_core::perf::flag("LUCENT_FORCE_LIVE");
+        let body = if gpu.is_software && body == Body::Live && !force_live {
             Body::Solid
         } else {
             body
         };
-        if gpu.is_software {
+        if gpu.is_software && !force_live {
             lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {label} drawn by the processor, no graphics card could"));
             if self.body == Body::Live {
                 self.body = Body::Solid;
@@ -4206,8 +4209,11 @@ fn main() {
     if args.first().is_some_and(|a| a == win_key::WINKEY_FLAG) {
         return win_key::run_helper(&args[1..]);
     }
-    // Own settings / layout / db, apart from the Tauri Lucent's.
-    lucent_core::storage::db::set_data_folder("lucent-obsidian");
+    if args.is_empty() {
+        return compare::run();
+    }
+    let comparing = args.iter().any(|a| a == compare::BAR);
+    lucent_core::storage::db::set_data_folder(if comparing { compare::FOLDER } else { "lucent-obsidian" });
     // Every panic reaches exit.log, also when Lucent (Tauri) owns the taskbar and the crash guards are not armed.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -4230,6 +4236,7 @@ fn main() {
     if std::env::args().any(|a| a == shell::QUIT_FLAG) {
         std::process::exit(if shell::quit_running(std::time::Duration::from_secs(10)) { 0 } else { 1 });
     }
+    compare::follow();
     let options = match parse_args() {
         Ok(o) => o,
         Err(err) => {
@@ -4270,6 +4277,9 @@ fn main() {
     let mut settings = Settings::load(&db);
     if old_animations && settings.save(&db).is_ok() {
         apps_enum::restore_window_transitions();
+    }
+    if comparing {
+        compare::settings(&mut settings);
     }
     lucent_core::win32::desktop_icons::set_double_click_enabled(settings.desktop_double_click_icons);
     if let Some(theme) = &options.theme {
@@ -4342,7 +4352,7 @@ fn main() {
     // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
     lucent_core::storage::secrets::prune(host.db());
     let db_start_pins: Option<Vec<serde_json::Value>> = stored_start_pins(host.db());
-    let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).filter(|_| !comparing).unwrap_or_default();
     let body = if options.test_pill { body } else { shared_body(&settings, &screen_settings, dxgi_capture::live_supported()) };
     let mut app = App {
         options,

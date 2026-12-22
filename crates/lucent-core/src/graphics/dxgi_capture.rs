@@ -135,6 +135,9 @@ const POINTER_BOX: (i32, i32, i32, i32) = (-16, -16, 112, 112);
 /// The glass follows what moves behind it at most 15 times a second: each picture is read back, blurred and drawn again,
 /// by far the most Lucent costs. The bar's own animations are drawn at the screen's rate over the last picture.
 const FRAME_BUDGET: Duration = Duration::from_millis(1000 / 15);
+fn frame_budget() -> Duration {
+    if crate::perf::MODE.load(Ordering::Relaxed) == crate::perf::NEW_30 { FORCED_BUDGET } else { FRAME_BUDGET }
+}
 /// A bar that moved or changed size gets its picture sooner.
 const FORCED_BUDGET: Duration = Duration::from_millis(1000 / 30);
 /// Extra desktop captured around the pill (physical px, clamped to the monitor) so the blur can
@@ -156,10 +159,10 @@ fn place_waiting() -> bool {
 fn pace(started: Instant, forced: impl Fn() -> bool) {
     loop {
         let spent = started.elapsed();
-        if spent >= FRAME_BUDGET || (spent >= FORCED_BUDGET && forced()) {
+        if spent >= frame_budget() || (spent >= FORCED_BUDGET && forced()) {
             return;
         }
-        let next = if spent < FORCED_BUDGET { FORCED_BUDGET } else { FRAME_BUDGET };
+        let next = if spent < FORCED_BUDGET { FORCED_BUDGET } else { frame_budget() };
         std::thread::sleep((next - spent).min(Duration::from_millis(17)));
     }
 }
@@ -1165,13 +1168,17 @@ impl Capture {
     /// The dock region published to `target`, on the graphics card when `label` draws on this one, else through memory.
     /// The new sequence number, or None when it is the frame already published.
     fn read_dock(&mut self, label: &str, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
-        if DRAWN_ON.lock().get(label) == Some(&self.screen.card) {
+        if crate::perf::MODE.load(Ordering::Relaxed) != crate::perf::OLD_15 && DRAWN_ON.lock().get(label) == Some(&self.screen.card) {
             let screen = self.screen.clone();
             let gpu = self.gpu.get_or_insert_with(|| GpuCopy::new(&screen.device, &screen.context).map_err(|e| exit_log(&format!("live glass through memory: {e}"))).ok());
             if let Some(copy) = gpu {
                 match copy.publish(frame_tex, local, inner, [self.desktop.left + local.left, self.desktop.top + local.top], &SEQ, target) {
                     Ok(Some(seq)) => {
                         self.staging[0] = None;
+                        if seq.is_some() {
+                            crate::perf::count(0);
+                            crate::perf::count(1);
+                        }
                         return Ok(seq);
                     }
                     // What changed is still not shown, and the desktop may not change again: taken anew.
@@ -1186,7 +1193,11 @@ impl Capture {
                 }
             }
         }
-        self.read_region(frame_tex, local, inner, 0, target)
+        self.read_region(frame_tex, local, inner, 0, target).inspect(|seq| {
+            if seq.is_some() {
+                crate::perf::count(0);
+            }
+        })
     }
 
     /// Copy the dock region into the shared, reused frame buffer. Returns the new sequence number,
