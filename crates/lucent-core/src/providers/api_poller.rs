@@ -74,10 +74,28 @@ impl Ctx {
 // HTTP helpers
 // ---------------------------------------------------------------------------------------------
 
+/// The most a weather or calendar answer may weigh: a server that keeps sending (broken or hostile) cannot fill the memory.
+pub const MAX_BODY: usize = 16 * 1024 * 1024;
+
+/// The body as text, refused past `max` bytes (the declared length is checked first, then what actually arrives).
+pub async fn text_capped(mut resp: reqwest::Response, max: usize) -> R<String> {
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(format!("answer larger than {} MB", max / 1024 / 1024));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > max {
+            return Err(format!("answer larger than {} MB", max / 1024 / 1024));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 async fn send_json(req: RequestBuilder) -> R<Value> {
     let resp = req.send().await.map_err(|e| format!("network error: {e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| e.to_string())?;
+    let text = text_capped(resp, MAX_BODY).await?;
     if !status.is_success() {
         let snippet: String = text.chars().take(160).collect();
         return Err(format!("HTTP {}: {}", status.as_u16(), snippet.trim()));
