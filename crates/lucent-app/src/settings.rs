@@ -994,9 +994,6 @@ fn build() -> Table {
     b.sec(K("settings.dock"), None);
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
     b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
-    b.row(K("settings.dynamicNotch"), Some("settings.dynamicNotchHint"), toggle!(dynamic_notch));
-    b.row(Label::Bi("Verrouiller l'encoche (seul le cadenas reste cliquable)", "Lock the notch (only its padlock stays clickable)"), None, toggle!(notch_locked)).show = |s| s.dynamic_notch;
-    b.row(Label::Bi("Encoche en verre dans les jeux", "Glass notch over games"), None, toggle!(notch_game_glass)).show = |s| s.dynamic_notch && matches!(s.theme.as_str(), "liquid-glass" | "matte-glass");
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
         K("settings.appsMax"),
@@ -1820,9 +1817,6 @@ impl State {
         }
         if matches!(row.label, Label::TrayFlyout(0)) {
             return Some((tray_flyout_text(lang, 2).to_string(), false));
-        }
-        if matches!(row.label, Label::Bi(_, "Glass notch over games")) {
-            return Some((lucent_core::i18n::bi(lang, "Réduit un peu les images par seconde, et NVIDIA ne peut plus enregistrer le jeu", "Lowers the frame rate a little, and NVIDIA can no longer record the game").to_string(), false));
         }
         row.hint.map(|h| (tr(lang, h).to_string(), false))
     }

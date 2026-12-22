@@ -135,22 +135,14 @@ pub enum Command {
     MoveWidget(String, String, bool),
     /// Remove this widget instance from the stored layout (its drop already melted out of the capsule).
     RemoveWidget(String),
-    /// A widget pulled off the bar and dropped at this point (CSS px in the dock window): it leaves the bar and floats
-    /// there (`pinned.rs`).
-    FloatWidget(widgets::Item, (f32, f32)),
     /// Start button right-click Â« Image ou GIFâ€¦ Â»: pick a picture for it.
     PickStartPicture,
     /// Start button right-click Â« RÃ©initialiser l'image Â».
     ResetStartPicture,
-    /// Image widget right-click: pick its picture (instance).
-    PickFramePicture(String),
     /// Pick a picture for this dock app (app id), or go back to its own icon.
     PickAppIcon(String),
     ResetAppIcon(String),
-    /// Float a copy of this `widget_media` file; or pick one to float.
-    FloatPicture(String),
-    FloatNew,
-    /// Save a note (an Image widget's width after an edge drag).
+    /// Save a note (a folder widget's width after an edge drag).
     SaveNote(String, String),
     /// A widget's side dragged to a new size (instance, span).
     SetSpan(String, Span),
@@ -262,7 +254,8 @@ struct BarDrag {
     start: f32,
 }
 
-/// A widget pulled off the bar: past `PULL_OUT` from the capsule it floats where it is released.
+/// A widget pulled off the bar: past `PULL_OUT` from the capsule an auto-width one is removed on release, any other
+/// flows back into its slot.
 struct Pull {
     k: usize,
     at: (f32, f32),
@@ -477,8 +470,6 @@ pub struct Dock {
     pub melt: Option<Melt>,
     /// The widget removed last (its index and instance), until the stored layout drops it.
     leaving: Option<(usize, String)>,
-    /// A floating widget card being carried near this bar (CSS px in this window), for the liquid reach.
-    pub lure: Option<[f32; 4]>,
     /// Lucent's Start menu pins (launch paths), for the Â« Ã‰pingler au menu DÃ©marrer Â» choice.
     pub start_pins: Vec<String>,
     start_list: Option<Vec<serde_json::Value>>,
@@ -591,7 +582,6 @@ impl Dock {
             sdrag: None,
             melt: None,
             leaving: None,
-            lure: None,
             start_pins: Vec::new(),
             start_list: None,
             placed: 0.0,
@@ -1029,7 +1019,7 @@ impl Dock {
 
     /// Something is animating that the scene must keep drawing (a widget drop).
     pub fn dropping(&self) -> bool {
-        self.melt.is_some() || self.pull.is_some() || self.lure.is_some()
+        self.melt.is_some() || self.pull.is_some()
     }
 
     /// The app icon's resting rect (no magnification, no slide), CSS px in the window.
@@ -2289,19 +2279,15 @@ impl Dock {
         }
     }
 
-    /// A pulled widget: a glass card of its size follows the pointer, rimmed once release takes it off
-    /// the bar (accent: it floats there; red: an auto-width widget, removed).
+    /// A pulled widget: a glass card of its size follows the pointer, rimmed in red once release takes it off the bar
+    /// (an auto-width widget).
     fn paint_pull(&self, p: &mut Painter, tiles: &[(usize, [f32; 4])]) {
         let Some(pl) = &self.pull else { return };
         let Some(&(_, r)) = tiles.iter().find(|(k, _)| *k == pl.k) else { return };
         let (dx, dy) = (self.cursor.0 - pl.at.0, self.cursor.1 - pl.at.1);
         let t = &self.theme;
         let auto = self.widgets.items.get(pl.k).is_some_and(|it| it.span == Span::Auto);
-        let rim = match (pl.out, auto) {
-            (true, true) => [0.94, 0.33, 0.31, 0.9],
-            (true, false) => t.accent,
-            _ => t.track,
-        };
+        let rim = if auto { [0.94, 0.33, 0.31, 0.9] } else { t.track };
         let radius = widgets::card_radius(self.radius(), &self.size);
         // The glass drop is the widget now; the card only shows once it has let go of the bar.
         if pl.out {
@@ -2712,22 +2698,6 @@ impl Dock {
         self.resize.is_some() || (self.press.is_none() && self.menu.is_none() && (self.bar_handle(self.cursor).is_some() || self.edge_at(self.cursor).is_some()))
     }
 
-    /// A pulled widget past `PULL_OUT` leaves the bar at once: its floating window takes over and follows the pointer
-    /// (main.rs starts Windows' move loop on it), instead of a ghost clipped to the dock window. Auto-width widgets
-    /// cannot stand alone: they keep the ghost and are removed on release.
-    pub fn tear_off(&mut self) -> Option<Command> {
-        let pl = self.pull.as_ref().filter(|pl| pl.out)?;
-        let item = self.widgets.items.get(pl.k).filter(|it| it.span != Span::Auto)?.clone();
-        let pl = self.pull.take()?;
-        let p = self.cursor;
-        self.press = None;
-        self.widgets.input.press_at = None;
-        // Where the widget sits on the bar, read before it leaves (after, its slot is gone and the card jumped up).
-        let r = self.rect_of(&Key::Widget(pl.k), self.widgets.widths.get(pl.k).copied().unwrap_or(0.0));
-        let _ = self.remove_widget(pl.k);
-        Some(Command::FloatWidget(item, (r[0] + p.0 - pl.at.0, r[1] + p.1 - pl.at.1)))
-    }
-
     pub fn pointer_up(&mut self, button: Button, p: (f32, f32), m: &mut dyn Measure, s: f32) -> Option<Command> {
         if button == Button::Left && self.tray_press.is_some() {
             return self.release_tray(p);
@@ -2772,8 +2742,10 @@ impl Dock {
         if let Some(pl) = self.pull.take() {
             self.press = None;
             self.widgets.input.press_at = None;
-            if !pl.out {
-                // Let go near the bar: the drop flows back into its slot.
+            // The app strip, tray and other auto-width widgets: pulling them off removes them.
+            let removes = pl.out && self.widgets.items.get(pl.k).is_some_and(|it| it.span == Span::Auto);
+            if !removes {
+                // Let go: the drop flows back into its slot.
                 let lift = if self.top() { p.1 - pl.at.1 } else { pl.at.1 - p.1 };
                 if lift > 2.0 {
                     let th = widgets::tile_height(&self.size);
@@ -2783,13 +2755,7 @@ impl Dock {
                 }
                 return None;
             }
-            // The app strip, tray and other auto-width widgets cannot stand alone: pulling them off removes them.
-            let item = self.widgets.items.get(pl.k)?.clone();
-            let removed = self.remove_widget(pl.k);
-            // The card lands where its ghost was drawn: the tile moved by the pointer travel.
-            let r = self.widgets.tiles.get(pl.k).copied().unwrap_or([p.0, p.1, 0.0, 0.0]);
-            let at = (r[0] + p.0 - pl.at.0, r[1] + p.1 - pl.at.1);
-            return if item.span == Span::Auto { removed } else { Some(Command::FloatWidget(item, at)) };
+            return self.remove_widget(pl.k);
         }
         if let Some(rz) = self.resize.take() {
             self.press = None;
@@ -3120,8 +3086,7 @@ impl Dock {
             }
             (None, Some(Key::Widget(k))) => {
                 let name = self.widgets.items.get(*k).map_or("", |it| crate::picker::widget_name(self.lang, &it.widget));
-                let frame = self.widgets.items.get(*k).filter(|it| it.widget == "media-frame").map(|it| widgets::frame_file(&self.widgets.data, &it.instance).is_some());
-                (Target::Widget(*k), menu::widget_entries(self.lang, i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)]), frame, self.settings.lock_widgets, self.widgets.items.get(*k).is_some_and(|it| widgets::has_options(&it.widget))))
+                (Target::Widget(*k), menu::widget_entries(self.lang, i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)]), self.settings.lock_widgets, self.widgets.items.get(*k).is_some_and(|it| widgets::has_options(&it.widget))))
             }
             (None, Some(Key::Start)) => {
                 let mut e = menu::start_entries(self.lang, self.settings.start_button_image_path.is_some() || self.settings.start_button_windows_logo);
@@ -3236,13 +3201,7 @@ impl Dock {
         let Some(k) = self.widgets.items.iter().position(|it| it.instance == instance) else { return };
         let th = widgets::tile_height(&self.size);
         let top = DROP_REACH - self.size.height * 0.5 - th * 0.5;
-        // Dragged back from the screen: it falls in from where the floating card was.
-        let (from, sx) = match self.lure.take() {
-            // A bar taller than the drop reach puts `top` below zero, and a clamp with its bounds the wrong way round panics.
-            Some(l) => (self.lure_rise(l).clamp(0.0, top.max(0.0)), l[0] + l[2] / 2.0 - (self.pill()[0] + self.pill()[2] / 2.0)),
-            None => (top, f32::NAN),
-        };
-        self.melt = Some(Melt { x: 0.0, size: th, t: 0.0, out: false, key: Some(k), from, sx });
+        self.melt = Some(Melt { x: 0.0, size: th, t: 0.0, out: false, key: Some(k), from: top, sx: f32::NAN });
     }
 
     /// The glass drop for this frame: `[x, y, r, k]` from the pill centre (CSS px), zeros when none plays.
@@ -3250,40 +3209,7 @@ impl Dock {
         if let Some(d) = self.melt {
             return d.shape(self.size.height, self.top());
         }
-        self.pull_blob().or_else(|| self.lure_blob()).map_or([0.0; 4], |(b, _)| b)
-    }
-
-    /// The widget a floating card carried over this bar would land in front of (its instance); None = at the end.
-    pub fn drop_before(&self) -> Option<String> {
-        let l = self.lure?;
-        let cx = l[0] + l[2] / 2.0;
-        self.widgets.items.iter().enumerate().find(|(k, _)| {
-            let r = self.rect_of(&Key::Widget(*k), self.widgets.widths.get(*k).copied().unwrap_or(0.0));
-            r[2] > 0.0 && r[0] + r[2] / 2.0 > cx
-        }).map(|(_, it)| it.instance.clone())
-    }
-
-    /// How far a floating card at `l` (CSS px in this window) sits off the capsule, toward the screen centre.
-    fn lure_rise(&self, l: [f32; 4]) -> f32 {
-        let pill = self.pill();
-        let d = (pill[1] + pill[3] / 2.0) - (l[1] + l[3] / 2.0);
-        if self.top() { -d } else { d }
-    }
-
-    /// A floating widget carried near the bar: the capsule reaches for it with a liquid neck, under the card.
-    fn lure_blob(&self) -> Option<([f32; 4], f32)> {
-        let l = self.lure?;
-        let pill = self.pill();
-        let h = self.size.height;
-        let r = l[3] * 0.5;
-        let rise = self.lure_rise(l);
-        let gap = rise - h * 0.5 - r;
-        if gap > 90.0 || rise > DROP_REACH - r {
-            return None;
-        }
-        let k = h * 0.95 * (1.0 - (gap.max(0.0) / 90.0)).powf(0.7) + 2.0;
-        let x = l[0] + l[2] / 2.0 - (pill[0] + pill[2] / 2.0);
-        Some(([x, if self.top() { rise } else { -rise }, r, k], (l[2] * 0.5 - r).max(0.0)))
+        self.pull_blob().map_or([0.0; 4], |(b, _)| b)
     }
 
     /// Extra half-width of the drop (CSS px): a pulled widget keeps its own width, a melt is round.
@@ -3292,11 +3218,11 @@ impl Dock {
             let w = d.key.and_then(|k| self.widgets.widths.get(k)).copied().unwrap_or(0.0);
             return (w * 0.5 - d.size * 0.5).max(0.0) + d.size * 0.5 * d.squash();
         }
-        self.pull_blob().or_else(|| self.lure_blob()).map_or(0.0, |(_, e)| e)
+        self.pull_blob().map_or(0.0, |(_, e)| e)
     }
 
     /// While a widget is dragged off the bar: a drop under the pointer, joined to the capsule by a neck that thins as it
-    /// stretches and lets go past `PULL_OUT` (the widget card then floats on its own).
+    /// stretches and lets go past `PULL_OUT`.
     fn pull_blob(&self) -> Option<([f32; 4], f32)> {
         let pl = self.pull.as_ref()?;
         let pill = self.pill();
@@ -3356,20 +3282,14 @@ impl Dock {
             return None;
         }
         if let Target::Widget(k) = &target {
-            let inst = self.widgets.items.get(*k).map(|it| it.instance.clone());
             match action {
                 Action::RemoveWidget => return self.remove_widget(*k),
                 Action::WidgetOptions => {
                     self.widgets.open_options(*k);
                     return None;
                 }
-                Action::FramePicture => return inst.map(Command::PickFramePicture),
-                Action::FloatPicture => return inst.and_then(|i| widgets::frame_file(&self.widgets.data, &i)).map(Command::FloatPicture),
                 _ => {}
             }
-        }
-        if action == Action::FloatNew {
-            return Some(Command::FloatNew);
         }
         let app = match &target {
             Target::App(id) => Some(self.apps.iter().find(|a| &a.id == id)?),
@@ -3824,7 +3744,9 @@ mod tests {
         assert!(d.pull.is_some(), "dragging up pulls the widget off");
         d.pointer_move((at.0 + 40.0, at.1 - 400.0));
         assert!(d.pull.as_ref().is_some_and(|pl| pl.out), "past the rim it leaves the bar");
-        assert!(d.tear_off().is_some(), "the widget floats");
+        let out = d.cursor;
+        assert!(d.pointer_up(Button::Left, out, &mut Fixed, 1.0).is_none(), "let go, it flows back into its slot");
+        assert!(d.melt.is_some_and(|m| !m.out && m.key == Some(k)));
         assert!(d.wdrag.is_none(), "the sideways drag went with it, it cannot keep the next widget");
         assert!(!d.holds_pointer(), "nothing holds the bar open");
     }
@@ -3917,7 +3839,7 @@ mod tests {
                 d.pointer_move((at.0 + to.0, at.1 + to.1));
                 assert_eq!(d.wdrag.is_some() || d.pull.is_some(), !locked, "{to:?}");
             }
-            let menu = menu::widget_entries(Lang::En, "Remove Clock", None, locked, false);
+            let menu = menu::widget_entries(Lang::En, "Remove Clock", locked, false);
             assert_eq!(menu.iter().any(|e| e.action == Action::RemoveWidget), !locked);
         }
     }

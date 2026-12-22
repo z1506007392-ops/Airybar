@@ -325,7 +325,7 @@ fn hold_shot(time: Duration) {
     wake();
 }
 
-/// Excluded again, and live glass from a fresh picture (the extra docks and the cards do it in their own loop).
+/// Excluded again, and live glass from a fresh picture (the extra docks do it in their own loop).
 fn end_shot() {
     if SHOT_UNTIL.lock().take().is_none() {
         return;
@@ -400,8 +400,8 @@ pub fn set_extra_enabled(enabled: bool) {
     if EXTRA_ENABLED.swap(enabled, Ordering::SeqCst) == enabled || enabled {
         return;
     }
-    // Off: each thread sees its slot gone and ends; the docks show in captures again. Floating cards keep theirs.
-    let slots: Vec<Arc<ExtraSlot>> = EXTRAS.lock().extract_if(|label, _| label.starts_with("dock")).map(|(_, s)| s).collect();
+    // Off: each thread sees its slot gone and ends; the docks show in captures again.
+    let slots: Vec<Arc<ExtraSlot>> = EXTRAS.lock().drain().map(|(_, s)| s).collect();
     for slot in slots {
         set_affinity(slot.hwnd, WDA_NONE);
     }
@@ -410,15 +410,6 @@ pub fn set_extra_enabled(enabled: bool) {
 /// An extra dock reported its pill (screen px): start its capture, or move it.
 pub fn set_extra_rect(label: &str, hwnd: isize, rect: RECT) {
     if !EXTRA_ENABLED.load(Ordering::SeqCst) {
-        return;
-    }
-    set_overlay_rect(label, hwnd, rect);
-}
-
-/// A floating card with live glass (the mini player): its own capture behind `rect`, whatever « tous les écrans » says.
-/// Like every live glass it needs a liquid-glass theme; with « Visible dans les captures » it is a still.
-pub fn set_overlay_rect(label: &str, hwnd: isize, rect: RECT) {
-    if !live_supported() {
         return;
     }
     let mut map = EXTRAS.lock();
@@ -438,13 +429,6 @@ pub fn set_overlay_rect(label: &str, hwnd: isize, rect: RECT) {
     let _ = std::thread::Builder::new().name(format!("lucent-dxgi-{label}")).spawn(move || extra_loop(label, slot));
 }
 
-/// A floating card closed or left live glass: end its capture (its thread sees the slot gone).
-pub fn clear_overlay(label: &str) {
-    if let Some(slot) = EXTRAS.lock().remove(label) {
-        set_affinity(slot.hwnd, WDA_NONE);
-    }
-}
-
 /// Run `f` on an extra dock's latest frame, if there is one.
 pub fn with_extra<T>(label: &str, f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
     let slot = EXTRAS.lock().get(label).cloned()?;
@@ -458,7 +442,6 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
     let mut failures = 0u32;
     // Snapshot mode: one still per placement, then capturable (like Settings). An extra dock's is a band along its whole
     // edge, so a clock or a track title that resizes the dock reuses it. `snapped`: the screen region it holds.
-    let overlay = !label.starts_with("dock");
     let mut snapped: Option<RECT> = None;
     let mut was_snap = false;
     loop {
@@ -472,8 +455,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         }
         // Nothing to draw: not liquid glass, or the dock hidden (fullscreen on its screen).
         // An extra dock keeps its glass when the main one has a flat look of its own (bars per screen).
-        let glass = if overlay { &ENABLED } else { &EXTRA_ENABLED };
-        let active = glass.load(Ordering::SeqCst) && unsafe { IsWindowVisible(hwnd) }.as_bool();
+        let active = EXTRA_ENABLED.load(Ordering::SeqCst) && unsafe { IsWindowVisible(hwnd) }.as_bool();
         let snap = SNAPSHOT.load(Ordering::SeqCst);
         if std::mem::replace(&mut was_snap, snap) != snap || !active {
             snapped = None;
@@ -490,7 +472,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         if let Some(read) = snapped {
             if slot.force.load(Ordering::SeqCst) {
                 let rect = slot.rect.lock();
-                match (!overlay).then(|| republish(&slot.frame, &read, &rect)).flatten() {
+                match republish(&slot.frame, &read, &rect) {
                     Some(seq) => {
                         slot.force.store(false, Ordering::SeqCst);
                         drop(rect);
@@ -500,7 +482,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                 }
             }
             if snapped.is_some() {
-                // Still taken: shows in captures, nothing duplicated until the dock or the card moves.
+                // Still taken: shows in captures, nothing duplicated until the dock moves.
                 capture = None;
                 set_affinity(slot.hwnd, WDA_NONE);
                 std::thread::sleep(Duration::from_millis(100));
@@ -535,7 +517,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
             }
         }
         let Some(cap) = capture.as_mut() else { continue };
-        let region = if snap && !overlay { still_band(&rect, &cap.desktop) } else { inflate(&rect, BLUR_MARGIN) };
+        let region = if snap { still_band(&rect, &cap.desktop) } else { inflate(&rect, BLUR_MARGIN) };
         let Some((local, pill)) = cap.local_rect(&region).zip(cap.local_rect(&rect)) else {
             std::thread::sleep(Duration::from_millis(200));
             continue;
@@ -740,8 +722,8 @@ pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
     wake();
 }
 
-/// One monitor's duplication. Windows refuses a second one of the same output in one process (E_INVALIDARG), so the bar,
-/// the notch and every floating card on a monitor share it: each used to open its own, and all but the first stayed solid.
+/// One monitor's duplication. Windows refuses a second one of the same output in one process (E_INVALIDARG), so the bar
+/// and Settings on a monitor share it: each used to open its own, and all but the first stayed solid.
 struct Screen {
     device: ID3D11Device,
     context: ID3D11DeviceContext,

@@ -27,8 +27,6 @@ mod clock;
 mod day;
 pub mod devices;
 mod folder;
-mod frame;
-pub use frame::{frame_file, frame_ratio, frame_with_ratio, FRAME_MAX_RATIO};
 mod notifications;
 mod provider;
 mod search;
@@ -54,7 +52,7 @@ use crate::ui::theme::{Size, Theme};
 /// Width of a widget tile, in grid units (`WidgetCard` / `spanCss`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Span {
-    /// Sized by its content (hidden-icons chevron, USB, image frame).
+    /// Sized by its content (hidden-icons chevron, USB, folder).
     Auto,
     One,
     Two,
@@ -168,17 +166,16 @@ const DEFAULT_LAYOUT: &[(&str, &str, &str)] = &[
 ];
 
 /// Widgets whose only size is `auto`.
-const AUTO_ONLY: &[&str] = &["apps", "media-frame", "hidden-tray", "usb", "folder"];
+const AUTO_ONLY: &[&str] = &["apps", "hidden-tray", "usb", "folder"];
 
 /// Widgets whose trailing edge drags their width smoothly (stored as `ratio` in their note `<widget>:<instance>`).
-pub const FREE_WIDTH: &[&str] = &["media-frame", "folder"];
+pub const FREE_WIDTH: &[&str] = &["folder"];
 
 /// Width in tile heights of a free-width widget, from its note id.
 pub fn note_ratio(data: &Data, id: &str) -> f32 {
     match id.split_once(':') {
         Some(("folder", _)) => folder::ratio(data.get(&format!("note:{id}")).as_str().unwrap_or_default()),
-        Some((_, inst)) => frame_ratio(data, inst),
-        None => 1.0,
+        _ => 1.0,
     }
 }
 
@@ -186,20 +183,19 @@ pub fn note_ratio(data: &Data, id: &str) -> f32 {
 pub fn note_with_ratio(data: &Data, id: &str, ratio: f32) -> String {
     match id.split_once(':') {
         Some(("folder", _)) => folder::with_ratio(data.get(&format!("note:{id}")).as_str().unwrap_or_default(), ratio),
-        Some((_, inst)) => frame_with_ratio(data, inst, ratio),
-        None => String::new(),
+        _ => String::new(),
     }
 }
 
 /// Every widget id of the registry, with its default span (`apps` is the dock's own app strip).
 pub const KNOWN: &[(&str, &str)] = &[
     ("apps", "auto"),
-    ("media-frame", "auto"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
+    ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
     ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
     ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"),
-    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"), ("notifications", "1x1"), ("wifi", "1x1"), ("desk-widgets", "1x1"),
+    ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"), ("notifications", "1x1"), ("wifi", "1x1"),
 ];
 
 /// The stored layout (`kv.layout`, JSON) as `sanitizeLayout` reads it: unknown widgets and repeated instances
@@ -233,6 +229,39 @@ pub fn layout(json: Option<&str>, disabled: &[String]) -> Vec<Item> {
 pub fn layout_json(items: &[Item]) -> String {
     let v: Vec<serde_json::Value> = items.iter().map(|i| serde_json::json!({ "instanceId": i.instance, "widgetId": i.widget, "span": i.span.as_str() })).collect();
     serde_json::Value::Array(v).to_string()
+}
+
+/// Older versions let a widget float on the screen or hang in the notch (`kv.pinned_widgets`), off the bar. Those are
+/// back at the end of the shared layout, once: the ones the notch brought itself and the desktop's large cards were
+/// never on a bar. True when the layout changed.
+pub fn dock_detached(db: &lucent_core::storage::db::Db) -> bool {
+    let Some(raw) = db.kv_get("pinned_widgets").filter(|j| j != "[]") else { return false };
+    let mut items = layout(db.kv_get("layout").as_deref(), &[]);
+    let back = detached(&raw, &items);
+    let changed = !back.is_empty();
+    items.extend(back);
+    let mut writes = vec![("pinned_widgets", "[]".to_string())];
+    if changed {
+        writes.push(("layout", layout_json(&items)));
+    }
+    db.kv_set_many(&writes).is_ok() && changed
+}
+
+/// The widgets of an old `kv.pinned_widgets` to put back on a bar that shows `shown`.
+fn detached(raw: &str, shown: &[Item]) -> Vec<Item> {
+    use serde_json::Value;
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(raw) else { return Vec::new() };
+    let mut out: Vec<Item> = Vec::new();
+    for card in list.iter().filter(|c| c.get("desk").and_then(Value::as_bool) != Some(true)) {
+        let own = card.get("item").into_iter().chain(card.get("pages").and_then(Value::as_array).into_iter().flatten()).cloned().collect();
+        for item in layout(Some(&Value::Array(own).to_string()), &[]) {
+            let built_in = matches!(item.instance.as_str(), "notch-clock" | "notch-notifications");
+            if !built_in && !shown.iter().chain(&out).any(|i| i.instance == item.instance) {
+                out.push(item);
+            }
+        }
+    }
+    out
 }
 
 /// Data a widget reads beyond the core's push events: what main.rs starts or polls while it is on the dock.
@@ -332,10 +361,6 @@ pub fn option_choice(ui: &mut Ui, r: [f32; 4], y: f32, key: &'static str, title:
 
 /// One widget kind on the dock.
 pub trait DockWidget {
-    /// The large card a widget pulled off the bar switches to on a click (the media player); false = none.
-    fn expanded(&mut self, _ui: &mut Ui, _r: [f32; 4]) -> bool {
-        false
-    }
     /// Tile width, CSS px (default: the span's fixed width). `fit` capsules measure their widest reading here, so
     /// their width never follows the live value.
     fn width(&mut self, _cx: &Cx, _m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
@@ -387,7 +412,6 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     system::make(id)
         .or_else(|| devices::make(id))
         .or_else(|| audio::make(id))
-        .or_else(|| frame::make(id))
         .or_else(|| clock::make(id))
         .or_else(|| search::make(id))
         .or_else(|| tray::make(id))
@@ -958,7 +982,32 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 42, "the widgets this build ships");
+        assert_eq!(KNOWN.len(), 40, "the widgets this build ships");
+    }
+
+    #[test]
+    fn widgets_an_older_version_let_off_the_bar_come_back_once() {
+        let shown = layout(Some(r#"[{"instanceId":"v","widgetId":"volume","span":"1x1"}]"#), &[]);
+        let raw = r#"[
+            {"x":9,"y":9,"item":{"instanceId":"n","widgetId":"notes","span":"2x1"}},
+            {"x":9,"y":9,"item":{"instanceId":"v","widgetId":"volume","span":"1x1"}},
+            {"x":9,"y":9,"item":{"instanceId":"gone","widgetId":"media-frame","span":"auto"}},
+            {"x":0,"y":0,"desk":true,"item":{"instanceId":"desk-clock","widgetId":"clock","span":"2x1"}},
+            {"x":0,"y":0,"notch":true,"item":{"instanceId":"notch-clock","widgetId":"clock","span":"2x1"},
+             "pages":[{"instanceId":"notch-notifications","widgetId":"notifications","span":"2x1"},{"instanceId":"c","widgetId":"cpu","span":"1x1"}]}]"#;
+        let back: Vec<String> = detached(raw, &shown).into_iter().map(|i| i.instance).collect();
+        assert_eq!(back, ["n", "c"]);
+        assert!(detached("{bad", &shown).is_empty());
+
+        let db = lucent_core::storage::db::Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        assert!(!dock_detached(&db), "nothing was off the bar");
+        assert_eq!(db.kv_get("layout"), None);
+        db.kv_set("layout", &layout_json(&shown)).unwrap();
+        db.kv_set("pinned_widgets", raw).unwrap();
+        assert!(dock_detached(&db));
+        let now: Vec<String> = layout(db.kv_get("layout").as_deref(), &[]).into_iter().map(|i| i.instance).collect();
+        assert_eq!(now, ["v", "n", "c"]);
+        assert!(!dock_detached(&db), "only once: a widget removed since then stays removed");
     }
 
     #[test]

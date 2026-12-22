@@ -30,22 +30,11 @@ pub static RTSSHooksCompatibility: u32 = 0;
 mod event_toasts;
 mod diag;
 mod dock;
-mod floating;
 mod motion;
 mod a11y;
 mod hover;
 mod preview_actions;
-mod pinned;
 
-/// Set once the notch got its notification hub page.
-const KV_NOTCH_HUB: &str = "notch_hub_added";
-
-/// The centre of this floating card lies in the dynamic notch's zone (top centre of its screen).
-fn in_notch_zone(p: &panel::Panel) -> bool {
-    let s = p.scale;
-    let c = (p.pos.0 + (p.card.0 as f64 * s / 2.0) as i32, p.pos.1 + (p.card.1 as f64 * s / 2.0) as i32);
-    pinned::in_notch_zone(c, pinned::monitor_at(c), s)
-}
 mod overlay;
 mod panel;
 mod picker;
@@ -121,8 +110,6 @@ const APPS_POLL: Duration = Duration::from_millis(1000);
 const MEDIA_MAX_H: u32 = 128;
 /// Room the widget drop may travel above / below the capsule (CSS px).
 const MELT_REACH: f32 = dock::DROP_REACH;
-/// The Settings window's live-glass capture slot (`glass:frame` target).
-const SETTINGS_GLASS: &str = "settings";
 /// The primary dock's window label: the one that drives the main capture (extra docks are `dock-1`, `dock-2`…).
 const MAIN: &str = "dock";
 
@@ -597,9 +584,9 @@ fn run(cmd: Command, wake: Sender<()>) {
             // The Start menu is drawn by the dock (widgets/start.rs); Settings come with Step 4.
             Command::Start(_) | Command::TrayOrder { .. } => Ok(()),
             Command::Quit | Command::AddWidgets | Command::Settings | Command::Undo => Ok(()),
-            Command::Apply(_) | Command::RemoveWidget(_) | Command::FloatWidget(..) | Command::MoveWidget(..) | Command::PickStartPicture | Command::ResetStartPicture => Ok(()),
+            Command::Apply(_) | Command::RemoveWidget(_) | Command::MoveWidget(..) | Command::PickStartPicture | Command::ResetStartPicture => Ok(()),
             Command::PinStart { .. } | Command::UnpinStart(_) => Ok(()),
-            Command::PickFramePicture(_) | Command::PickAppIcon(_) | Command::ResetAppIcon(_) | Command::FloatPicture(_) | Command::FloatNew | Command::SaveNote(..) | Command::SetSpan(..)
+            Command::PickAppIcon(_) | Command::ResetAppIcon(_) | Command::SaveNote(..) | Command::SetSpan(..)
             | Command::PreviewAction(..) => Ok(()),
         };
         if matches!(cmd, Command::RunAsAdmin(_)) {
@@ -1167,10 +1154,6 @@ struct App {
     /// A game is in front (« Mode jeu »): nothing polled, the process in efficiency mode; the next
     /// working-set trim is due at this instant.
     gaming: Option<Instant>,
-    /// The notch is shown over the game in front: what it shows is read.
-    notch_over: bool,
-    /// Screens with a fullscreen video in front: the dynamic notch hides there.
-    video_screens: Vec<RECT>,
     /// The games (process ids) memory was already freed for, and when it last was.
     boosted: std::collections::HashSet<u32>,
     boosted_at: Option<Instant>,
@@ -1201,14 +1184,8 @@ struct App {
     retired_icons: HashSet<String>,
     /// Restoring a snapshot: the changes it makes are not recorded.
     undoing: bool,
-    /// Pictures floating over every window, and the saved ones still to open once the main dock is up.
-    floaters: Vec<floating::Floater>,
-    /// Dock widgets dropped on the screen (`pinned.rs`), and the saved ones waiting for the main dock.
     /// A drag held over an app icon: (its window, since, brought forward).
     drag_hover: Option<(i64, Instant, bool)>,
-    pinned: Vec<pinned::Pinned>,
-    pinned_pending: Vec<pinned::Saved>,
-    float_pending: Vec<floating::Saved>,
     /// Each screen's own bar look (`bars_per_screen`), by monitor name (`kv.screen_settings`).
     screen_settings: std::collections::BTreeMap<String, Settings>,
     /// The PC woke from sleep: the bars are made again then, once the screens are back.
@@ -1418,15 +1395,6 @@ impl App {
 
     /// Start what the visible widgets read and stop polling what they no longer read (a hidden dock reads nothing).
     fn sync_demand(&mut self) {
-        // The desktop widgets menu shows which cards are on the desktop.
-        let desk: Vec<&str> = self.pinned.iter().filter(|p| p.desk).map(|p| p.item.widget.as_str()).collect();
-        let desk = serde_json::json!(desk);
-        for bar in &mut self.bars {
-            if *bar.dock.widgets.data.get("desk:list") != desk {
-                bar.dock.widgets.data.apply("desk:list", desk.clone());
-                bar.force();
-            }
-        }
         let mut needs: Vec<Need> = self.bars.iter().filter(|b| b.visible()).flat_map(|b| b.dock.widgets.needs()).collect();
         if dock::tray_pins::enabled(&self.settings.app_order) && self.bars.iter().any(Bar::visible) && !needs.contains(&Need::Tray) {
             needs.push(Need::TrayPinned);
@@ -1436,11 +1404,8 @@ impl App {
             if !self.settings.keep_other_screens {
                 needs.clear();
             }
-            if self.notch_over {
-                needs.extend(self.pinned.iter().filter(|p| p.notch).flat_map(|p| p.needs()));
-            }
-        } else {
-            self.extra_needs(&mut needs);
+        } else if let Some(p) = &self.picker {
+            needs.extend(p.needs());
         }
         needs.sort();
         needs.dedup();
@@ -1458,15 +1423,6 @@ impl App {
         self.demand = needs;
     }
 
-    /// What is read whatever the docks show (pinned widgets, picker).
-    fn extra_needs(&self, needs: &mut Vec<Need>) {
-        // Pinned widgets read what they read on the bar.
-        needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
-        if let Some(p) = &self.picker {
-            needs.extend(p.needs());
-        }
-    }
-
     /// « Mode jeu »: a game came to the front or left it.
     fn set_gaming(&mut self, on: bool) {
         if on == self.gaming.is_some() {
@@ -1480,10 +1436,6 @@ impl App {
         lucent_core::win32::dock::set_gaming(on);
         lucent_core::win32::working_set::set_quiet(on);
         self.sync_demand();
-        // The notch drops its live glass for the game (`notch_game_glass` keeps it), or gets it back.
-        for p in self.pinned.iter().filter(|p| p.notch) {
-            p.panel.redraw();
-        }
         lucent_core::win32::exit_log(&format!("lucent-obsidian: game mode {}", if on { "on, quiet" } else { "off" }));
     }
 
@@ -2122,11 +2074,6 @@ impl App {
             overlay::set_excluded(s.panel.hwnd, exclude);
         }
         self.toasts.set_excluded(exclude);
-        for p in &self.pinned {
-            if p.panel.live.is_none() {
-                overlay::set_excluded(p.panel.hwnd, exclude);
-            }
-        }
     }
 
     /// « Réserver l'espace » while the taskbar is hidden: a band per dock off its monitor's work area.
@@ -2158,7 +2105,6 @@ impl App {
         }
         win_key::set_enabled(None, false, false, false, false, false);
         self.switcher = None;
-        self.pinned.clear();
         self.toasts = toast::Toasts::default();
         self.picker = None;
         self.settings_panel = None;
@@ -2236,9 +2182,6 @@ impl App {
                 items.insert(if *after { a + 1 } else { a }, moved);
                 return self.apply_layout(&items);
             }
-            Command::FloatWidget(item, at) => {
-                return self.float_widget(event_loop, i, item.clone(), *at);
-            }
             Command::RemoveWidget(instance) => {
                 let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| &it.instance != instance).collect();
                 // The other docks lose it now; this one keeps its drop melting while the slot closes.
@@ -2249,17 +2192,6 @@ impl App {
                 return self.runner.send(Act::AppIcon(self.bars[i].hwnd.0 as isize, id.clone(), title.into()));
             }
             Command::ResetAppIcon(id) => return self.runner.send(Act::AppIconReset(id.clone())),
-            Command::PickFramePicture(instance) => {
-                let title = i18n::ui(self.lang, "menu.framePicture").trim_end_matches('…').to_string();
-                self.runner.send(Act::FrameImage(self.bars[i].hwnd.0 as isize, instance.clone(), title));
-                return;
-            }
-            Command::FloatPicture(name) => return self.runner.send(Act::FloatCopy(name.clone())),
-            Command::FloatNew => {
-                let title = i18n::ui(self.lang, "menu.floatNew").trim_end_matches('…').to_string();
-                self.runner.send(Act::FloatPick(self.bars[i].hwnd.0 as isize, title));
-                return;
-            }
             Command::SaveNote(id, text) => return self.runner.send(Act::NoteSave(id.clone(), text.clone())),
             Command::PickStartPicture => {
                 let title = i18n::ui(self.lang, "startbtn.change").trim_end_matches('…').to_string();
@@ -2474,13 +2406,6 @@ impl App {
                     self.sync_watch();
                     self.sync_bands();
                 }
-                if self.notch_over != overlay::notch_over_game() {
-                    self.notch_over = !self.notch_over;
-                    for p in self.pinned.iter_mut().filter(|p| p.notch) {
-                        p.close_notch();
-                    }
-                    self.sync_demand();
-                }
                 if self.gaming.is_some_and(|due| Instant::now() >= due) {
                     self.gaming = Some(Instant::now() + Duration::from_secs(20));
                     // Preserve active docks on other monitors and the live image layers.
@@ -2501,23 +2426,6 @@ impl App {
                 // Once per game, and not again for one just started from the launcher.
                 if on && self.boosted.insert(pid) && self.boosted_at.is_none_or(|t| t.elapsed() > Duration::from_secs(180)) {
                     self.runner.send(Act::GameBoost);
-                }
-            }
-            watch::Event::Video(i, on) => {
-                let Some(mon) = self.bars.get(i).map(|b| b.monitor_rect) else { return };
-                self.video_screens.retain(|m| *m != mon);
-                if on {
-                    self.video_screens.push(mon);
-                }
-                // Always on screen, over maximized apps and games too, except over a fullscreen video.
-                for p in self.pinned.iter_mut().filter(|p| p.notch) {
-                    let s = p.panel.scale;
-                    let centre = (p.panel.pos.0 + (p.panel.card.0 as f64 * s / 2.0) as i32, p.panel.pos.1 + (p.panel.card.1 as f64 * s / 2.0) as i32);
-                    if self.video_screens.contains(&pinned::monitor_at(centre)) {
-                        p.panel.hide();
-                    } else {
-                        p.panel.show();
-                    }
                 }
             }
             watch::Event::Maximized(i, on) => {
@@ -2564,297 +2472,6 @@ impl App {
         match picker::Picker::new(event_loop, &mut self.gpus, work, scale, items, self.lang, exclude) {
             Ok(p) => self.picker = Some(p),
             Err(e) => eprintln!("lucent-obsidian: widget picker: {e}"),
-        }
-    }
-
-    /// A widget dropped off the bar at `at` (CSS px in dock `i`): it leaves the layout and floats there.
-    fn float_widget(&mut self, event_loop: &ActiveEventLoop, i: usize, item: widgets::Item, at: (f32, f32)) {
-        let Some(bar) = self.bars.get(i) else { return };
-        let r = bar.to_screen([at.0, at.1, 0.0, 0.0]);
-        let pos = (r[0] as i32, r[1] as i32);
-        // Let go in the top centre of a screen: it hangs as the dynamic notch.
-        let zone = pinned::in_notch_zone(pos, pinned::monitor_at(pos), bar.scale);
-        let items: Vec<widgets::Item> = self.edit_stored_layout().into_iter().filter(|it| it.instance != item.instance).collect();
-        self.apply_layout(&items);
-        let n = self.pinned.len();
-        self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new(), locked: false });
-        if zone && self.pinned.len() > n {
-            self.hang_notch(event_loop, n);
-        }
-        self.save_pinned();
-        self.sync_demand();
-    }
-
-    /// A floating widget closed: it goes back to the end of the bar (its drop falls in).
-    fn dock_widget_back(&mut self, item: widgets::Item) {
-        let mut items = self.edit_stored_layout();
-        if !items.iter().any(|it| it.instance == item.instance) {
-            // Where it was let go: in front of the widget under the card, else at the end.
-            let before = self.bars.iter().find_map(|b| b.dock.drop_before());
-            match before.and_then(|i| items.iter().position(|it| it.instance == i)) {
-                Some(at) => items.insert(at, item),
-                None => items.push(item),
-            }
-        }
-        self.apply_layout(&items);
-        self.update_lures();
-        self.sync_demand();
-    }
-
-    /// Each dock reaches for a floating card carried near it (the liquid neck before it drops back in).
-    fn update_lures(&mut self) {
-        for bar in &mut self.bars {
-            let s = bar.scale as f32;
-            let (l, t) = (bar.window_rect.left as f32, bar.window_rect.top as f32);
-            let lure = self.pinned.iter().map(|p| &p.panel).map(|p| {
-                let ps = p.scale as f32;
-                [(p.pos.0 as f32 - l) / s, (p.pos.1 as f32 - t) / s, p.card.0 * ps / s, p.card.1 * ps / s]
-            }).find(|r| {
-                let pill = bar.dock.pill();
-                let cx = r[0] + r[2] / 2.0;
-                cx >= pill[0] - 40.0 && cx <= pill[0] + pill[2] + 40.0 && (r[1] + r[3] / 2.0 - (pill[1] + pill[3] / 2.0)).abs() < dock::DROP_REACH
-            });
-            if lure != bar.dock.lure {
-                bar.dock.lure = lure;
-                bar.force();
-            }
-        }
-    }
-
-    /// The centre of this floating card lies on a shown dock capsule (24 px of slack above and below).
-    fn over_dock(&self, p: &panel::Panel) -> bool {
-        let s = p.scale as f32;
-        let c = (p.pos.0 as f32 + p.card.0 * s / 2.0, p.pos.1 as f32 + p.card.1 * s / 2.0);
-        self.bars.iter().filter(|b| b.visible()).any(|b| {
-            let r = b.to_screen(b.dock.pill());
-            let pad = 24.0 * b.scale as f32;
-            c.0 >= r[0] && c.0 <= r[0] + r[2] && c.1 >= r[1] - pad && c.1 <= r[1] + r[3] + pad
-        })
-    }
-
-    /// A widget dragged off the bar: it floats now and its window rides the still-held button (Windows' move loop).
-    fn tear_off(&mut self, event_loop: &ActiveEventLoop, i: usize, cmd: Command) {
-        let count = self.pinned.len();
-        self.command(i, Some(cmd), event_loop);
-        if self.pinned.len() > count {
-            if let Some(p) = self.pinned.last() {
-                overlay::drag_keeping_clip(&p.panel.window);
-            }
-        }
-        if let Some(bar) = self.bars.get_mut(i) {
-            bar.sync_hit(i, &self.watch);
-            bar.redraw();
-        }
-    }
-
-    fn open_pending_widgets(&mut self, event_loop: &ActiveEventLoop) {
-        for saved in std::mem::take(&mut self.pinned_pending) {
-            self.open_pinned(event_loop, &saved);
-        }
-    }
-
-    fn open_pinned(&mut self, event_loop: &ActiveEventLoop, saved: &pinned::Saved) {
-        let Some(size) = self.bars.first().map(|b| b.dock.size) else { return };
-        let exclude = self.panels_excluded();
-        match pinned::Pinned::new(event_loop, &mut self.gpus, saved, &size, self.lang, exclude) {
-            Ok(p) => self.pinned.push(p),
-            Err(e) => return eprintln!("lucent-obsidian: pinned widget {}: {e}", saved.item.widget),
-        }
-        // Locked before the lock was a setting (up to 3.0.20): the setting takes it over.
-        if saved.notch && saved.locked && !self.settings.notch_locked {
-            let mut s = self.settings.clone();
-            s.notch_locked = true;
-            self.apply_settings(event_loop, s, true);
-        }
-    }
-
-    /// « Encoche dynamique » on: a notch exists (the media player when no widget was dropped there); off: it goes.
-    fn sync_notch(&mut self, event_loop: &ActiveEventLoop) {
-        let has = self.pinned.iter().any(|p| p.notch);
-        if self.settings.dynamic_notch && !has {
-            use windows::Win32::Foundation::POINT;
-            use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
-            let mon = overlay::areas(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }).map(|(_, m)| m);
-            let pos = mon.map_or((0, 0), |m| ((m.left + m.right) / 2, m.top));
-            let item = pinned::notch_clock();
-            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: true, desk: false, pages: vec![pinned::hub()], locked: false });
-        } else if !self.settings.dynamic_notch {
-            while let Some(k) = self.pinned.iter().position(|p| p.notch) {
-                let p = self.pinned.remove(k);
-                self.dock_back_all(&p);
-            }
-        }
-        self.save_pinned();
-        self.sync_demand();
-    }
-
-    /// Every widget of a closed card (all its notch pages) back on the dock; the setting's own media card just goes.
-    fn dock_back_all(&mut self, p: &pinned::Pinned) {
-        for item in p.items().into_iter().filter(|it| !pinned::built_in(&it.instance)) {
-            self.dock_widget_back(item);
-        }
-    }
-
-    /// Card `k` let go in the top centre: it hangs as the notch, or, a notch already there, joins it as a page (the
-    /// arrows switch them); the setting follows.
-    fn hang_notch(&mut self, event_loop: &ActiveEventLoop, k: usize) {
-        let Some(size) = self.bars.first().map(|b| b.dock.size) else { return };
-        if let Some(j) = self.pinned.iter().position(|p| p.notch).filter(|&j| j != k) {
-            let p = self.pinned.remove(k);
-            let j = if j > k { j - 1 } else { j };
-            for item in p.items() {
-                self.pinned[j].add_page(item, true);
-            }
-        } else {
-            self.pinned[k].set_notch(true, &size);
-            self.pinned[k].add_page(pinned::hub(), false);
-        }
-        if !self.settings.dynamic_notch {
-            let mut s = self.settings.clone();
-            s.dynamic_notch = true;
-            self.apply_settings(event_loop, s, true);
-        }
-        self.save_pinned();
-        self.sync_demand();
-    }
-
-    fn save_pinned(&self) {
-        let list: Vec<pinned::Saved> = self.pinned.iter().map(|p| p.saved()).collect();
-        if let Err(e) = self.host.db().kv_set(pinned::KV, &pinned::to_json(&list)) {
-            eprintln!("lucent-obsidian: pinned widgets not saved: {e}");
-        }
-    }
-
-    fn pinned_event(&mut self, event_loop: &ActiveEventLoop, k: usize, event: WindowEvent) {
-        let redraw = matches!(event, WindowEvent::RedrawRequested);
-        match &event {
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => return self.pinned[k].key(key_in(key, self.mods)),
-            _ => {}
-        }
-        if let pinned::Out::Close = self.pinned[k].event(&event) {
-            // A card with several pages: only the page on screen goes back.
-            if let Some(item) = self.pinned[k].take_page() {
-                self.save_pinned();
-                if !pinned::built_in(&item.instance) {
-                    self.dock_widget_back(item);
-                }
-                return self.sync_demand();
-            }
-            let p = self.pinned.remove(k);
-            self.save_pinned();
-            if p.desk {
-                // Removed from the desktop: the menu switches it off.
-                return self.sync_demand();
-            }
-            if pinned::built_in(&p.item.instance) {
-                return;
-            }
-            return self.dock_widget_back(p.item);
-        }
-        if matches!(event, WindowEvent::Moved(_)) {
-            self.update_lures();
-        }
-        if !redraw {
-            return;
-        }
-        let Some(bar) = self.bars.first() else { return };
-        // Floating widgets look like the bar: its music colours, and live liquid glass when the bar has it.
-        // The notch too: the bar's colour (and its glass), not a fixed black.
-        let notch = self.pinned[k].notch;
-        // A card just hung, or a notch made again.
-        if notch && self.pinned[k].locked != self.settings.notch_locked {
-            self.pinned[k].set_locked(self.settings.notch_locked);
-        }
-        let theme = bar.dock.theme.clone();
-        let live = matches!(bar.dock.theme.id.as_str(), "liquid-glass" | "matte-glass");
-        let pin = &mut self.pinned[k];
-        // Over a game, no capture of the screen behind it unless asked for: it costs the game frames.
-        let in_game = notch && self.notch_over && self.settings.notch_game_glass;
-        let live = live && (self.gaming.is_none() || in_game);
-        pin.panel.set_live(live.then(|| format!("pinned-{}", pin.item.instance)));
-        let style = panel::Style { settings: &self.settings, theme: &theme, size: &bar.dock.size, lang: self.lang };
-        let frame = self.pinned[k].draw(&style, &bar.dock.widgets.data);
-        let p = &mut self.pinned[k];
-        // The notch's Settings button.
-        let mut settings = false;
-        for a in frame.acts {
-            if matches!(a, Act::LucentSettings) {
-                settings = true;
-            } else {
-                self.runner.send(a);
-            }
-        }
-        for key in frame.icons {
-            match self.icon_cache.get(&key) {
-                Some(mips) => p.panel.set_icon(&key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
-            }
-        }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => p.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
-        if frame.moving {
-            p.panel.redraw();
-        }
-        p.wake = frame.wake.map(|w| Instant::now() + Duration::from_secs_f32(w));
-        if settings {
-            self.open_settings(event_loop, None);
-        }
-        if notch && self.pinned[k].locked != self.settings.notch_locked {
-            let mut s = self.settings.clone();
-            s.notch_locked = self.pinned[k].locked;
-            let locked = s.notch_locked;
-            self.apply_settings(event_loop, s, true);
-            if !locked {
-                return;
-            }
-            let (title, sub) = (i18n::bi(self.lang, "Encoche verrouillée, les clics passent au travers", "Notch locked, clicks go through it"), i18n::bi(self.lang, "Pour la déverrouiller : le cadenas au milieu de l'encoche", "To unlock it: the padlock in the middle of the notch"));
-            self.toast(event_loop, toast::Toast::new("notch-locked", "success", title, Some(sub.to_string())));
-        }
-    }
-
-    fn open_floater(&mut self, event_loop: &ActiveEventLoop, saved: &floating::Saved) {
-        match floating::Floater::new(event_loop, &mut self.gpus, saved, self.lang) {
-            Ok(f) => self.floaters.push(f),
-            Err(e) => eprintln!("lucent-obsidian: floating picture {}: {e}", saved.name),
-        }
-    }
-
-    fn save_floaters(&self) {
-        let list: Vec<floating::Saved> = self.floaters.iter().map(|f| f.saved()).collect();
-        if let Err(e) = self.host.db().kv_set("floating_pictures", &floating::to_json(&list)) {
-            eprintln!("lucent-obsidian: floating pictures not saved: {e}");
-        }
-    }
-
-    fn floater_event(&mut self, k: usize, event: WindowEvent) {
-        let redraw = matches!(event, WindowEvent::RedrawRequested);
-        match self.floaters[k].event(&event) {
-            floating::Out::Changed => self.save_floaters(),
-            floating::Out::Close => {
-                // Its copy in widget_media goes with it (an Image widget keeps its own file).
-                let f = self.floaters.remove(k);
-                media::delete(&f.name);
-                return self.save_floaters();
-            }
-            floating::Out::None => {}
-        }
-        if redraw {
-            let Some(bar) = self.bars.first() else { return };
-            let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
-            self.floaters[k].draw(&style, &bar.dock.widgets.data);
         }
     }
 
@@ -3216,15 +2833,6 @@ impl App {
         if new.launch_at_login != old.launch_at_login {
             set_autostart(new.launch_at_login);
         }
-        // Imported panels must be open before sync_notch can write their list.
-        if new.dynamic_notch != old.dynamic_notch && self.pinned_pending.is_empty() {
-            self.sync_notch(event_loop);
-        }
-        if new.notch_locked != old.notch_locked {
-            for p in self.pinned.iter_mut().filter(|p| p.notch && p.locked != new.notch_locked) {
-                p.set_locked(new.notch_locked);
-            }
-        }
         // A command-line override (--theme, --frost, --lang) lasts until Settings changes that setting.
         if new.theme != old.theme {
             self.options.theme = None;
@@ -3254,9 +2862,6 @@ impl App {
             }
             if let Some(w) = &mut self.wizard {
                 w.panel.set_locale(lang);
-            }
-            for p in &mut self.pinned {
-                p.panel.set_locale(lang);
             }
             if let Some(w) = &mut self.switcher {
                 w.panel.set_locale(lang);
@@ -3417,14 +3022,6 @@ impl App {
         }
         if let Some(w) = &self.wizard {
             w.panel.redraw();
-        }
-        // Desktop-pinned cards, the island and floating pictures read the theme (and pick live glass) only when they
-        // repaint: a theme change, by hand or the day / night switch, left them in the old colours until then.
-        for p in &self.pinned {
-            p.panel.redraw();
-        }
-        for f in &self.floaters {
-            f.panel.redraw();
         }
     }
 
@@ -3706,16 +3303,6 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Frame(label) => {
-                if let Some(p) = self.pinned.iter_mut().find(|p| p.panel.live.as_deref() == Some(label.as_str())) {
-                    p.panel.on_frame();
-                    return;
-                }
-                if label == SETTINGS_GLASS {
-                    if let Some(p) = &mut self.settings_panel {
-                        p.panel.on_frame();
-                    }
-                    return;
-                }
                 let Some(i) = self.bars.iter().position(|b| b.label == label) else { return };
                 self.bars[i].on_frame();
             }
@@ -3724,10 +3311,6 @@ impl ApplicationHandler<UserEvent> for App {
                 bar.cursor = (x, y);
                 let p = bar.cursor_local();
                 bar.dock.pointer_move(p);
-                if let Some(cmd) = bar.dock.tear_off() {
-                    return self.tear_off(event_loop, i, cmd);
-                }
-                let bar = &mut self.bars[i];
                 bar.window.set_cursor(if bar.dock.resize_cursor() { winit::window::CursorIcon::EwResize } else { winit::window::CursorIcon::Default });
                 bar.sync_hit(i, &self.watch);
                 bar.redraw();
@@ -3813,10 +3396,6 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.set_icon(&key, &mips);
                         p.panel.redraw();
                     }
-                    for p in self.pinned.iter_mut().filter(|p| p.panel.icons.wants(&key)) {
-                        p.panel.set_icon(&key, &mips);
-                        p.panel.redraw();
-                    }
                     if let Some(p) = self.settings_panel.as_mut().filter(|p| p.panel.icons.wants(&key)) {
                         p.panel.set_icon(&key, &mips);
                         p.panel.redraw();
@@ -3833,10 +3412,6 @@ impl ApplicationHandler<UserEvent> for App {
                         bar.force();
                     }
                     if let Some(p) = self.picker.as_mut().filter(|p| p.panel.pictures.layers.wants(&key)) {
-                        p.panel.set_picture(&key, &mips, uv);
-                        p.panel.redraw();
-                    }
-                    for p in self.pinned.iter_mut().filter(|p| p.panel.pictures.layers.wants(&key)) {
                         p.panel.set_picture(&key, &mips, uv);
                         p.panel.redraw();
                     }
@@ -3977,16 +3552,12 @@ impl ApplicationHandler<UserEvent> for App {
                     Ok(report) => {
                         // Reload every setting, per-screen layout, pin list, and Start note live without restart.
                         let db = self.host.db();
+                        widgets::dock_detached(db);
                         self.screen_settings = db.kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
                         let new_settings = Settings::load(db);
                         let shared_layout = widgets::layout(db.kv_get("layout").as_deref(), &new_settings.disabled_modules);
                         let start: Option<Vec<serde_json::Value>> = db.kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
                         apps_enum::load_pins(db);
-                        // Drop the old panels and their delayed drag saves before any
-                        // settings callback gets a chance to persist the old list.
-                        let panels = detached_widgets(db);
-                        self.pinned.clear();
-                        self.pinned_pending = panels;
                         self.edit_bar = 0;
                         self.layout = shared_layout;
                         self.apply_settings(event_loop, new_settings, false);
@@ -3997,13 +3568,6 @@ impl ApplicationHandler<UserEvent> for App {
                             bar.force();
                         }
                         self.set_start_list(start);
-                        if !self.bars.is_empty() {
-                            self.open_pending_widgets(event_loop);
-                            if self.settings.dynamic_notch != self.pinned.iter().any(|p| p.notch) {
-                                self.sync_notch(event_loop);
-                            }
-                        }
-                        self.update_lures();
                         self.sync_demand();
                         for k in lucent_core::storage::profiles::NOTE_KEYS {
                             self.runner.send(Act::LoadNote(k.into()));
@@ -4032,30 +3596,6 @@ impl ApplicationHandler<UserEvent> for App {
                 if d.id == "apps" { items.insert(0, item) } else { items.push(item) }
                 self.apply_layout(&items);
             }
-            UserEvent::Data(topic, v) if topic == "desk:toggle" => {
-                // The desktop widgets menu: remove this widget's desktop card, or put one on the main screen's right side.
-                let Some(id) = v.as_str().filter(|id| pinned::DESK.contains(id)) else { return };
-                if let Some(k) = self.pinned.iter().position(|p| p.desk && p.item.widget == id) {
-                    self.pinned.remove(k);
-                } else {
-                    let Some((work, _)) = self.bars.first().and_then(|b| overlay::areas(hmonitor(&b.monitor))) else { return };
-                    let s = self.bars.first().map_or(1.0, |b| b.scale);
-                    // Start on this monitor. The settled layout uses the measured card size.
-                    let pos = ((work.right - (380.0 * s) as i32).max(work.left), work.top + (40.0 * s) as i32);
-                    let item = widgets::Item { instance: format!("desk-{id}"), widget: id.into(), span: widgets::Span::Two };
-                    self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: true, pages: Vec::new(), locked: false });
-                }
-                self.save_pinned();
-                self.sync_demand();
-            }
-            UserEvent::Data(topic, v) if topic == "float:add" => {
-                // A new floating picture, centred on the main dock's monitor.
-                let Some(name) = v.as_str() else { return };
-                let Some((work, _)) = self.bars.first().and_then(|b| overlay::areas(hmonitor(&b.monitor))) else { return };
-                let pos = ((work.left + work.right) / 2 - 120, (work.top + work.bottom) / 2 - 120);
-                self.open_floater(event_loop, &floating::Saved { name: name.into(), pos, h: 240.0 });
-                self.save_floaters();
-            }
             UserEvent::Data(topic, v) => {
                 self.automate(event_loop, &topic, &v);
                 let mut changed = false;
@@ -4078,11 +3618,6 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
                 // The picker's previews and Settings read the main dock's data (an identical frame is never presented).
-                if changed {
-                    for p in &self.pinned {
-                        p.panel.redraw();
-                    }
-                }
                 if let Some(p) = self.picker.as_ref().filter(|_| changed) {
                     p.panel.redraw();
                 }
@@ -4140,12 +3675,6 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 let Dropped::Files(paths) = what else { return };
-                if shelf {
-                    let pics: Vec<_> = paths.iter().filter(|p| p.rsplit('.').next().is_some_and(|e| media::content_type(&e.to_ascii_lowercase()).is_some())).cloned().collect();
-                    if !pics.is_empty() {
-                        self.runner.send(Act::FloatFiles(pics));
-                    }
-                }
                 if let Some(slot) = bar.dock.pin_destination(p) {
                     let proxy = self.proxy.clone();
                     let _ = std::thread::Builder::new().name("lucent-pin-drop".into()).spawn(move || {
@@ -4168,12 +3697,6 @@ impl ApplicationHandler<UserEvent> for App {
         }
         if self.picker.as_ref().is_some_and(|p| p.panel.window.id() == id) {
             return self.picker_event(event);
-        }
-        if let Some(k) = self.floaters.iter().position(|f| f.panel.window.id() == id) {
-            return self.floater_event(k, event);
-        }
-        if let Some(k) = self.pinned.iter().position(|p| p.panel.window.id() == id) {
-            return self.pinned_event(event_loop, k, event);
         }
         if self.settings_panel.as_ref().is_some_and(|p| p.panel.window.id() == id) {
             return self.settings_event(event_loop, event);
@@ -4225,25 +3748,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 for (key, src) in pics {
                     self.want_picture(i, key, src);
-                }
-                // Saved floating pictures come back with the main dock's first frame (a playing track keeps the
-                // dock from ever settling).
-                if i == 0 && !self.pinned_pending.is_empty() {
-                    self.open_pending_widgets(event_loop);
-                    // A notch from before the hub gets it once (removed later, it stays removed).
-                    if self.host.db().kv_get(KV_NOTCH_HUB).is_none() {
-                        if let Some(p) = self.pinned.iter_mut().find(|p| p.notch) {
-                            p.add_page(pinned::hub(), false);
-                        }
-                        let _ = self.host.db().kv_set(KV_NOTCH_HUB, "1");
-                        self.save_pinned();
-                    }
-                    self.sync_demand();
-                }
-                if i == 0 && !self.float_pending.is_empty() {
-                    for saved in std::mem::take(&mut self.float_pending) {
-                        self.open_floater(event_loop, &saved);
-                    }
                 }
                 if settled {
                     if i == 0 && std::mem::take(&mut self.options.demo_toasts) {
@@ -4317,10 +3821,6 @@ impl ApplicationHandler<UserEvent> for App {
                 bar.cursor = (bar.window_rect.left + position.x as i32, bar.window_rect.top + position.y as i32);
                 let p = bar.cursor_local();
                 bar.dock.pointer_move(p);
-                if let Some(cmd) = bar.dock.tear_off() {
-                    return self.tear_off(event_loop, i, cmd);
-                }
-                let bar = &mut self.bars[i];
                 bar.sync_hit(i, &self.watch);
                 bar.redraw();
             }
@@ -4380,41 +3880,6 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        for f in &mut self.floaters {
-            f.tick(now);
-        }
-        for p in &mut self.pinned {
-            if p.wake.is_some_and(|w| now >= w) {
-                p.wake = None;
-                p.panel.redraw();
-            }
-        }
-        // Still dragging (Windows move loop): look again shortly, dock it the moment the button is let go.
-        if key_down(VK_LBUTTON.0) && self.pinned.iter().any(|p| p.save_at.is_some_and(|t| now >= t)) {
-            for p in self.pinned.iter_mut().filter(|p| p.save_at.is_some()) {
-                p.save_at = Some(now + Duration::from_millis(40));
-            }
-        } else if self.pinned.iter().any(|p| p.save_at.is_some_and(|t| now >= t)) {
-            pinned::settle_desktop(&mut self.pinned);
-            for p in &mut self.pinned {
-                p.save_at = None;
-            }
-            // A card dragged back onto a capsule goes back on the dock (not the notch: a bar at the top lies under it).
-            if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && self.over_dock(&p.panel)) {
-                let p = self.pinned.remove(k);
-                self.dock_back_all(&p);
-            }
-            if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && in_notch_zone(&p.panel)) {
-                self.hang_notch(event_loop, k);
-            }
-            self.save_pinned();
-        }
-        // The notch was carried away or closed: the setting goes off with it.
-        if self.settings.dynamic_notch && self.pinned_pending.is_empty() && !self.bars.is_empty() && !key_down(VK_LBUTTON.0) && !self.pinned.iter().any(|p| p.notch) {
-            let mut s = self.settings.clone();
-            s.dynamic_notch = false;
-            self.apply_settings(event_loop, s, true);
-        }
         // Animated Start picture: the next frame at its own delay, nothing in between.
         if let Some(due) = self.media_due.filter(|d| now >= *d) {
             if let Some(m) = &self.media {
@@ -4497,7 +3962,7 @@ impl ApplicationHandler<UserEvent> for App {
                 s.reveal();
             }
         }
-        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.toast_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
+        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.toast_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.look_due.filter(|_| self.settings.auto_theme != "off" || self.settings.accent_windows)).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
@@ -4670,11 +4135,6 @@ fn set_autostart(on: bool) {
     }
 }
 
-/// Startup and portable imports restore the same window state.
-fn detached_widgets(db: &Db) -> Vec<pinned::Saved> {
-    db.kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default()
-}
-
 fn main() {
     // The key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock. First of all: it may run as
     // administrator, where nothing below may touch the user's files.
@@ -4684,7 +4144,6 @@ fn main() {
     }
     // Own settings / layout / db, apart from the Tauri Lucent's.
     lucent_core::storage::db::set_data_folder("lucent-obsidian");
-    overlay::start_float_keeper();
     // Every panic reaches exit.log, also when Lucent (Tauri) owns the taskbar and the crash guards are not armed.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -4743,6 +4202,7 @@ fn main() {
     apps_enum::load_pins(&db);
     // Once after an older version: its minimize animations turned Windows' own off on the window they played on.
     let old_animations = db.kv_get("settings").is_some_and(|j| j.contains("\"macosWindowAnimation\""));
+    widgets::dock_detached(&db);
     let mut settings = Settings::load(&db);
     if old_animations && settings.save(&db).is_ok() {
         apps_enum::restore_window_transitions();
@@ -4817,8 +4277,6 @@ fn main() {
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
     // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
     lucent_core::storage::secrets::prune(host.db());
-    let db_pinned = detached_widgets(host.db());
-    let db_floats = host.db().kv_get("floating_pictures").map(|j| floating::parse(&j)).unwrap_or_default();
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let body = if options.test_pill { body } else { shared_body(&settings, &screen_settings, dxgi_capture::live_supported()) };
@@ -4867,8 +4325,6 @@ fn main() {
         started: HashSet::new(),
         demand: Vec::new(),
         gaming: None,
-        notch_over: false,
-        video_screens: Vec::new(),
         boosted: Default::default(),
         boosted_at: None,
         mods: ModifiersState::default(),
@@ -4886,11 +4342,7 @@ fn main() {
         history: Vec::new(),
         retired_icons: HashSet::new(),
         undoing: false,
-        floaters: Vec::new(),
         drag_hover: None,
-        pinned: Vec::new(),
-        pinned_pending: db_pinned,
-        float_pending: db_floats,
     };
     match event_loop.run_app(&mut app) {
         Ok(()) => lucent_core::win32::exit_log("lucent-obsidian: run loop exit"),

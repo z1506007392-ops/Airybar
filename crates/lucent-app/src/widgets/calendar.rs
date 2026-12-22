@@ -271,52 +271,6 @@ impl DockWidget for Calendar {
         }
     }
 
-    /// The notch's large agenda (open notch only): today, then the next events with their time and calendar colour.
-    fn expanded(&mut self, ui: &mut Ui, r: [f32; 4]) -> bool {
-        let cx = ui.cx;
-        let (text_c, muted) = (cx.theme.text, cx.theme.muted);
-        let (font, small) = (cx.size.font, cx.size.small);
-        let pad = 14.0;
-        let today = cx.now.date_naive();
-        let head_y = r[1] + 20.0;
-        let wd = format::weekday_short(cx.lang, today.weekday().num_days_from_monday()).to_uppercase();
-        let wd_w = ui.label(&wd, small, 700, ui.at(r, pad, 60.0), 60.0, head_y, Align::Start, RED);
-        let dw = r[2] - 2.0 * pad - wd_w - 6.0;
-        ui.label(&format::month_day(cx.lang, today), font, 700, ui.at(r, pad + wd_w + 6.0, dw), dw, head_y, Align::Start, text_c);
-        let w = r[2] - 2.0 * pad;
-        let v = provider::view(cx, "calendar");
-        let Some(data) = v.data else {
-            let sub = match v.status {
-                "loading" => cx.t("common.loading"),
-                "error" => v.error.unwrap_or(cx.t("common.error")),
-                _ => cx.t("calendar.addFeed"),
-            };
-            ui.label(sub, small, 400, ui.at(r, pad, w), w, r[1] + 48.0, Align::Start, muted);
-            return true;
-        };
-        let all = events(data);
-        let upcoming: Vec<&Event> = all.iter().filter(|e| e.end > cx.now).take(4).collect();
-        if upcoming.is_empty() {
-            ui.label(cx.t("calendar.noMore"), font, 600, ui.at(r, pad, w), w, r[1] + 48.0, Align::Start, text_c);
-            ui.label(cx.t("calendar.free"), small, 400, ui.at(r, pad, w), w, r[1] + 66.0, Align::Start, muted);
-            return true;
-        }
-        // One row per event: colour bar, start time, title.
-        let tw = 112.0;
-        let tx = pad + 10.0 + tw + 6.0;
-        let title_w = (r[2] - tx - pad).max(0.0);
-        let mut y = r[1] + 48.0;
-        for e in upcoming {
-            ui.quad(Quad::new(ui.at(r, pad, 3.0), y - 9.0, 3.0, 18.0, calendar_color(e.calendar)).radius(1.5));
-            let when = format::start_time(cx.lang, &cx.settings.time_format, e.start.naive_local(), e.all_day, today);
-            ui.label(&when, small, 500, ui.at(r, pad + 10.0, tw), tw, y, Align::Start, muted);
-            let title = if v.sample() { cx.t("toast.test.sampleMeeting") } else { e.title };
-            ui.label(title, font, 600, ui.at(r, tx, title_w), title_w, y, Align::Start, text_c);
-            y += 28.0;
-        }
-        true
-    }
-
     fn needs(&self, _open: bool) -> Vec<Need> {
         vec![Need::Providers]
     }

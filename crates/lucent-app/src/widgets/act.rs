@@ -172,20 +172,10 @@ pub enum Act {
     /// Settings: Windows' Open dialog over the Settings window (its HWND, the dialog title); the picture is copied
     /// into `widget_media` and becomes the Start button's.
     StartImage(isize, String),
-    /// Image widget right-click: Windows' Open dialog (owner, widget instance, title); the picture replaces its own.
-    FrameImage(isize, String, String),
-    /// Folder flyout « Picture or GIF… »: same dialog (owner, widget instance, title); the file becomes the folder face.
+    /// Folder flyout « Picture or GIF… »: Windows' Open dialog (owner, widget instance, title); the file becomes the folder face.
     FolderImage(isize, String, String),
-    /// Start right-click « Faire flotter une image… »: pick one, copy it into `widget_media`, answer `float:add`.
-    FloatPick(isize, String),
-    /// Float a copy of this `widget_media` file (an Image widget's), answered as `float:add`.
-    FloatCopy(String),
-    /// The desktop widgets menu: show or remove this widget's desktop card (answered as `desk:toggle`).
-    DeskWidget(String),
     /// « Paramètres du widget »: (instance, key, value) saved in `widget_options`.
     WidgetOption(String, &'static str, String),
-    /// Image files dropped on the dock (outside the shelf): each one floats.
-    FloatFiles(Vec<String>),
     /// Refetch every configured provider (accounts, places or handles changed).
     RefreshAll,
 }
@@ -468,19 +458,6 @@ fn pick_bytes(owner: isize, title: &str) -> Result<Option<(String, Vec<u8>)>, St
     Ok(Some((ext, std::fs::read(&path).map_err(|e| e.to_string())?)))
 }
 
-fn frame_image(host: &HostRef, owner: isize, instance: &str, title: &str) -> Result<(), String> {
-    let Some((ext, bytes)) = pick_bytes(owner, title)? else { return Ok(()) };
-    let id = format!("media-frame:{instance}");
-    let mut v = serde_json::from_str::<Value>(&host.db().get_note(&id)).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    let old = (v.pointer("/source/kind").and_then(Value::as_str) == Some("file")).then(|| v.pointer("/source/name").and_then(Value::as_str).map(String::from)).flatten();
-    let name = media::save(&ext, &bytes, old.as_deref())?;
-    v["source"] = serde_json::json!({ "kind": "file", "name": name });
-    let text = v.to_string();
-    host.db().save_note(&id, &text).map_err(|e| e.to_string())?;
-    host.emit(&format!("note:{id}"), Value::String(text));
-    Ok(())
-}
-
 fn folder_image(host: &HostRef, owner: isize, instance: &str, title: &str) -> Result<(), String> {
     let Some((ext, bytes)) = pick_bytes(owner, title)? else { return Ok(()) };
     let id = format!("folder:{instance}");
@@ -490,12 +467,6 @@ fn folder_image(host: &HostRef, owner: isize, instance: &str, title: &str) -> Re
     let text = v.to_string();
     host.db().save_note(&id, &text).map_err(|e| e.to_string())?;
     host.emit(&format!("note:{id}"), Value::String(text));
-    Ok(())
-}
-
-fn float_add(host: &HostRef, ext: &str, bytes: &[u8]) -> Result<(), String> {
-    let name = media::save(ext, bytes, None)?;
-    host.emit("float:add", Value::String(name));
     Ok(())
 }
 
@@ -580,7 +551,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         },
         Act::ClipPaste(id) => report("paste", clipboard::paste(id).map(drop)),
         Act::ClipPin(id, p) => emit("clipboard:changed", value(&clipboard::set_pinned(id, p))),
-        Act::DeskWidget(id) => emit("desk:toggle", Value::String(id)),
         Act::ClipDelete(id) => emit("clipboard:changed", value(&clipboard::delete(id))),
         Act::ClipClear => emit("clipboard:changed", value(&clipboard::clear())),
         Act::CopyText(t) => report("copy", clipboard::copy_text(&t)),
@@ -791,10 +761,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             let host = host.clone();
             slow("start-image", move || report("start image", start_image(&host, owner, &title)));
         }
-        Act::FrameImage(owner, instance, title) => {
-            let host = host.clone();
-            slow("frame-image", move || report("image frame", frame_image(&host, owner, &instance, &title)));
-        }
         Act::AppIcon(owner, id, title) => {
             let host = host.clone();
             slow("app-icon", move || {
@@ -852,30 +818,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::FolderImage(owner, instance, title) => {
             let host = host.clone();
             slow("folder-image", move || report("folder picture", folder_image(&host, owner, &instance, &title)));
-        }
-        Act::FloatPick(owner, title) => {
-            let host = host.clone();
-            slow("float-pick", move || report("floating picture", pick_bytes(owner, &title).and_then(|p| p.map_or(Ok(()), |(ext, b)| float_add(&host, &ext, &b)))));
-        }
-        Act::FloatFiles(paths) => {
-            let host = host.clone();
-            slow("float-files", move || {
-                for p in paths.iter().take(8) {
-                    let path = std::path::Path::new(p);
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-                    let ok = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= media::MAX_BYTES as u64);
-                    if ok {
-                        report("floating picture", std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| float_add(&host, &ext, &b)));
-                    }
-                }
-            });
-        }
-        Act::FloatCopy(name) => {
-            let host = host.clone();
-            slow("float-copy", move || {
-                let r = media::read(&name).ok_or_else(|| "picture unreadable".to_string());
-                report("floating picture", r.and_then(|(b, _)| float_add(&host, name.rsplit('.').next().unwrap_or("png"), &b)))
-            });
         }
         Act::RefreshAll => refresh_all(host, rt),
         Act::Dnd(on) => edit_settings(host, |s| s.do_not_disturb = on),

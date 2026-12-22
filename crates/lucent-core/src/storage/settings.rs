@@ -143,12 +143,6 @@ pub struct Settings {
     pub glass_frost_level: f64,
     /// « Mode Clear »: no bar background, every widget floats in its own capsule.
     pub clear_mode: bool,
-    /// « Encoche dynamique »: a black notch at the top centre of the main screen (a widget dropped there joins it).
-    pub dynamic_notch: bool,
-    /// Live glass on the notch over a borderless game too (off: it costs frames, and NVIDIA's recorder stops).
-    pub notch_game_glass: bool,
-    /// The notch's lock: it stays closed and clicks go through it.
-    pub notch_locked: bool,
     /// « Mode Legacy »: the original Lucent look (Segoe UI, clear liquid glass at its first settings, bulge, medium bar).
     pub legacy_mode: bool,
     /// The look Legacy mode replaced, JSON (font, theme, size, glass), put back when it is turned off.
@@ -321,9 +315,6 @@ impl Default for Settings {
             language: "en".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
-            dynamic_notch: false,
-            notch_game_glass: false,
-            notch_locked: false,
             legacy_mode: false,
             legacy_backup: String::new(),
             app_icons: std::collections::BTreeMap::new(),

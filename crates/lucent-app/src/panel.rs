@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use lucent_core::i18n::Lang;
 use lucent_core::storage::settings::Settings;
-use lucent_render::{GlassDraw, GlassRenderer, Gpu, Hover, Look, bright_diffusion, frost_preset};
+use lucent_render::{GlassDraw, GlassRenderer, Gpu, Hover, Look, frost_preset};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, RECT};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -70,21 +70,11 @@ pub struct Panel {
     pub alpha: f32,
     last_scene: Option<(GlassDraw, u64)>,
     dirty: bool,
-    region: (i32, i32, i32, i32, i32),
-    /// The shape actually drawn and hit inside the card (CSS px from the card's top-left); None = the whole card. The
-    /// notch animates this instead of resizing its window every frame (a resize per frame flashed).
-    view: Option<[f32; 4]>,
+    region: (i32, i32, i32, i32),
     /// How opaque its glass is (1 = solid).
     pub opacity: f32,
     /// The widget instance its content reads notes and per-instance data for (`panel` for the built-in cards).
     pub instance: String,
-    /// Live glass: the capture label behind the card (None = the flat frosted frame), and the card's rect inside the
-    /// last captured frame (frame px), with its mean luminance.
-    pub live: Option<String>,
-    inner: [f32; 4],
-    lum: f32,
-    /// Deep matte frost over the live desktop (Settings, System Settings style): heavy blur, no lens refraction.
-    pub matte: bool,
 }
 
 impl Panel {
@@ -126,7 +116,6 @@ impl Panel {
         };
         let renderer = GlassRenderer::new(&gpu, surface, 64, 64, lang.code())?;
         let mut panel = Panel {
-            matte: false,
             scale: window.scale_factor(),
             window,
             hwnd,
@@ -143,13 +132,9 @@ impl Panel {
             alpha: 1.0,
             last_scene: None,
             dirty: true,
-            region: (0, 0, 0, 0, 0),
-            view: None,
+            region: (0, 0, 0, 0),
             opacity: 1.0,
             instance: "panel".into(),
-            live: None,
-            inner: [0.0, 0.0, 32.0, 16.0],
-            lum: 0.0,
         };
         panel.place(pos);
         Ok(panel)
@@ -175,7 +160,6 @@ impl Panel {
             self.renderer.upload(32, 16, &[0x20u8, 0x20, 0x20, 0xFF].repeat(32 * 16));
         }
         self.sync_region();
-        self.sync_capture();
         self.dirty = true;
     }
 
@@ -185,63 +169,6 @@ impl Panel {
         let (w, h) = ((self.card.0 as f64 * s).round() as i32, (self.card.1 as f64 * s).round() as i32);
         RECT { left: self.pos.0, top: self.pos.1, right: self.pos.0 + w, bottom: self.pos.1 + h }
     }
-
-    /// Live glass: ask the capture for what is behind the card (cheap when it did not move).
-    pub fn sync_capture(&self) {
-        if let Some(label) = &self.live {
-            lucent_core::graphics::dxgi_capture::set_overlay_rect(label, self.hwnd.0 as isize, self.card_screen());
-        }
-    }
-
-    /// A new desktop frame behind the card (or a new `view`): refract it.
-    pub fn on_frame(&mut self) {
-        let Some(label) = self.live.clone() else { return };
-        // The glass maps `inner` onto the drawn shape (the notch's `view`, not its whole window-sized card), 1:1 with the
-        // screen: unclamped, so the notch's tuck above the screen edge stays off screen instead of shifting the image.
-        let (pos, scale, v) = (self.pos, self.scale, self.shape());
-        let renderer = &mut self.renderer;
-        let got = lucent_core::graphics::dxgi_capture::with_extra(&label, |f| {
-            renderer.upload(f.width, f.height, &f.bgra);
-            let inner = shape_in_frame(pos, scale, v, f.origin);
-            // Luminance over the part of the shape the frame holds.
-            let x = (inner[0].max(0.0) as u32).min(f.width);
-            let y = (inner[1].max(0.0) as u32).min(f.height);
-            let on = [x, y, ((inner[0] + inner[2]).max(0.0) as u32).min(f.width).saturating_sub(x), ((inner[1] + inner[3]).max(0.0) as u32).min(f.height).saturating_sub(y)];
-            (inner, crate::pill_luminance(&f.bgra, f.width, on).0)
-        });
-        let Some((inner, lum)) = got else { return };
-        // Live glass is excluded from screenshots: this line is the proof a card gets its capture.
-        if cfg!(debug_assertions) && !self.is_live() {
-            eprintln!("lucent-obsidian: {label} first frame");
-        }
-        self.inner = inner;
-        self.lum = lum;
-        self.dirty = true;
-        self.window.request_redraw();
-    }
-
-    /// Turn live glass on (a capture label) or off (back to the flat frame).
-    pub fn set_live(&mut self, label: Option<String>) {
-        if self.live == label {
-            return;
-        }
-        if let Some(old) = self.live.take() {
-            lucent_core::graphics::dxgi_capture::clear_overlay(&old);
-        }
-        self.live = label;
-        self.inner = [0.0, 0.0, 32.0, 16.0];
-        if self.live.is_none() {
-            self.renderer.upload(32, 16, &[0x20u8, 0x20, 0x20, 0xFF].repeat(32 * 16));
-        }
-        self.sync_capture();
-        self.dirty = true;
-    }
-
-    /// Showing a captured desktop (else the flat frosted frame).
-    pub fn is_live(&self) -> bool {
-        self.live.is_some() && self.inner != [0.0, 0.0, 32.0, 16.0]
-    }
-
 
     /// Resize the card (CSS px), keeping its top-left.
     pub fn resize(&mut self, card: (f32, f32)) {
@@ -261,45 +188,25 @@ impl Panel {
         self.pos = (window_pos.0 + pad, window_pos.1 + pad);
         if dpi_changed {
             self.place(self.pos);
-        } else {
-            self.sync_capture();
         }
-    }
-
-    /// Draw and hit only `view` inside the card (None = the whole card).
-    pub fn set_view(&mut self, view: Option<[f32; 4]>) {
-        if view != self.view {
-            self.view = view;
-            self.sync_region();
-            self.dirty = true;
-            // The held frame, re-mapped onto the new shape (the notch grows without a new capture).
-            self.on_frame();
-        }
-    }
-
-    /// The shape inside the card, CSS px from its top-left.
-    fn shape(&self) -> [f32; 4] {
-        self.view.unwrap_or([0.0, 0.0, self.card.0, self.card.1])
     }
 
     /// Clicks beside the card go through: the window's region is the card's rounded rect.
     fn sync_region(&mut self) {
         use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
         let s = self.scale;
-        let v = self.shape();
-        let (x, y) = (((PAD + v[0]) as f64 * s).round() as i32, ((PAD + v[1]) as f64 * s).round() as i32);
-        let (w, h) = ((v[2] as f64 * s).round() as i32, (v[3] as f64 * s).round() as i32);
+        let pad = (PAD as f64 * s).round() as i32;
+        let (w, h) = ((self.card.0 as f64 * s).round() as i32, (self.card.1 as f64 * s).round() as i32);
         let d = (2.0 * self.radius as f64 * s).round() as i32;
-        if self.region == (x, y, w, h, d) {
+        if self.region == (pad, w, h, d) {
             return;
         }
-        self.region = (x, y, w, h, d);
-        let pad = (x, y);
+        self.region = (pad, w, h, d);
         unsafe {
             // A GDI region is aliased and its round corners are coarse: grow it 6 px so it never cuts the shader's
             // anti-aliased rim (2 px left pixel steps on the corners).
             let g = (6.0 * s).ceil() as i32;
-            let rgn = CreateRoundRectRgn(pad.0 - g, pad.1 - g, pad.0 + w + 1 + g, pad.1 + h + 1 + g, d + 2 * g, d + 2 * g);
+            let rgn = CreateRoundRectRgn(pad - g, pad - g, pad + w + 1 + g, pad + h + 1 + g, d + 2 * g, d + 2 * g);
             // The window owns the region from here on; freed here only when Windows refuses it.
             if SetWindowRgn(self.hwnd, Some(rgn), true) == 0 {
                 let _ = DeleteObject(rgn.into());
@@ -351,12 +258,6 @@ impl Panel {
     pub fn set_icon(&mut self, key: &str, mips: &[Vec<u8>]) {
         let layer = self.icons.assign(key);
         self.renderer.set_icon(layer, mips);
-        self.dirty = true;
-    }
-
-    /// The `media` texture (a floating picture's current GIF frame).
-    pub fn set_media(&mut self, w: u32, h: u32, pixels: &[u8]) {
-        self.renderer.set_media(w, h, pixels);
         self.dirty = true;
     }
 
@@ -417,8 +318,7 @@ impl Panel {
 
     /// The card's rect inside the window, CSS px.
     pub fn card_rect(&self) -> [f32; 4] {
-        let v = self.shape();
-        [PAD + v[0], PAD + v[1], v[2], v[3]]
+        [PAD, PAD, self.card.0, self.card.1]
     }
 
     /// Paint the content with `f` (it gets the card rect) and present it when anything changed.
@@ -461,11 +361,10 @@ impl Panel {
         out.pictures.retain(|(k, src)| !src.is_empty() && self.pictures.layers.peek(k).is_none() && self.pictures.layers.should_load(k));
         let mut look = self.look(style);
         look.radius *= self.zoom;
-        let v = self.shape();
-        let (fw, fh) = ((v[2] + 2.0 * PAD) * s, (v[3] + 2.0 * PAD) * s);
+        let (fw, fh) = (win.0 * s, win.1 * s);
         let (vw, vh) = (fw * self.zoom, fh * self.zoom);
-        let viewport = [v[0] * s + (fw - vw) / 2.0, v[1] * s + (fh - vh) / 2.0, vw, vh];
-        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner };
+        let viewport = [(fw - vw) / 2.0, (fh - vh) / 2.0, vw, vh];
+        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: [0.0, 0.0, 32.0, 16.0] };
         if self.shown {
             let scene = (glass, crate::content_hash(&p.quads, &p.texts));
             if self.dirty || self.last_scene.as_ref() != Some(&scene) {
@@ -482,26 +381,14 @@ impl Panel {
     /// The dock's frosted fallback look (« Verre dépoli »): the theme surface, blurred, with the glass rim.
     fn look(&self, style: &Style) -> Look {
         let t = style.theme;
-        let live = self.is_live();
-        let frost = if self.matte && live {
-            // Thick frosted glass: the deepest blur, a dark veil, no refraction or rim lensing, gentle colour.
-            lucent_render::Frost { refraction: 0.0, clarity: 0.0, rim: 0.3, vibrancy: 1.2, tint: 0.42, ..frost_preset(&t.id, 0.75) }
-        } else {
-            let f = frost_preset(&t.id, style.settings.glass_frost_level as f32);
-            lucent_render::Frost { refraction: f.refraction * style.settings.glass_refraction as f32, ..f }
-        };
-        // Live: the iOS glass over what is behind, softened over bright backdrops like the dock.
-        let lum = if live { (10.0 * crate::smoothstep(0.4, 0.8, self.lum)).round() / 10.0 } else { 0.0 };
-        let mut frost = bright_diffusion(frost, lum);
-        if !live {
-            frost.pure = 1.0;
-        }
+        let f = frost_preset(&t.id, style.settings.glass_frost_level as f32);
+        let frost = lucent_render::Frost { refraction: f.refraction * style.settings.glass_refraction as f32, pure: 1.0, ..f };
         Look {
             frost,
             radius: self.radius,
             pad: PAD,
             dpr: self.scale as f32,
-            lum: if live { self.lum } else { 0.0 },
+            lum: 0.0,
             body: [t.surface[0], t.surface[1], t.surface[2]],
             bulge: 0.0,
             edge_dir: 1.0,
@@ -514,36 +401,5 @@ impl Panel {
             blob_ext: 0.0,
             reach: 0.0,
         }
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        crate::overlay::keep_on_top(self.hwnd, false);
-        crate::overlay::mark_notch(self.hwnd, false);
-        crate::overlay::keep_on_desktop(self.hwnd, false);
-        // A floating card that closes ends its own capture thread.
-        if let Some(l) = self.live.take() {
-            lucent_core::graphics::dxgi_capture::clear_overlay(&l);
-        }
-    }
-}
-
-/// Where the drawn shape (`v`, CSS px inside the card at `pos`, screen px) lies in a captured frame whose top-left pixel is
-/// at `origin` (screen px): `[x, y, w, h]` frame px, not clamped (a part off the frame is off screen).
-fn shape_in_frame(pos: (i32, i32), scale: f64, v: [f32; 4], origin: [i32; 2]) -> [f32; 4] {
-    let x = pos.0 as f64 + v[0] as f64 * scale - origin[0] as f64;
-    let y = pos.1 as f64 + v[1] as f64 * scale - origin[1] as f64;
-    [x as f32, y as f32, (v[2] as f64 * scale) as f32, (v[3] as f64 * scale) as f32]
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_notch_pill_samples_only_what_is_behind_it() {
-        // A 900x230 notch card hung 25 px above a 1.25x screen, its 230x52 pill centred at the top; the frame was read
-        // from the screen top (clamped) with a 64 px margin on the sides.
-        let inner = super::shape_in_frame((750, -25), 1.25, [335.0, 0.0, 230.0, 52.0], [686, 0]);
-        assert_eq!(inner, [482.75, -25.0, 287.5, 65.0]);
     }
 }
