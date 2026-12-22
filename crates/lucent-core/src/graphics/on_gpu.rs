@@ -47,7 +47,8 @@ const MAX_PICTURES: usize = 6;
 /// The card is this late (a game takes all of it): the picture is given up, the next one tries again.
 const WAIT: Duration = Duration::from_secs(1);
 
-/// One 8 x 8 group per cell: its mean brightness (gamma, WCAG linear) as two 16-bit fractions, and whether any pixel
+/// One 8 x 8 group per cell: its mean brightness (gamma, WCAG linear) as two 16-bit fractions, from every 4th pixel each
+/// way as `pill_luminance` does (the glass is tinted by it: both ways must look the same), and whether any pixel
 /// differs from the last published picture.
 const SHADER: &str = r"
 Texture2D<float4> now : register(t0);
@@ -62,10 +63,12 @@ void main(uint3 group : SV_GroupID, uint3 at : SV_DispatchThreadID, uint i : SV_
     GroupMemoryBarrierWithGroupSync();
     if (all(at.xy < size)) {
         float3 c = now.Load(int3(at.xy, 0)).rgb;
-        float3 l = c <= 0.04045 ? c / 12.92 : pow((abs(c) + 0.055) / 1.055, 2.4);
-        InterlockedAdd(g_gamma, (uint)(saturate(dot(c, REC709)) * 65535.0 + 0.5));
-        InterlockedAdd(g_linear, (uint)(saturate(dot(l, REC709)) * 65535.0 + 0.5));
-        InterlockedAdd(g_count, 1);
+        if (all((at.xy & 3) == 0)) {
+            float3 l = c <= 0.04045 ? c / 12.92 : pow((abs(c) + 0.055) / 1.055, 2.4);
+            InterlockedAdd(g_gamma, (uint)(saturate(dot(c, REC709)) * 65535.0 + 0.5));
+            InterlockedAdd(g_linear, (uint)(saturate(dot(l, REC709)) * 65535.0 + 0.5));
+            InterlockedAdd(g_count, 1);
+        }
         if (compare != 0 && any(c != before.Load(int3(at.xy, 0)).rgb)) InterlockedOr(g_changed, 1);
     }
     GroupMemoryBarrierWithGroupSync();
