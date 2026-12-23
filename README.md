@@ -40,11 +40,9 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 
 需要 64 位的 Windows 10 或 11。实时玻璃效果要 Windows 10 2004 或更新的版本，旧一些的系统显示磨砂效果。
 
-1. 运行安装包 `Airybar_<版本>_x64-setup.exe`。不需要管理员权限。
+1. 打开 [Releases 页](https://github.com/z1506007392-ops/Airybar/releases/latest)，在 Assets 里下载 `Airybar_<版本>_x64-setup.exe`，然后运行。不需要管理员权限。
 2. 安装包没有签名，SmartScreen 弹出提醒时，点「更多信息」，再点「仍要运行」。
 3. 装好后栏会出现在屏幕底部。
-
-安装包由本仓库的 GitHub Actions 编译：打开 Actions 里最近一次成功的 build，在 Artifacts 里下载 `installer`（要先登录 GitHub）。
 
 **随时按 `Ctrl + Alt + Shift + R`，就能恢复 Windows 自带的任务栏。**
 
@@ -52,7 +50,7 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 
 直接运行安装包。旧版会被关掉并卸载，设置、固定的应用、小组件和图片在第一次启动时自动搬过来。旧数据还留在 `%APPDATA%\lucent-obsidian`（更早的版本是 `%APPDATA%\lucent`），确认没问题后可以自己删掉。
 
-更新 Airybar 也一样：运行新的安装包，覆盖安装。程序不会自己检查或下载更新。
+更新 Airybar 也一样：在 Releases 页下载新的安装包，覆盖安装。程序不会自己检查或下载更新。
 
 ## 卸载
 
@@ -88,7 +86,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 | DXGI 桌面复制、`WDA_EXCLUDEFROMCAPTURE` | 玻璃主题要显示栏后面的画面。画面只在内存里，不保存也不发送。 |
 | `SetWinEventHook` | 知道哪个窗口在最前面，好给全屏游戏让位。 |
 | `SetWindowsHookEx` | 键盘：Windows 键和 Alt+Tab，不记录按键。鼠标：只在开启「双击桌面隐藏图标」时使用。 |
-| `SendInput` | 粘贴剪贴板历史、媒体键和 Windows 键。 |
+| `SendInput` | 粘贴剪贴板历史、切换虚拟桌面和 Windows 键。 |
 | `AddClipboardFormatListener` | 剪贴板历史，会跳过密码管理器复制的内容。 |
 
 程序不读写其他程序的内存，也不注入代码。
