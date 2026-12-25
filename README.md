@@ -27,7 +27,7 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 |---|---|
 | 系统 | CPU、内存、GPU、CPU 温度、网速、占用最高的应用、可用空间、电池、外设电量 |
 | 控制 | 音量、亮度、麦克风、Wi-Fi、快捷开关、键盘布局、虚拟桌面、弹出 USB、隐藏的托盘图标 |
-| 效率 | 日历（ICS 订阅）、今日时间线、待办、快速笔记、番茄钟、剪贴板历史、通知、文件架、应用文件夹 |
+| 效率 | 待办、快速笔记、番茄钟、剪贴板历史、通知、文件架、应用文件夹 |
 | 其他 | 时钟、世界时钟、秒表、天气、日出日落、最近打开、快速文件夹 |
 
 **外观**
@@ -61,7 +61,7 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 ## 隐私
 
 - 没有统计，也不上传数据，设置和笔记都只存在 `%APPDATA%\airybar`。
-- 只有这几个功能会联网：天气（[Open-Meteo](https://open-meteo.com)）、搜索里的汇率换算（[Frankfurter](https://frankfurter.dev)）和你自己填的日历订阅。
+- 只有两个功能会联网：天气（[Open-Meteo](https://open-meteo.com)）和搜索里的汇率换算（[Frankfurter](https://frankfurter.dev)）。
 
 ## 自己编译
 

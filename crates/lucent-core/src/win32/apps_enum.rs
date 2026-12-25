@@ -1962,7 +1962,6 @@ pub fn open_target(target: &str) -> Result<(), String> {
         "documents" => shell("shell:Personal"),
         "pictures" => shell("shell:My Pictures"),
         "desktop" => shell("shell:Desktop"),
-        "calendar-app" => shell_open("outlookcal:", None),
         t if t.starts_with("https://") || t.starts_with("http://") => shell_open(t, None),
         t if t.starts_with("ms-settings:") => shell_open(t, None),
         _ => Err(format!("target '{target}' is not allowed")),

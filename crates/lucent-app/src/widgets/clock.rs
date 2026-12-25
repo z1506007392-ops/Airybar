@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::Timelike;
+use chrono::{Datelike, NaiveDate, Timelike};
 use lucent_render::{Quad, Rgba};
 
 use super::format;
@@ -87,9 +87,9 @@ struct Clock {
     // in the notes table if that matters.
     timer: Option<Timer>,
     /// First day of the month the flyout's calendar shows (None = this month).
-    month: Option<chrono::NaiveDate>,
-    /// The day clicked in that calendar: its date and first events show under it.
-    selected: Option<chrono::NaiveDate>,
+    month: Option<NaiveDate>,
+    /// The day clicked in that calendar: its date shows under it.
+    selected: Option<NaiveDate>,
 }
 
 /// Whether the clock tile shows seconds: per-widget override ("on" / "off") wins, else the global setting.
@@ -145,7 +145,7 @@ impl DockWidget for Clock {
         let today = cx.now.date_naive();
         let date = format::ordered_date(&cx.settings.date_format, today).unwrap_or_else(|| if one { format::numeric_date(cx.lang, today) } else { format::medium_date(cx.lang, today) });
         // A side bar's tile fits no year.
-        let date = if cx.settings.side() { format::without_year(&date, chrono::Datelike::year(&today)) } else { date };
+        let date = if cx.settings.side() { format::without_year(&date, today.year()) } else { date };
         let gap = 1.0;
         let top = cy - (big * 1.2 + small * 1.2 + gap) / 2.0;
         ui.label_ltr(&time, big, 600, r[0] + 4.0, r[2] - 8.0, top + big * 0.6, Align::Center, cx.theme.text);
@@ -185,7 +185,6 @@ impl DockWidget for Clock {
 
         // Month calendar, Windows' clock flyout way: today in the accent, arrows step months.
         {
-            use chrono::Datelike;
             let today = now.date_naive();
             let this = today.with_day(1).unwrap_or(today);
             let month = self.month.unwrap_or(this);
@@ -193,10 +192,10 @@ impl DockWidget for Clock {
             ui.label(&capitalize(&format::month_year(cx.lang, month.year(), month.month())), 13.0, 700, ui.at(r, 0.0, r[2] - 60.0), r[2] - 60.0, cy, Align::Start, text_c);
             let (prev, next) = if cx.rtl { (glyph::CHEVRON_RIGHT, glyph::CHEVRON_LEFT) } else { (glyph::CHEVRON_LEFT, glyph::CHEVRON_RIGHT) };
             if ui.icon_button([ui.at(r, r[2] - 56.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0], prev, 11.0, text_c, None) {
-                self.month = Some(super::calendar::add_months(month, -1)).filter(|m| *m != this);
+                self.month = Some(add_months(month, -1)).filter(|m| *m != this);
             }
             if ui.icon_button([ui.at(r, r[2] - 24.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0], next, 11.0, text_c, None) {
-                self.month = Some(super::calendar::add_months(month, 1)).filter(|m| *m != this);
+                self.month = Some(add_months(month, 1)).filter(|m| *m != this);
             }
             y += 30.0;
             let week_start = format::first_weekday(cx.lang);
@@ -206,7 +205,7 @@ impl DockWidget for Clock {
                 ui.label(&name, 10.5, 600, ui.at(r, i as f32 * cw, cw), cw, y + 6.0, Align::Center, muted);
             }
             y += 18.0;
-            let days = super::calendar::month_grid(month, week_start);
+            let days = month_grid(month, week_start);
             for (k, day) in days.iter().enumerate() {
                 let (row, col) = ((k / 7) as f32, (k % 7) as f32);
                 let x = ui.at(r, col * cw, cw);
@@ -228,23 +227,10 @@ impl DockWidget for Clock {
                 }
             }
             y += (days.len() / 7) as f32 * 34.0 + 8.0;
-            // The clicked day: its date, then its first events from the Calendar feed (or that nothing is planned).
+            // The clicked day, written out.
             if let Some(day) = self.selected {
-                let v = super::provider::view(cx, "calendar");
-                let all = v.data.map(super::calendar::events).unwrap_or_default();
-                let refs: Vec<&super::calendar::Event> = all.iter().collect();
-                let on = super::calendar::events_on(&refs, day);
                 ui.label(&capitalize(&format::full_date(cx.lang, day)), 12.0, 600, r[0], r[2], y + 8.0, Align::Start, text_c);
                 y += 20.0;
-                if on.is_empty() {
-                    ui.label(cx.t("calendar.dayEmpty"), cx.size.small, 400, r[0], r[2], y + 8.0, Align::Start, muted);
-                    y += 18.0;
-                }
-                for e in on.iter().take(3) {
-                    let when = if e.all_day { cx.t("calendar.allDay").to_string() } else { format::time(cx.lang, &cx.settings.time_format, &e.start) };
-                    ui.label(&format!("{when}  {}", e.title), cx.size.small, 400, r[0], r[2], y + 8.0, Align::Start, muted);
-                    y += 18.0;
-                }
                 y += 6.0;
             }
             ui.quad(Quad::new(r[0], y, r[2], 1.0, track));
@@ -331,6 +317,22 @@ impl DockWidget for Clock {
     }
 }
 
+/// Whole weeks covering the month of `first`, starting on the locale's first weekday (`week_start` days from Monday).
+fn month_grid(first: NaiveDate, week_start: u32) -> Vec<NaiveDate> {
+    let lead = (first.weekday().num_days_from_monday() + 7 - week_start) % 7;
+    let next = add_months(first, 1);
+    let days = (next - first).num_days() as u32;
+    let weeks = (lead + days).div_ceil(7);
+    let start = first - chrono::Duration::days(lead as i64);
+    (0..weeks * 7).map(|i| start + chrono::Duration::days(i as i64)).collect()
+}
+
+/// `d` moved by `n` months, its day clamped to 28.
+fn add_months(d: NaiveDate, n: i32) -> NaiveDate {
+    let m = d.year() * 12 + d.month0() as i32 + n;
+    NaiveDate::from_ymd_opt(m.div_euclid(12), m.rem_euclid(12) as u32 + 1, d.day().min(28)).unwrap_or(d)
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -371,5 +373,23 @@ impl DockWidget for WorldClocks {
 
     fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {
         Some(to_next_minute(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn month_grid_starts_on_the_locale_week_start() {
+        let nov = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(); // a Sunday
+        let monday = month_grid(nov, 0);
+        assert_eq!(monday[0], NaiveDate::from_ymd_opt(2026, 10, 26).unwrap());
+        assert_eq!(monday.len(), 42, "1 Nov on a Sunday needs six Monday-first weeks");
+        let sunday = month_grid(nov, 6);
+        assert_eq!(sunday[0], nov);
+        assert_eq!(sunday.len(), 35);
+        assert_eq!(add_months(NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), 1), NaiveDate::from_ymd_opt(2026, 2, 28).unwrap());
+        assert_eq!(add_months(NaiveDate::from_ymd_opt(2026, 1, 5).unwrap(), -1), NaiveDate::from_ymd_opt(2025, 12, 5).unwrap());
     }
 }

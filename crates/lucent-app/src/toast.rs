@@ -42,7 +42,7 @@ pub struct Toast {
     pub id: String,
     pub title: String,
     pub subtitle: Option<String>,
-    /// calendar | system, plus success / warning for results and failures.
+    /// system, plus success / warning for results and failures.
     pub kind: Option<String>,
     pub action_label: Option<String>,
     pub action: Option<ToastAction>,
@@ -84,7 +84,6 @@ impl Toast {
 /// Icon and its colour per kind (`KIND`).
 fn kind_mark(kind: Option<&str>, accent: Rgba) -> (char, Rgba) {
     match kind.unwrap_or("system") {
-        "calendar" => (glyph::CALENDAR, rgba(0xEF, 0x44, 0x44, 1.0)),
         "success" => (glyph::CHECK, rgba(0x22, 0xC5, 0x5E, 1.0)),
         "warning" => (glyph::WARNING, AMBER),
         _ => (glyph::BELL, accent),
@@ -398,7 +397,7 @@ mod tests {
 
     #[test]
     fn specs_from_the_webview_parse() {
-        let t: Toast = serde_json::from_str(r#"{"id":"r","title":"Netflix","kind":"calendar","actionLabel":"Keep","action":{"kind":"dismiss"},"secondaryLabel":"Cancel","secondaryAction":{"kind":"open","target":"https://x"},"durationMs":20000}"#).unwrap();
+        let t: Toast = serde_json::from_str(r#"{"id":"r","title":"Netflix","kind":"reminder","actionLabel":"Keep","action":{"kind":"dismiss"},"secondaryLabel":"Cancel","secondaryAction":{"kind":"open","target":"https://x"},"durationMs":20000}"#).unwrap();
         assert_eq!(t.secondary_action, Some(ToastAction::Open { target: "https://x".into() }));
         assert_eq!(t.duration_ms, Some(20000));
         assert!(!t.is_system());

@@ -53,7 +53,6 @@ const GROUPS: &[&str] = &[
     "animation minimiser reduire minimize effet effect transition fenetre window anime",
     "usb cle disque eject ejecter drive stick peripherique device externe external stockage storage",
     "meteo weather temps temperature pluie soleil sun rain ville city climat prevision forecast lever coucher sunrise sunset",
-    "calendrier agenda evenement reunion meeting calendar rendezvous event planning ics outlook google jour",
     "cpu processeur ram memoire gpu performance systeme system monitor moniteur carte graphique vram coeur core charge load utilisation ressource resource",
     "pressepapiers presse papiers clipboard copier coller copy paste historique history copie",
     "volume audio sound hautparleur speaker micro microphone casque headphone sortie output mixeur mixer bruit",
