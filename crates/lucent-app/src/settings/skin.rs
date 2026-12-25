@@ -481,14 +481,15 @@ pub fn sky(ui: &mut Ui, r: [f32; 4], lang: Lang, s: &Settings, id: &str, night: 
     ui.clipped(r, |ui| {
         let right = r[0] + r[2];
         let disc = |x: f32, y: f32, d: f32, fill| Quad::new(x, y, d, d, fill).radius(d / 2.0);
+        let glow = |cx: f32, cy: f32, d: f32, fill| disc(cx - d / 2.0, cy - d / 2.0, d, fill).radial_sheen([0.5, 0.5], 0.5);
         if night {
             for (x, y) in [(0.09, 58.0), (0.33, 40.0), (0.54, 66.0), (0.74, 30.0), (0.945, 74.0)] {
                 ui.quad(disc(r[0] + r[2] * x, r[1] + y, 3.0, ca(0xFFFFFF, 0.8)));
             }
-            ui.quad(disc(right - 34.0 - 26.0 - 12.0, r[1] + 8.0, 50.0, ca(0xF4EFD8, 0.3)).soft(12.0));
+            ui.quad(glow(right - 47.0, r[1] + 33.0, 90.0, ca(0xF4EFD8, 0.55)));
             ui.quad(disc(right - 34.0 - 26.0, r[1] + 20.0, 26.0, c(0xF4EFD8)));
         } else {
-            ui.quad(disc(right - 36.0 - 30.0 - 18.0, r[1], 66.0, ca(0xFFF6D0, 0.55)).soft(16.0));
+            ui.quad(glow(right - 51.0, r[1] + 33.0, 130.0, ca(0xFFF6D0, 0.95)));
             ui.quad(disc(right - 36.0 - 30.0, r[1] + 18.0, 30.0, c(0xFFF3C4)));
             ui.quad(Quad::new(r[0] + r[2] * 0.12, r[1] + 52.0, 104.0, 20.0, ca(0xFFFFFF, 0.75)).radius(10.0).soft(10.0));
             ui.quad(Quad::new(right - r[2] * 0.2 - 120.0, r[1] + 66.0, 120.0, 18.0, ca(0xFFFFFF, 0.6)).radius(9.0).soft(11.0));
