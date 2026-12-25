@@ -1528,10 +1528,18 @@ pub fn listed(hwnd: i64) -> bool {
 
 /// Ask the window to close (the app may still prompt to save, or hide to the tray).
 pub fn close_window(hwnd: i64) -> Result<(), String> {
+    close_windows(&[hwnd])
+}
+
+/// `close_window` for each of these windows, the open windows listed once for all of them.
+pub fn close_windows(hwnds: &[i64]) -> Result<(), String> {
+    let apps = list_apps();
+    let listed = |hwnd: i64| apps.iter().any(|a| a.windows.iter().any(|w| w.hwnd == hwnd));
+    hwnds.iter().try_for_each(|&h| if listed(h) { post_close(h) } else { Err("window is not an open app window".into()) })
+}
+
+fn post_close(hwnd: i64) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_CLOSE, WM_SYSCOMMAND};
-    if !listed(hwnd) {
-        return Err("window is not an open app window".into());
-    }
     // What the Windows taskbar's « Close window » sends. A bare WM_CLOSE made apps that hide to the tray quit
     // instead (#38: Cider, Discord, Spotify, Steam; WinForms, for one, reports it as a non-user close).
     let h = HWND(hwnd as isize as *mut core::ffi::c_void);
