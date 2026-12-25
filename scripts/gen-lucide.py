@@ -7,13 +7,13 @@ import pathlib
 import re
 
 ICONS = [
-    "undo-2", "activity", "settings-2", "palette", "layout-grid", "puzzle", "calendar-days", "key-round", "plug",
+    "undo-2", "activity", "settings-2", "palette", "layout-grid", "puzzle", "key-round", "plug",
     "zap", "sliders-horizontal", "bug", "trash-2", "ruler", "layers", "languages", "settings", "power",
     "image-plus", "image", "pin", "pin-off", "wifi", "wifi-off", "bluetooth", "moon", "rotate-cw", "list", "lock", "lock-open",
     "check", "x", "circle-x", "external-link", "app-window", "picture-in-picture-2", "monitor", "move", "music",
     "info", "ethernet-port", "radio-tower", "volume", "volume-1", "volume-2", "volume-x", "search", "chevron-up",
     "chevron-down", "inbox", "folder", "cpu", "memory-stick", "gpu", "thermometer", "cloud", "sun", "globe",
-    "keyboard", "mic", "calendar", "plus", "battery-full", "battery-charging", "hard-drive", "usb", "history",
+    "keyboard", "mic", "plus", "battery-full", "battery-charging", "hard-drive", "usb", "history",
     "flag", "file", "code", "clipboard", "sticky-note", "timer", "sunrise", "gamepad-2",
 ]
 # Drawn filled like lucide-react with fill="currentColor" (the media transport): `<name>-fill`.

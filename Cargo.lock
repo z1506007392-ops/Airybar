@@ -1123,15 +1123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ical"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b7cab7543a8b7729a19e2c04309f902861293dcdae6558dfbeb634454d279f6"
-dependencies = [
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1522,8 +1513,6 @@ version = "1.0.1"
 dependencies = [
  "base64",
  "chrono",
- "chrono-tz",
- "ical",
  "image",
  "once_cell",
  "parking_lot 0.13.0",

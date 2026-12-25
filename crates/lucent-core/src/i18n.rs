@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn chinese_has_every_key_with_the_same_placeholders() {
         let en = pairs(include_str!("../i18n/translations.ts"), "const en = {");
-        assert!(en.len() > 500, "only {} English keys parsed", en.len());
+        assert!(en.len() > 400, "only {} English keys parsed", en.len());
         let zh = pairs(include_str!("../i18n/locales/zh.ts"), "= {");
         let en_map: std::collections::HashMap<_, _> = en.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let mut seen = std::collections::HashSet::new();

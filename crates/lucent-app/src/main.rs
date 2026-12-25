@@ -2592,16 +2592,8 @@ impl App {
 
     /// Settings, centred on the main dock's monitor; opened again, it comes to the front (on `tab` if given).
     fn open_settings(&mut self, event_loop: &ActiveEventLoop, tab: Option<settings::Tab>) {
-        self.open_settings_row(event_loop, tab, None);
-    }
-
-    /// The same, landing on a known row of the table (`settings::setup_row`).
-    fn open_settings_row(&mut self, event_loop: &ActiveEventLoop, tab: Option<settings::Tab>, row: Option<usize>) {
         if let Some(p) = &mut self.settings_panel {
-            match row {
-                Some(i) => p.show_row(i),
-                None => p.show_tab(tab),
-            }
+            p.show_tab(tab);
             if !p.on_widgets_tab() {
                 self.close_tray_preview();
             }
@@ -2609,17 +2601,13 @@ impl App {
         }
         let Some(bar) = self.bars.first() else { return };
         let Some((work, _)) = overlay::areas(hmonitor(&bar.monitor)) else { return };
-        let secrets = lucent_core::storage::secrets::names(self.host.db());
         // Settings is never excluded from capture nor backed by a live capture of the desktop: dwm.exe crashed (udwm.dll
         // access violation, the whole screen froze) as it opened with that big excluded window over a duplicated output.
         let scale = bar.scale;
-        let tab = tab.or_else(|| row.and_then(settings::row_tab)).unwrap_or(settings::Tab::General);
-        match settings::SettingsPanel::new(event_loop, &mut self.gpus, work, scale, self.lang, self.settings.settings_always_on_top, secrets, tab) {
+        let tab = tab.unwrap_or(settings::Tab::General);
+        match settings::SettingsPanel::new(event_loop, &mut self.gpus, work, scale, self.lang, self.settings.settings_always_on_top, tab) {
             Ok(mut p) => {
                 p.set_presets(presets::load(self.host.db()));
-                if let Some(i) = row {
-                    p.show_row(i);
-                }
                 self.settings_panel = Some(p);
             }
             Err(e) => eprintln!("airybar: settings: {e}"),
@@ -3571,12 +3559,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, _) if topic == "admin:update" => self.set_admin_keys(true, true),
-            UserEvent::Data(topic, v) if topic == "open:setup" => {
-                if let Some(id) = v.as_str() {
-                    let row = settings::setup_row(id);
-                    self.open_settings_row(event_loop, None, row);
-                }
-            }
             UserEvent::Data(topic, v) if topic == "game:boosted" => {
                 // Never over the game: a new topmost window throws an exclusive fullscreen game back to the desktop.
                 if self.gaming.is_none() {
@@ -4364,8 +4346,10 @@ fn main() {
     let poller = Poller::start(host.clone());
     let runner = Runner::start(host.clone(), rt_handle.clone(), poller.clone());
     let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
-    // Keys and tokens of removed features (AI, revenue, social…) are no longer kept.
-    lucent_core::storage::secrets::prune(host.db());
+    // Calendar addresses, keys and tokens of removed features are no longer kept.
+    if let Err(err) = host.db().forget_secrets() {
+        eprintln!("[airybar] could not delete the stored secrets: {err}");
+    }
     let db_start_pins: Option<Vec<serde_json::Value>> = stored_start_pins(host.db());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let body = if options.test_pill { body } else { shared_body(&settings, &screen_settings, dxgi_capture::live_supported()) };

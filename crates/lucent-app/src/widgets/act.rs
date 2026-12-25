@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use lucent_core::host::HostRef;
 use lucent_core::providers::api_poller;
-use lucent_core::storage::{media, secrets, shelf};
+use lucent_core::storage::{media, shelf};
 use lucent_core::win32::file_drag::Dropped;
 use lucent_core::win32::media_smtc::{self, MediaCommand};
 use lucent_core::win32::power::{self, PowerAction};
@@ -75,8 +75,6 @@ pub enum Act {
     MicMute(bool),
     /// Refetch one provider now.
     Refresh(String),
-    /// A provider's « Set up » tile: open Settings on the row that configures it (answered as `open:setup`).
-    Setup(String),
     /// Replace the administrator key helper set up by an older Lucent (answered as `admin:update`).
     UpdateAdminKeys,
     ClearRam,
@@ -108,9 +106,6 @@ pub enum Act {
     OpenTarget(String),
     /// Move `n` desktops (wheel over the tile).
     DesktopStep(i32),
-    /// Calendar quick-add (title, RFC 3339 start, end) and delete of a local event; the feed refetches.
-    EventAdd(String, String, String),
-    EventDelete(String),
     /// The file shelf: read, drop, remove one / all (None), open, copy to the clipboard (one / all).
     LoadShelf,
     ShelfAdd(Dropped),
@@ -154,8 +149,6 @@ pub enum Act {
     LucentSettings,
     /// A card on the toast overlay (main.rs shows it).
     Toast(crate::toast::Toast),
-    /// Settings: store (or with "" remove) a DPAPI secret, answered as `secrets` (the stored names).
-    Secret(&'static str, String),
     /// Settings: city search (target "weather", query, language), answered as `geocode`.
     Geocode(&'static str, String, &'static str),
     /// Settings: Windows' Open dialog over the Settings window (its HWND, the dialog title); the picture is copied
@@ -564,15 +557,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 Err(e) => report("desktop", Err(e)),
             })
         }
-        Act::EventAdd(title, start, end) => {
-            let r = api_poller::add_local_event(host.db(), &title, &start, &end);
-            emit("calendar:added", serde_json::json!({ "error": r.as_ref().err(), "at": chrono::Local::now().timestamp_millis() }));
-            refresh(host, rt, "calendar");
-        }
-        Act::EventDelete(uid) => {
-            report("event", api_poller::delete_local_event(host.db(), &uid));
-            refresh(host, rt, "calendar");
-        }
         Act::LoadShelf => emit("shelf", value(&shelf::list(host.db()))),
         Act::ShelfAdd(what) => shelf_answer(host, shelf::take(host.db(), what).map(|l| value(&l)), None),
         Act::ShelfPaste => {
@@ -609,7 +593,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::LoadNote(id) => emit(&format!("note:{id}"), Value::String(host.db().get_note(&id))),
         Act::Poke(n) => poller.now(n),
         Act::Refresh(id) => refresh(host, rt, &id),
-        Act::Setup(id) => emit("open:setup", Value::String(id)),
         Act::UpdateAdminKeys => emit("admin:update", Value::Null),
         // Slow or blocking: shell, devices, radios, the whole process list.
         Act::Radio(kind, on) => slow("radio", move || report("radio", telemetry::set_radio(kind, on))),
@@ -684,11 +667,6 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         }
         Act::Profile(_) => {}
         Act::Pin(..) | Act::PinStart(..) | Act::UnpinStart(_) | Act::StartPinColor(..) | Act::LucentSettings | Act::Toast(_) => {}
-        Act::Secret(name, v) => {
-            report("secret", secrets::set(host.db(), name, &v));
-            emit("secrets", value(&secrets::names(host.db())));
-            refresh_all(host, rt);
-        }
         Act::Geocode(target, q, lang) => {
             let host = host.clone();
             rt.spawn(async move {

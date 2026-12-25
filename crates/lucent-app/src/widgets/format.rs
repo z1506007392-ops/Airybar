@@ -187,29 +187,6 @@ pub fn relative_day(lang: Lang, d: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
-/// `startTimeFormatted`: "4:00 PM" today, "Tomorrow · 4:00 PM", else "Mon, Oct 20 · 4:00 PM"; all-day events
-/// read "All day today" or their date.
-pub fn start_time(lang: Lang, time_format: &str, start: chrono::NaiveDateTime, all_day: bool, today: NaiveDate) -> String {
-    let days = (start.date() - today).num_days();
-    let word = match days {
-        0 => Some("fmt.today"),
-        1 => Some("fmt.tomorrow"),
-        _ => None,
-    };
-    if all_day {
-        return match word {
-            Some(w) => lucent_core::i18n::ui_fill(lang, "fmt.allDay", &[("day", lucent_core::i18n::ui(lang, w))]),
-            None => medium_date(lang, start.date()),
-        };
-    }
-    let t = time(lang, time_format, &start);
-    match days {
-        0 => t,
-        1 => lucent_core::i18n::ui_fill(lang, "fmt.tomorrowAt", &[("time", &t)]),
-        _ => format!("{} · {t}", medium_date(lang, start.date())),
-    }
-}
-
 fn system_time(t: &impl Timelike, d: &impl Datelike) -> SYSTEMTIME {
     SYSTEMTIME {
         wYear: d.year() as u16,

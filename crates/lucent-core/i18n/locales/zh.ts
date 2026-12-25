@@ -1,8 +1,6 @@
 import type { Dictionary } from "../translations";
 
 export const zh: Dictionary = {
-  "widget.day-timeline.name": "今日时间线",
-  "widget.day-timeline.desc": "今天的日程排成一条线，并标出当前时刻",
   "widget.mic.name": "麦克风",
   "widget.mic.desc": "静音开关、实时音量和正在收音的应用",
   "widget.top-cpu.name": "CPU 占用排行",
@@ -34,10 +32,6 @@ export const zh: Dictionary = {
 
   "recent.empty": "最近没有打开任何内容",
   "recent.hint": "程序和脚本只在资源管理器中显示，绝不会从这里运行。",
-  "timeline.connect": "在设置中添加日历",
-  "timeline.now": "现在：{title}",
-  "timeline.free": "今天没有其他安排",
-  "timeline.allDay": "全天 {n} 项",
   "sun.sunrise": "日出",
   "sun.sunset": "日落",
   "sun.daylight": "白昼 {d}",
@@ -105,9 +99,7 @@ export const zh: Dictionary = {
   "clock.timerDone": "{minutes} 分钟计时结束",
   "common.loading": "加载中…",
   "common.error": "错误",
-  "common.setup": "设置",
 
-  "common.save": "保存",
   "common.saved": "已保存",
   "common.saving": "正在保存…",
   "common.remove": "移除",
@@ -115,7 +107,6 @@ export const zh: Dictionary = {
   "common.today": "今天",
   "common.delete": "删除",
   "common.dismiss": "忽略",
-  "common.test": "测试",
 
   "common.restore": "还原",
   "common.quit": "退出",
@@ -129,8 +120,6 @@ export const zh: Dictionary = {
   "fmt.inHoursMinutes": "{h} 小时 {m} 分钟后",
   "fmt.inHours": "{h} 小时后",
   "fmt.inDays": "{d} 天后",
-  "fmt.allDay": "{day} 全天",
-  "fmt.tomorrowAt": "明天 · {time}",
   "fmt.unitDay": "天",
   "fmt.onWeekday": "{weekday}",
   "menu.addWidgets": "添加小组件…",
@@ -189,8 +178,6 @@ export const zh: Dictionary = {
   "widget.apps.name": "已固定和运行的应用",
   "widget.apps.desc": "任务栏固定项和打开的窗口，带焦点圆点",
 
-  "widget.calendar.name": "日历",
-  "widget.calendar.desc": "来自 ICS 订阅的下一个日程和实时倒计时",
   "widget.pomodoro.name": "番茄钟",
   "widget.pomodoro.desc": "25 分钟专注回合，含休息",
   "widget.todos.name": "待办",
@@ -246,16 +233,6 @@ export const zh: Dictionary = {
   "picker.noMatch": "没有与“{query}”匹配的小组件。",
 
   "dock.showDesktop": "显示桌面",
-
-  "calendar.addFeed": "添加日历订阅",
-  "calendar.noMore": "没有更多日程",
-  "calendar.free": "享受空闲时光",
-
-  "calendar.allDay": "全天",
-  "calendar.dayEmpty": "这一天没有安排。",
-  "calendar.outOfRange": "只加载未来 14 天的日程。",
-  "calendar.eventCount": "{count} 个日程",
-  "calendar.oneEvent": "1 个日程",
 
   "toggle.wifi": "Wi-Fi",
   "toggle.bluetooth": "蓝牙",
@@ -330,11 +307,8 @@ export const zh: Dictionary = {
   "folders.recentShort": "最近",
   "folders.recycle": "回收站",
 
-
   "settings.title": "设置",
   "settings.tab.general": "程序坞和任务栏",
-
-  "settings.tab.calendar": "日历",
 
   "settings.tab.advanced": "高级",
   "settings.language": "语言 / Language",
@@ -370,19 +344,7 @@ export const zh: Dictionary = {
   "settings.dockSnap": "程序坞自动吸附到屏幕边缘",
   "settings.appAttentionFlash": "应用请求注意时闪动程序坞图标",
 
-  "settings.secret.stored": "••••••••（已加密保存）",
-  "settings.secret.paste": "粘贴值",
-
   "settings.status.error": "错误",
-
-  "settings.status.unconfigured": "未设置",
-
-  "settings.ics": "私有 ICS / iCal 订阅",
-  "settings.icsDesc": "Google 日历：设置 › 你的日历 › iCal 格式的私密地址。Outlook：发布日历 › ICS。iCloud：共享 › 公开日历（webcal:// 也可以）。每行一个网址。",
-  "settings.icsStored": "订阅已加密保存。粘贴新网址即可替换。",
-  "settings.saveFeeds": "保存订阅",
-  "settings.removeFeeds": "移除订阅",
-  "settings.upcomingEvents": "{count} 个即将到来的日程",
 
   "settings.weather": "天气",
   "settings.weatherDesc": "来自 Open-Meteo 的预报，无需账户或 API 密钥。",
@@ -501,12 +463,6 @@ export const zh: Dictionary = {
   "weather.cond.snow": "雪",
   "weather.cond.thunder": "雷暴",
   "weather.cond.unknown": "天气",
-  "calendar.newEventToday": "今天的新日程…",
-  "calendar.newEventOn": "{date} 的新日程…",
-
-  "calendar.default": "日历",
-  "calendar.legendEvents": "日程",
-  "calendar.calendars": "日历",
 
   "fmt.minutesShort": "{minutes} 分钟",
 

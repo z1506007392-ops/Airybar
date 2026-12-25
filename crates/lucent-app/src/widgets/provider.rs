@@ -1,5 +1,5 @@
 //! What every HTTPS-provider widget shares (`useProvider` + `ProviderState`): the provider's data once it has
-//! some, else a tile saying it is loading, failed or needs setting up.
+//! some, else a tile saying it is loading or failed.
 
 use serde_json::Value;
 
@@ -28,17 +28,12 @@ pub enum Mark {
     Glyph(char),
 }
 
-/// The unconfigured / error / loading tile. A click on an error tile refetches; on « Set up » it opens Settings on
-/// the row that configures the provider.
+/// The error / loading tile. A click on an error tile refetches.
 pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, name: &str, v: &View) {
     let cx = ui.cx;
     let loading = matches!(v.status, "loading" | "refreshing");
     if ui.card(r, !loading) {
-        if v.status == "unconfigured" {
-            ui.act(Act::Setup(id.to_string()));
-        } else {
-            ui.act(Act::Refresh(id.to_string()));
-        }
+        ui.act(Act::Refresh(id.to_string()));
     }
     let cy = r[1] + r[3] / 2.0;
     let (text_c, muted) = (cx.theme.text, cx.theme.muted);
@@ -56,10 +51,8 @@ pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, na
     ui.label(name, cx.size.font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);
     let (line, c) = if loading {
         (cx.t("common.loading").to_string(), muted)
-    } else if v.status == "error" {
-        (v.error.unwrap_or(cx.t("common.error")).to_string(), AMBER)
     } else {
-        (cx.t("common.setup").to_string(), muted)
+        (v.error.unwrap_or(cx.t("common.error")).to_string(), AMBER)
     };
     let small = cx.size.small;
     if v.status == "error" {

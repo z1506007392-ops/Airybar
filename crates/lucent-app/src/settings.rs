@@ -1,10 +1,9 @@
 //! SettingsModal: Lucent's settings in a glass Panel of its own, opened from the dock menu, the Start menu
 //! (« Paramètres Lucent ») or `--open-settings`. A sidebar (smart search over every setting, in the current language
-//! and English, then the ten tabs) beside a scrolled pane of sections. Every change is saved at once and reaches every
+//! and English, then the tabs) beside a scrolled pane of sections. Every change is saved at once and reaches every
 //! dock live (main.rs `apply_settings`): theme, size, language, glass, modules.
 //!
-//! Text fields commit on Enter, Tab or a click elsewhere; Escape drops the edit first, a second Escape closes. Keys
-//! go straight to the DPAPI store (`Act::Secret`) and are never shown back.
+//! Text fields commit on Enter, Tab or a click elsewhere; Escape drops the edit first, a second Escape closes.
 //!
 //! Every row comes from one table (`table`): drawn, searched and jumped to from the same entries.
 
@@ -56,7 +55,6 @@ pub enum Tab {
     Gaming,
     Widgets,
     Modules,
-    Calendar,
     Advanced,
     About,
 }
@@ -65,19 +63,18 @@ pub enum Tab {
 const NAV: [(&str, &[Tab]); 4] = [
     ("settings.group.general", &[Tab::General]),
     ("settings.group.appearance", &[Tab::Appearance, Tab::Gaming]),
-    ("settings.group.widgets", &[Tab::Widgets, Tab::Modules, Tab::Calendar]),
+    ("settings.group.widgets", &[Tab::Widgets, Tab::Modules]),
     ("settings.group.system", &[Tab::Advanced, Tab::About]),
 ];
 
 /// The tab's icon (`assets/settings/<tab>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
 /// its icon-array key.
-const NAV_ICONS: [(Tab, &str, &[u8]); 8] = [
+const NAV_ICONS: [(Tab, &str, &[u8]); 7] = [
     (Tab::General, "settings:general", include_bytes!("../assets/settings/general.png")),
     (Tab::Appearance, "settings:appearance", include_bytes!("../assets/settings/appearance.png")),
     (Tab::Gaming, "settings:gaming", include_bytes!("../assets/settings/gaming.png")),
     (Tab::Widgets, "settings:widgets", include_bytes!("../assets/settings/widgets.png")),
     (Tab::Modules, "settings:modules", include_bytes!("../assets/settings/modules.png")),
-    (Tab::Calendar, "settings:calendar", include_bytes!("../assets/settings/calendar.png")),
     (Tab::Advanced, "settings:advanced", include_bytes!("../assets/settings/advanced.png")),
     (Tab::About, "settings:about", include_bytes!("../assets/settings/about.png")),
 ];
@@ -99,7 +96,6 @@ fn nav_tint(tab: Tab) -> [f32; 4] {
         Tab::Gaming => (0x30, 0xB4, 0x50),
         Tab::Widgets => (0x0A, 0x84, 0xFF),
         Tab::Modules => (0xAF, 0x52, 0xDE),
-        Tab::Calendar => (0xFF, 0x45, 0x3A),
         Tab::Advanced => (0x63, 0x66, 0x70),
         Tab::About => (0x5E, 0x9C, 0xF0),
     };
@@ -115,7 +111,6 @@ impl Tab {
             "gaming" | "jeu" => Tab::Gaming,
             "widgets" => Tab::Widgets,
             "modules" => Tab::Modules,
-            "calendar" => Tab::Calendar,
             "advanced" => Tab::Advanced,
             "about" | "report" => Tab::About,
             _ => return None,
@@ -131,7 +126,6 @@ pub fn tab_label(lang: Lang, tab: Tab) -> &'static str {
         Tab::Appearance => "settings.tab.appearance",
         Tab::Widgets => "settings.tab.widgets",
         Tab::Modules => "settings.tab.modules",
-        Tab::Calendar => "settings.tab.calendar",
         Tab::Advanced => "settings.tab.advanced",
     };
     tr(lang, key)
@@ -204,7 +198,6 @@ fn screens_text(lang: Lang, which: usize) -> &'static str {
     t[which]
 }
 
-
 type GetB = fn(&Settings) -> bool;
 type SetB = fn(&mut Settings, bool);
 type GetS = fn(&Settings) -> String;
@@ -236,8 +229,6 @@ enum Cmd {
     StartImage,
     UseWindowsLogo,
     ResetStartImage,
-    /// Delete a stored secret.
-    Forget(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -259,8 +250,6 @@ enum Ctl {
     Slider { get: GetF, set: SetF, min: f64, max: f64, step: f64, fmt: Fmt },
     Text(Field),
     Pair(Field, Field),
-    /// A DPAPI secret by name.
-    Secret(&'static str),
     Actions(&'static [(Label, Cmd)]),
     Info(InfoFn, Option<(Label, Cmd)>),
     Custom(Custom),
@@ -291,37 +280,6 @@ struct Table {
 fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(build)
-}
-
-/// The row that configures a provider widget: its secret row when it has one (Calendar), else its field
-/// (Weather). None for an id the table does not know.
-pub fn setup_row(provider: &str) -> Option<usize> {
-    // (secret name, or label / section marker)
-    let (secret, mark): (&str, &str) = match provider {
-        "calendar" => ("ics_urls", ""),
-        "weather" => ("", "weather.searchCity"),
-        _ => return None,
-    };
-    let t = table();
-    if !secret.is_empty() {
-        if let Some(i) = t.rows.iter().position(|r| matches!(r.ctl, Ctl::Secret(s) if s == secret)) {
-            return Some(i);
-        }
-    }
-    if !mark.is_empty() {
-        if let Some(i) = t.rows.iter().position(|r| matches!(r.label, Label::Key(k) if k == mark)) {
-            return Some(i);
-        }
-        // A section title: its first row.
-        let sec = t.secs.iter().position(|s| matches!(s.title, Label::Key(k) if k == mark) || matches!(s.title, Label::Raw(n) if n == mark))?;
-        return t.rows.iter().position(|r| r.sec == sec);
-    }
-    None
-}
-
-/// The tab a row of the table lives on.
-pub fn row_tab(i: usize) -> Option<Tab> {
-    table().rows.get(i).map(|r| r.tab)
 }
 
 struct B {
@@ -654,16 +612,6 @@ impl Recipe {
 
 fn data_dir() -> String {
     lucent_core::storage::db::data_dir().to_string_lossy().into_owned()
-}
-
-fn calendar_status(c: &Ctx) -> String {
-    let p = c.data.provider("calendar");
-    match text(p, "status") {
-        "ok" => ui_fill(c.lang, "settings.upcomingEvents", &[("count", &list(&p["data"], "events").len().to_string())]),
-        "error" => format!("{} · {}", tr(c.lang, "settings.status.error"), text(p, "error")),
-        _ if c.secrets.iter().any(|s| s == "ics_urls") => tr(c.lang, "common.loading").into(),
-        _ => tr(c.lang, "settings.status.unconfigured").into(),
-    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1065,12 +1013,6 @@ fn build() -> Table {
     b.sec(K("modules.title"), Some("modules.desc"));
     b.row(Label::None, None, Ctl::Custom(Custom::Modules));
 
-    // ------------------------------------------------ Calendar
-    b.tab = Tab::Calendar;
-    b.sec(K("settings.ics"), Some("settings.icsDesc"));
-    b.row(K("settings.saveFeeds"), Some("settings.icsStored"), Ctl::Secret("ics_urls"));
-    b.row(Label::None, None, Ctl::Info(calendar_status, Some((K("settings.removeFeeds"), Cmd::Forget("ics_urls")))));
-
     // ------------------------------------------------ Advanced & shortcuts
     b.tab = Tab::Advanced;
     b.sec(K("settings.gpu"), Some("settings.gpuHint"));
@@ -1157,7 +1099,6 @@ fn search(lang: Lang, q: &str) -> Vec<usize> {
 struct Ctx<'a> {
     lang: Lang,
     data: &'a Data,
-    secrets: &'a [String],
 }
 
 /// What a frame of Settings asked of the app.
@@ -1248,7 +1189,6 @@ struct State {
     preset_error: bool,
     remove_preset: Option<String>,
     confirm: Option<usize>,
-    secrets: Vec<String>,
     hwnd: isize,
     /// Wrapped lines by text and width (hints, descriptions): measured once.
     wraps: HashMap<(String, u32), Vec<String>>,
@@ -1265,7 +1205,7 @@ pub struct SettingsPanel {
 impl SettingsPanel {
     /// Centred on `work` (the main dock's monitor work area, physical px), at most 1000 x 680 CSS px.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(event_loop: &ActiveEventLoop, gpus: &mut Vec<Gpu>, work: RECT, scale: f64, lang: Lang, topmost: bool, secrets: Vec<String>, tab: Tab) -> Result<SettingsPanel, String> {
+    pub fn new(event_loop: &ActiveEventLoop, gpus: &mut Vec<Gpu>, work: RECT, scale: f64, lang: Lang, topmost: bool, tab: Tab) -> Result<SettingsPanel, String> {
         let room = |a: i32, b: i32| ((b - a) as f64 / scale) as f32 - 40.0;
         let card = (W.min(room(work.left, work.right)).max(640.0), H.min(room(work.top, work.bottom)).max(420.0));
         let (w, h) = ((card.0 as f64 * scale) as i32, (card.1 as f64 * scale) as i32);
@@ -1301,7 +1241,6 @@ impl SettingsPanel {
             preset_error: false,
             remove_preset: None,
             confirm: None,
-            secrets,
             hwnd,
             wraps: HashMap::new(),
         };
@@ -1340,13 +1279,6 @@ impl SettingsPanel {
         self.panel.redraw();
     }
 
-    /// Land on a row of the table: its tab, scrolled to it and outlined briefly (a widget's « Set up »).
-    pub fn show_row(&mut self, row: usize) {
-        self.st.go(row);
-        crate::overlay::set_focusable(self.panel.hwnd, true);
-        self.panel.redraw();
-    }
-
     pub fn set_locale(&mut self, lang: Lang) {
         self.st.wraps.clear();
         self.panel.set_locale(lang);
@@ -1375,14 +1307,11 @@ impl SettingsPanel {
         }
     }
 
-    /// `style.settings` = the app's; `data` = the main dock's (search results, secrets, calendar status).
+    /// `style.settings` = the app's; `data` = the main dock's (city search results).
     pub fn draw(&mut self, style: &Style, data: &Data) -> Out {
         let lang = style.lang;
         let mut s = style.settings.clone();
         let mut p = Pending::default();
-        if let Some(names) = data.get("secrets").as_array() {
-            self.st.secrets = names.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
-        }
         // The screen reader focused or pressed a control.
         if let Ok(mut q) = self.access.requests.lock() {
             for (i, click) in q.drain(..) {
@@ -1539,7 +1468,7 @@ impl State {
         self.confirm = None;
     }
 
-    /// The edit of row `i` into the settings (a secret goes to the DPAPI store).
+    /// The edit of row `i` into the settings.
     fn commit(&mut self, i: usize, sub: u8, s: &mut Settings, p: &mut Pending) {
         let v = std::mem::take(&mut self.edit);
         let f = match table().rows[i].ctl {
@@ -1551,12 +1480,6 @@ impl State {
                     b
                 }
             }
-            Ctl::Secret(name) => {
-                if !v.trim().is_empty() {
-                    p.acts.push(Act::Secret(name, v));
-                }
-                return;
-            }
             _ => return,
         };
         let before = (f.get)(s);
@@ -1566,14 +1489,10 @@ impl State {
         }
     }
 
-    /// Focus leaves: a text field keeps its edit, a secret not saved with Enter / Save is dropped.
+    /// Focus leaves: a text field keeps its edit.
     fn blur(&mut self, s: &mut Settings, p: &mut Pending) {
         if let Some(Focus::Field(i, sub)) = self.focus {
-            if matches!(table().rows[i].ctl, Ctl::Secret(_)) {
-                self.edit.clear();
-            } else {
-                self.commit(i, sub, s, p);
-            }
+            self.commit(i, sub, s, p);
         }
         self.focus = None;
     }
@@ -1609,8 +1528,6 @@ impl State {
                     self.edit.clear();
                     self.focus = None;
                 }
-                // A key is never copied out of its field (an HTML password input refuses it too).
-                KeyIn::Copy | KeyIn::Cut if matches!(table().rows[i].ctl, Ctl::Secret(_)) => {}
                 k => {
                     self.caret.key(&mut self.edit, &k);
                 }
@@ -1658,11 +1575,9 @@ impl State {
         self.zone = None;
         self.refocused = false;
         self.hot.clear();
-        let secrets = std::mem::take(&mut self.secrets);
-        let c = Ctx { lang, data, secrets: &secrets };
+        let c = Ctx { lang, data };
         self.sidebar(ui, r, s, p, lang);
         self.pane(ui, r, s, &c, p);
-        self.secrets = secrets;
         // A press outside the focused control commits its edit and leaves it.
         if let Some((x, y, _)) = ui.input.press {
             if !self.refocused && self.focus.is_some() && !self.zone.is_some_and(|z| inside(z, (x, y))) {
@@ -1835,7 +1750,6 @@ impl State {
             Ctl::Slider { .. } => (f32::MAX, 20.0),
             Ctl::Text(_) => (260.0, FIELD_H),
             Ctl::Pair(..) => (308.0, FIELD_H),
-            Ctl::Secret(_) => (300.0, FIELD_H),
             Ctl::Seg { values, name, dot, .. } => {
                 let w: f32 = values.iter().map(|v| pill_w(ui, &name(lang, v), dot.is_some())).sum();
                 (w + 6.0 * values.len().saturating_sub(1) as f32, PILL_H)
@@ -2113,37 +2027,6 @@ impl State {
                 self.field(ui, i, 0, a, [ui.at(r, 0.0, w), r[1], w, r[3]], s, p);
                 self.field(ui, i, 1, b, [ui.at(r, w + 8.0, w), r[1], w, r[3]], s, p);
             }
-            Ctl::Secret(name) => {
-                let focused = self.focus == Some(Focus::Field(i, 0));
-                let stored = c.secrets.iter().any(|n| n == name);
-                let save = tr(lang, "common.save").to_string();
-                let sw = pill_w(ui, &save, false);
-                let saving = focused && !self.edit.trim().is_empty();
-                let fw = r[2] - if saving { sw + 6.0 } else if stored { 34.0 } else { 0.0 };
-                let fr = [ui.at(r, 0.0, fw), r[1], fw, r[3]];
-                // Never shown back: dots while typing, « stored encrypted » once saved.
-                let dots = if focused { "•".repeat(self.edit.chars().count()) } else { String::new() };
-                let placeholder = tr(lang, if stored { "settings.secret.stored" } else { "settings.secret.paste" });
-                ui.text_field(fr, &dots, placeholder, focused.then_some(&mut self.caret), 12.5);
-                if focused {
-                    self.zone = Some(r);
-                }
-                if ui.clicked(fr) && !focused {
-                    self.focus_on(Focus::Field(i, 0), String::new(), s, p);
-                }
-                if saving {
-                    let b = [ui.at(r, r[2] - sw, sw), cy - PILL_H / 2.0, sw, PILL_H];
-                    if pills(ui, b, &[(save, None, true)], false).is_some() {
-                        self.commit(i, 0, s, p);
-                        self.focus = None;
-                    }
-                } else if stored && !focused {
-                    let b = [ui.at(r, r[2] - 28.0, 28.0), cy - 14.0, 28.0, 28.0];
-                    if ui.icon_button(b, glyph::DELETE, 11.0, t.muted, None) {
-                        p.acts.push(Act::Secret(name, String::new()));
-                    }
-                }
-            }
             Ctl::Actions(list) => {
                 let items: Vec<(String, Option<Rgba>, bool)> = list.iter().map(|(l, _)| (l.text(lang), None, false)).collect();
                 if let Some(k) = pills(ui, r, &items, !below) {
@@ -2193,7 +2076,6 @@ impl State {
             Cmd::ImportLayout => p.cmds.push(Do::ImportLayout(self.hwnd)),
             Cmd::StartImage => p.acts.push(Act::StartImage(self.hwnd, tr(lang, "startbtn.change").trim_end_matches('…').to_string())),
             Cmd::UseWindowsLogo | Cmd::ResetStartImage => p.changed |= s.use_builtin_start_icon(cmd == Cmd::UseWindowsLogo),
-            Cmd::Forget(name) => p.acts.push(Act::Secret(name, String::new())),
         }
     }
 
@@ -2461,7 +2343,6 @@ mod tests {
         assert!(!s.legacy_mode && s.font == "Georgia" && s.theme == "cobalt" && (s.glass_frost_level - 0.7).abs() < 1e-9);
     }
 
-
     #[test]
     fn choosing_always_visible_clears_desktop_only_without_changing_fullscreen() {
         let row = table().rows.iter().find(|r| matches!(r.label, Label::Key("settings.visibility"))).unwrap();
@@ -2520,7 +2401,6 @@ mod tests {
                 }
                 Ctl::Actions(list) => list.iter().for_each(|(l, _)| assert!(matches!(l, Label::Raw(_)) || !matches!(l, Label::Key(k) if !has(k)), "{l:?}")),
                 Ctl::Info(_, Some((Label::Key(k), _))) => assert!(has(k), "{k}"),
-                Ctl::Secret(name) => assert!(lucent_core::storage::secrets::KNOWN_SECRETS.contains(&name), "{name}"),
                 _ => {}
             }
         }
@@ -2531,7 +2411,7 @@ mod tests {
                 assert!(names.contains(&text), "« {text} » is not translated");
             }
         }
-        for k in ["common.test", "common.save", "settings.secret.stored", "settings.secret.paste", "settings.title", "settings.search", "settings.noMatch", "modules.filter", "recipes.apply", "recipes.confirmTitle", "recipes.confirmHint", "sysmenu.cancel", "weather.searchCity"] {
+        for k in ["settings.title", "settings.search", "settings.noMatch", "modules.filter", "recipes.apply", "recipes.confirmTitle", "recipes.confirmHint", "sysmenu.cancel", "weather.searchCity"] {
             assert!(has(k), "{k}");
         }
         for (g, _) in NAV {
@@ -2543,15 +2423,12 @@ mod tests {
     }
 
     #[test]
-    fn every_tab_has_rows_and_every_secret_is_reachable() {
+    fn every_tab_has_rows() {
         let tb = table();
         for (_, items) in NAV {
             for tab in items.iter() {
                 assert!(tb.rows.iter().any(|r| r.tab == *tab), "{tab:?} is empty");
             }
-        }
-        for name in lucent_core::storage::secrets::KNOWN_SECRETS {
-            assert!(tb.rows.iter().any(|r| matches!(r.ctl, Ctl::Secret(n) if n == *name)), "{name} has no field");
         }
         for r in &tb.rows {
             assert_eq!(tb.secs[r.sec].tab, r.tab, "a section spans two tabs");
@@ -2577,22 +2454,6 @@ mod tests {
         // A pill wider than the line still gets one of its own.
         assert_eq!(wrap(&[150.0, 20.0], 100.0).1, 2);
         assert_eq!(wrap(&[], 100.0).1, 1);
-    }
-
-    #[test]
-    fn every_provider_setup_lands_on_its_settings_row() {
-        let rows = &table().rows;
-        for id in lucent_core::providers::api_poller::PROVIDERS {
-            let i = setup_row(id).unwrap_or_else(|| panic!("no settings row for provider {id}"));
-            assert!(row_tab(i).is_some(), "{id}: row {i} is not on a tab");
-        }
-        let calendar = setup_row("calendar").unwrap();
-        assert!(matches!(rows[calendar].ctl, Ctl::Secret("ics_urls")));
-        assert_eq!(rows[calendar].tab, Tab::Calendar);
-        let weather = setup_row("weather").unwrap();
-        assert!(matches!(rows[weather].label, Label::Key("weather.searchCity")));
-        assert_eq!(rows[weather].tab, Tab::Widgets);
-        assert!(setup_row("nope").is_none());
     }
 
     #[test]

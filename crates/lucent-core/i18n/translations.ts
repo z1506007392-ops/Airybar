@@ -15,8 +15,6 @@ export const LANGUAGES: Array<{ id: Lang; label: string; locale: string }> = [
 export const DEFAULT_LANG: Lang = "en";
 
 const en = {
-  "widget.day-timeline.name": "Day Timeline",
-  "widget.day-timeline.desc": "Today's events on a line, with a marker for now",
   "widget.mic.name": "Microphone",
   "widget.mic.desc": "Mute switch, live level and which app is listening",
   "widget.top-cpu.name": "Top CPU",
@@ -48,10 +46,6 @@ const en = {
 
   "recent.empty": "Nothing opened recently",
   "recent.hint": "Programs and scripts are shown in Explorer, never run from here.",
-  "timeline.connect": "Add a calendar in Settings",
-  "timeline.now": "Now: {title}",
-  "timeline.free": "Nothing else today",
-  "timeline.allDay": "{n} all-day",
   "sun.sunrise": "Sunrise",
   "sun.sunset": "Sunset",
   "sun.daylight": "{d} of daylight",
@@ -120,9 +114,7 @@ const en = {
   // ------------------------------------------------------------ common
   "common.loading": "Loading…",
   "common.error": "Error",
-  "common.setup": "Set up",
 
-  "common.save": "Save",
   "common.saved": "Saved",
   "common.saving": "Saving…",
   "common.remove": "Remove",
@@ -130,7 +122,6 @@ const en = {
   "common.today": "Today",
   "common.delete": "Delete",
   "common.dismiss": "Dismiss",
-  "common.test": "Test",
 
   "common.restore": "Restore",
   "common.quit": "Quit",
@@ -146,8 +137,6 @@ const en = {
   "fmt.inHoursMinutes": "In {h}h {m}m",
   "fmt.inHours": "In {h}h",
   "fmt.inDays": "In {d}d",
-  "fmt.allDay": "All day {day}",
-  "fmt.tomorrowAt": "Tomorrow · {time}",
   "fmt.unitDay": "d",
   "fmt.onWeekday": "on {weekday}",
 
@@ -206,8 +195,6 @@ const en = {
   "widget.apps.name": "Pinned & Running Apps",
   "widget.apps.desc": "Taskbar pins and open windows with focus dots",
 
-  "widget.calendar.name": "Calendar",
-  "widget.calendar.desc": "Next event and live countdown from ICS feeds",
   "widget.pomodoro.name": "Pomodoro",
   "widget.pomodoro.desc": "25-minute focus rounds with breaks",
   "widget.todos.name": "Todos",
@@ -267,17 +254,6 @@ const en = {
   "dock.showDesktop": "Show desktop",
 
   // ------------------------------------------------------------ screen time
-
-  // ------------------------------------------------------------ calendar
-  "calendar.addFeed": "Add calendar feed",
-  "calendar.noMore": "No more events",
-  "calendar.free": "Enjoy the free time",
-
-  "calendar.allDay": "All day",
-  "calendar.dayEmpty": "Nothing scheduled that day.",
-  "calendar.outOfRange": "Events are loaded for the next 14 days.",
-  "calendar.eventCount": "{count} events",
-  "calendar.oneEvent": "1 event",
 
   // ------------------------------------------------------------ system
   "toggle.wifi": "Wi-Fi",
@@ -361,8 +337,6 @@ const en = {
   "settings.title": "Settings",
   "settings.tab.general": "Dock & taskbar",
 
-  "settings.tab.calendar": "Calendar",
-
   "settings.tab.advanced": "Advanced",
 
   "settings.language": "Language",
@@ -398,19 +372,7 @@ const en = {
   "settings.dockSnap": "Snap the dock to an edge",
   "settings.appAttentionFlash": "Flash dock icons when apps request attention",
 
-  "settings.secret.stored": "•••••••• (stored encrypted)",
-  "settings.secret.paste": "Paste value",
-
   "settings.status.error": "Error",
-
-  "settings.status.unconfigured": "Not set up",
-
-  "settings.ics": "Private ICS / iCal feeds",
-  "settings.icsDesc": "Google Calendar: Settings › your calendar › Secret address in iCal format. Outlook: Publish calendar › ICS. iCloud: Share › Public calendar (webcal:// is fine). One URL per line.",
-  "settings.icsStored": "Feeds are stored encrypted. Paste new URLs to replace them.",
-  "settings.saveFeeds": "Save feeds",
-  "settings.removeFeeds": "Remove feeds",
-  "settings.upcomingEvents": "{count} upcoming events",
 
   "settings.weather": "Weather",
   "settings.weatherDesc": "Forecast from Open-Meteo. No account or API key required.",
@@ -530,12 +492,6 @@ const en = {
   "weather.cond.snow": "Snow",
   "weather.cond.thunder": "Thunderstorm",
   "weather.cond.unknown": "Weather",
-  "calendar.newEventToday": "New event today…",
-  "calendar.newEventOn": "New event on {date}…",
-
-  "calendar.default": "Calendar",
-  "calendar.legendEvents": "Events",
-  "calendar.calendars": "Calendars",
 
   "fmt.minutesShort": "{minutes} min",
 

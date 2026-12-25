@@ -204,11 +204,6 @@ CREATE TABLE IF NOT EXISTS todos (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS todos_list ON todos(list_id, position);
-CREATE TABLE IF NOT EXISTS secrets (
-    name       TEXT PRIMARY KEY,
-    blob       TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
 "#;
 
 /// Copies every row a table scan can read into a fresh file, then swaps it in; the damaged file stays beside it as
@@ -222,7 +217,7 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         conn.execute_batch(SCHEMA)?;
         conn.execute("ATTACH ?1 AS old", params![path.to_string_lossy()])?;
         // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
-        for table in ["kv", "notes", "todos", "secrets"] {
+        for table in ["kv", "notes", "todos"] {
             if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
                 eprintln!("[airybar] {table} could not be recovered: {err}");
             }
@@ -249,6 +244,15 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     std::fs::rename(&fresh, path)?;
     Ok(())
+}
+
+/// Whether there was a `secrets` table to drop.
+fn drop_secrets(conn: &Connection) -> rusqlite::Result<bool> {
+    let there = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets')", [], |r| r.get(0))?;
+    if there {
+        conn.execute_batch("PRAGMA secure_delete = ON; DROP TABLE secrets; VACUUM; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA secure_delete = OFF;")?;
+    }
+    Ok(there)
 }
 
 fn now_ts() -> i64 {
@@ -335,6 +339,24 @@ impl Db {
         }
         let conn = self.conn.lock();
         conn.execute("VACUUM INTO ?1", params![dest.to_string_lossy().as_ref()])?;
+        Ok(())
+    }
+
+    /// Older versions kept calendar addresses, keys and tokens (encrypted) in a `secrets` table. Nothing reads it any
+    /// more: it goes, from the backups beside the database too, and the files are rewritten so no copy stays in a free page.
+    pub fn forget_secrets(&self) -> rusqlite::Result<()> {
+        let conn = self.conn.lock();
+        if !drop_secrets(&conn)? {
+            return Ok(());
+        }
+        let Some(path) = conn.path().map(PathBuf::from) else { return Ok(()) };
+        for file in path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+            if file.file_name().to_string_lossy().starts_with("lucent.db.backup-") {
+                if let Err(err) = Connection::open(file.path()).and_then(|c| drop_secrets(&c)) {
+                    eprintln!("[airybar] could not clean {}: {err}", file.path().display());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -433,38 +455,6 @@ impl Db {
         Ok(())
     }
 
-    // ---------- secrets (values are DPAPI blobs, base64) ----------
-
-    pub fn put_secret_blob(&self, name: &str, blob_b64: &str) -> rusqlite::Result<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "INSERT INTO secrets(name, blob, updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(name) DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at",
-            params![name, blob_b64, now_ts()],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_secret_blob(&self, name: &str) -> Option<String> {
-        let conn = self.conn.lock();
-        conn.query_row("SELECT blob FROM secrets WHERE name = ?1", params![name], |r| r.get(0))
-            .optional()
-            .ok()
-            .flatten()
-    }
-
-    pub fn delete_secret(&self, name: &str) -> rusqlite::Result<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM secrets WHERE name = ?1", params![name])?;
-        Ok(())
-    }
-
-    pub fn secret_names(&self) -> rusqlite::Result<Vec<String>> {
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare("SELECT name FROM secrets ORDER BY name")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        rows.collect()
-    }
 }
 
 #[cfg(test)]
@@ -645,6 +635,32 @@ mod tests {
         std::fs::write(root.join("wingloss").join("wingloss.db"), "db").unwrap();
         assert!(migrate_dir(&root.join("wingloss"), &root.join("lucent")).unwrap());
         assert_eq!(std::fs::read_to_string(root.join("lucent").join("lucent.db")).unwrap(), "db");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stored_secrets_leave_no_trace_and_the_rest_stays() {
+        let root = std::env::temp_dir().join(format!("lucent-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (file, backup) = (root.join("lucent.db"), root.join("lucent.db.backup-1"));
+        let marker = "blob-of-a-calendar-address";
+        let db = Db::open_file(&file).unwrap();
+        db.kv_set("settings", "{}").unwrap();
+        db.conn.lock().execute_batch(&format!("CREATE TABLE secrets (name TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL); INSERT INTO secrets VALUES ('ics_urls', '{marker}', 0);")).unwrap();
+        db.backup_to(&backup).unwrap();
+        let holds = |p: &std::path::Path| std::fs::read(p).unwrap().windows(marker.len()).any(|w| w == marker.as_bytes());
+        assert!(holds(&backup));
+        db.forget_secrets().unwrap();
+        // Nothing left to do on the next start.
+        db.forget_secrets().unwrap();
+        assert_eq!(db.kv_get("settings").as_deref(), Some("{}"));
+        assert_eq!(Db::open_file(&backup).unwrap().kv_get("settings").as_deref(), Some("{}"));
+        drop(db);
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path();
+            assert!(!holds(&path), "{}", path.display());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
