@@ -289,6 +289,12 @@ pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, closing: bool, 
     }
 }
 
+/// Is the app on its way out? Every window of it is gone, or a main window it was asked to close (`asked`: window,
+/// process) is gone while its process still runs. A helper process that already ended says nothing about the rest.
+fn is_closing(asked: &[(isize, u32)], left: &[isize], alive: &HashSet<u32>) -> bool {
+    left.is_empty() || asked.iter().any(|(hwnd, pid)| alive.contains(pid) && !left.contains(hwnd))
+}
+
 /// A process family used `cpu` of processor time over `span`: closing (saving, cleaning up) or at rest.
 pub fn at_rest(cpu: Duration, span: Duration) -> bool {
     cpu.as_micros() * 100 <= span.as_micros() * 15
@@ -979,6 +985,8 @@ fn on_uia_thread<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send
 #[derive(Debug, Clone)]
 struct ProcWindow {
     hwnd: HWND,
+    /// Its process, read when it was listed (a window that closed since no longer tells).
+    pid: u32,
     visible: bool,
     iconic: bool,
     /// Not owned by a visible window, not a tool window, titled: what a user calls "the app's
@@ -1005,6 +1013,7 @@ fn windows_of(pids: &HashSet<u32>) -> Vec<ProcWindow> {
                 let _ = GetWindowRect(hwnd, &mut r);
                 ctx.out.push(ProcWindow {
                     hwnd,
+                    pid,
                     // One its app keeps cloaked is on no screen.
                     visible: IsWindowVisible(hwnd).as_bool() && !apps_enum::cloaked_by_app(hwnd),
                     iconic: IsIconic(hwnd).as_bool(),
@@ -1313,24 +1322,31 @@ fn is_alive(pid: u32) -> bool {
 }
 
 /// Processor time used so far by these processes.
-fn cpu_time(pids: &HashSet<u32>) -> Duration {
+fn cpu_time(pids: &HashSet<u32>) -> std::collections::HashMap<u32, Duration> {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::GetProcessTimes;
     let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
-    let mut total = 0u64;
+    let mut out = std::collections::HashMap::new();
     for pid in pids {
         unsafe {
             if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, *pid) {
                 let (mut created, mut exited, mut kernel, mut user) = Default::default();
                 if GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user).is_ok() {
-                    total += ticks(kernel) + ticks(user);
+                    // FILETIME counts 100 ns.
+                    out.insert(*pid, Duration::from_nanos((ticks(kernel) + ticks(user)).saturating_mul(100)));
                 }
                 let _ = CloseHandle(h);
             }
         }
     }
-    // FILETIME counts 100 ns.
-    Duration::from_nanos(total.saturating_mul(100))
+    out
+}
+
+/// Processor time the processes still running used between two readings (`cpu_time`). A process that ended meanwhile
+/// is left out, so its past time cannot hide the others' work; one still running without both readings makes it
+/// unknown (`None`), never idle.
+fn cpu_used(before: &std::collections::HashMap<u32, Duration>, after: &std::collections::HashMap<u32, Duration>, alive: &HashSet<u32>) -> Option<Duration> {
+    alive.iter().try_fold(Duration::ZERO, |sum, pid| Some(sum + after.get(pid)?.saturating_sub(*before.get(pid)?)))
 }
 
 /// Every UI thread of these windows answers a message at once (it is not busy closing).
@@ -1360,7 +1376,7 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
         if unsafe { PostMessageW(Some(w.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() {
             posted += 1;
             if w.main_like {
-                asked.push(w.hwnd);
+                asked.push((w.hwnd.0 as isize, w.pid));
             }
         }
     }
@@ -1374,13 +1390,14 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
         let mut windows = if alive.is_empty() { Vec::new() } else { windows_of(&alive) };
         if !alive.is_empty() && sample.0.elapsed() >= CPU_SPAN {
             let cpu = cpu_time(&alive);
-            idle = at_rest(cpu.saturating_sub(sample.1), sample.0.elapsed()) && answering(&windows);
+            idle = cpu_used(&sample.1, &cpu, &alive).is_some_and(|used| at_rest(used, sample.0.elapsed())) && answering(&windows);
             sample = (Instant::now(), cpu);
             // Asking can take a moment: a prompt that came meanwhile counts.
             windows = windows_of(&alive);
         }
         let visible = windows.iter().filter(|w| w.visible && w.main_like).count();
-        let closing = windows.is_empty() || asked.iter().any(|h| !windows.iter().any(|w| w.hwnd == *h));
+        let left: Vec<isize> = windows.iter().map(|w| w.hwnd.0 as isize).collect();
+        let closing = is_closing(&asked, &left, &alive);
         match quit_step(start.elapsed(), alive.len(), posted, closing, visible, idle) {
             QuitStep::Wait => std::thread::sleep(Duration::from_millis(50)),
             step => break step,
@@ -1686,6 +1703,30 @@ mod tests {
         // Processor time: 2 ms in a quarter second is rest, 100 ms is work.
         assert!(at_rest(ms(2), ms(250)));
         assert!(!at_rest(ms(100), ms(250)));
+    }
+
+    #[test]
+    fn a_helper_that_ended_does_not_hold_quit_back() {
+        let alive = |v: &[u32]| v.iter().copied().collect::<HashSet<u32>>();
+        // The tray app (10) hid its window 1; its helper (11) closed window 2 and ended: the app stays, not closing.
+        assert!(!is_closing(&[(1, 10), (2, 11)], &[1], &alive(&[10])));
+        // The app itself closed its window and still runs (saving): closing.
+        assert!(is_closing(&[(1, 10), (2, 11)], &[2], &alive(&[10, 11])));
+        // No window left at all: closing.
+        assert!(is_closing(&[(1, 10)], &[], &alive(&[10])));
+    }
+
+    #[test]
+    fn a_helper_that_ended_does_not_hide_the_app_s_work() {
+        let ms = Duration::from_millis;
+        let map = |v: &[(u32, u64)]| v.iter().map(|(p, t)| (*p, ms(*t))).collect::<std::collections::HashMap<u32, Duration>>();
+        let alive = |v: &[u32]| v.iter().copied().collect::<HashSet<u32>>();
+        // The app (10) worked 100 ms while its helper (11), with 2 s behind it, ended: 100 ms, not zero.
+        assert_eq!(cpu_used(&map(&[(10, 500), (11, 2000)]), &map(&[(10, 600)]), &alive(&[10])), Some(ms(100)));
+        assert!(!at_rest(ms(100), ms(250)));
+        // A running process that could not be read: unknown, never idle.
+        assert_eq!(cpu_used(&map(&[(10, 500)]), &map(&[]), &alive(&[10])), None);
+        assert_eq!(cpu_used(&map(&[(10, 500), (12, 1)]), &map(&[(10, 501), (12, 1)]), &alive(&[10, 12])), Some(ms(1)));
     }
 
     fn proc(pid: u32, parent: u32, exe: &str) -> Proc {
