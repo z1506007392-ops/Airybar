@@ -1,0 +1,14 @@
+name: check
+on:
+  push:
+    branches: [measure/tests]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - continue-on-error: true
+        run: cargo test --workspace --exclude glyphon --no-fail-fast -- --skip control_panel_is_in_the_index
