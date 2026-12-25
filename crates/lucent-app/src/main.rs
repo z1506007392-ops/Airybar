@@ -835,6 +835,7 @@ impl Bar {
         let card = self.card_area;
         let keep_tray = self.dock.widgets.tray_flyout() && self.card_captured();
         let renderer = &mut self.renderer;
+        let mut refused = false;
         let read = |f: &graphics::FrameBuffer| {
             let size = (f.width, f.height);
             let covered = card.filter(|&r| capture_covers(f.origin, size, r));
@@ -843,15 +844,26 @@ impl Bar {
             if keep_tray && covered.is_none() {
                 return None;
             }
-            renderer.upload(f.width, f.height, &f.bgra);
+            if let Some(p) = &f.picture {
+                if !renderer.share(f.width, f.height, p.id, p.handle, p.clone()) {
+                    refused = true;
+                    return None;
+                }
+            } else {
+                renderer.upload(f.width, f.height, &f.bgra);
+            }
             let lum = |r: RECT| {
                 let x = (r.left - f.origin[0]).clamp(0, f.width as i32) as u32;
                 let y = (r.top - f.origin[1]).clamp(0, f.height as i32) as u32;
-                pill_luminance(&f.bgra, f.width, [x, y, ((r.right - r.left).max(0) as u32).min(f.width - x), ((r.bottom - r.top).max(0) as u32).min(f.height - y)])
+                let area = [x, y, ((r.right - r.left).max(0) as u32).min(f.width - x), ((r.bottom - r.top).max(0) as u32).min(f.height - y)];
+                if f.picture.is_some() { graphics::cells_luminance(&f.cells, f.width, f.height, area) } else { pill_luminance(&f.bgra, f.width, area) }
             };
             Some((f.origin, size, lum(pill), covered.map(|r| lum(r).0)))
         };
         let got = if self.label == MAIN { dxgi_capture::with_latest(read) } else { dxgi_capture::with_extra(&self.label, read) };
+        if refused {
+            dxgi_capture::drawn_on(&self.label, None);
+        }
         if let Some((origin, size, (lum, rel_lum), card_lum)) = got.flatten() {
             // Live glass is excluded from screenshots: this line is the proof a dock gets its capture.
             if cfg!(debug_assertions) && self.origin.is_none() {
@@ -1720,6 +1732,9 @@ impl App {
         }
         let size = window.inner_size();
         let renderer = GlassRenderer::new(&gpu, surface, size.width, size.height, self.lang.code())?;
+        if let Some(card) = renderer.card() {
+            dxgi_capture::drawn_on(&label, Some(card));
+        }
         let shared = Arc::new(Shared::default());
         let mut bar = Bar {
             label,
