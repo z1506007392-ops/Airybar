@@ -167,6 +167,14 @@ Function RetireOtherFolder
     Delete "$R9\uninstall.exe"
     RMDir "$R9"
     !insertmacro MOVEGPU "${BIN}"
+    ; What started the old copy starts this one, also if the app is not opened now.
+    ReadRegStr $R7 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar"
+    ${If} $R7 != ""
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar" "$\"$INSTDIR\${BIN}$\""
+    ${EndIf}
+    ${If} ${FileExists} "$DESKTOP\${NAME}.lnk"
+      StrCpy $DesktopLnk 1
+    ${EndIf}
   ${EndIf}
   Delete "$INSTDIR\airybar.here"
 FunctionEnd

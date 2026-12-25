@@ -43,15 +43,9 @@ pub fn remove() {
     if guardian::instance_running(guardian::TAURI_MUTEX) || uninstall::installed(&FORMER_APPS) {
         return;
     }
-    for (folder, db) in FORMER {
-        let dir = appdata().join(folder);
-        if dir.is_dir() {
-            match remove_profile(&dir, db, &data_dir()) {
-                Ok(true) => exit_log(&format!("airybar: removed the data of a former version ({folder})")),
-                Ok(false) => {}
-                Err(err) => exit_log(&format!("airybar: kept the data of a former version ({folder}): {err}")),
-            }
-        }
+    if let Err(err) = remove_profiles(&appdata(), &data_dir()) {
+        exit_log(&format!("airybar: kept the data of a former version: {err}"));
+        return;
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
         for id in WEB_PROFILES {
@@ -62,10 +56,26 @@ pub fn remove() {
     remove_downloads(&std::env::temp_dir());
 }
 
-/// True once the folder is gone. Files that are not the app's stay, and so does their folder.
-fn remove_profile(dir: &Path, db: &str, data: &Path) -> Result<bool, String> {
+/// Oldest first: each version took over the one before it, which only the dates of both can tell. One that has to stay keeps
+/// the newer ones too, or the next start would compare it with the wrong one.
+fn remove_profiles(base: &Path, data: &Path) -> Result<(), String> {
+    for (i, (folder, db)) in FORMER.into_iter().enumerate().rev() {
+        let dir = base.join(folder);
+        if !dir.is_dir() {
+            continue;
+        }
+        let newer = FORMER[..i].iter().rev().map(|(folder, db)| base.join(folder).join(db)).find(|db| db.exists()).unwrap_or(data.join("lucent.db"));
+        if remove_profile(&dir, db, &newer, data).map_err(|err| format!("{folder}: {err}"))? {
+            exit_log(&format!("airybar: removed the data of a former version ({folder})"));
+        }
+    }
+    Ok(())
+}
+
+/// `newer`: the database that began as a copy of this one. True once the folder is gone. Files that are not the app's stay, and so does their folder.
+fn remove_profile(dir: &Path, db: &str, newer: &Path, data: &Path) -> Result<bool, String> {
     if dir.join(db).exists() {
-        taken_over(&dir.join(db), data)?;
+        taken_over(&dir.join(db), newer)?;
         keep_files(dir, data)?;
     }
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
@@ -95,12 +105,11 @@ fn is_db_copy(name: &str) -> bool {
     })
 }
 
-/// The app's database began as a copy of `old` (or of a newer former version's), and is fine. An app without a database
-/// always starts from a former one, so `old` was taken over if it was last written before ours was made. Written later: that
-/// version was used again since, and what it holds is nowhere else.
-fn taken_over(old: &Path, data: &Path) -> Result<(), String> {
-    let new = data.join("lucent.db");
-    if !healthy(&new) {
+/// `new` began as a copy of `old`, and is fine. A version without a database always starts from the former one, so `old` was
+/// taken over if it was last written before `new` was made. Written later: that version was used again since, and what it
+/// holds is nowhere else.
+fn taken_over(old: &Path, new: &Path) -> Result<(), String> {
+    if !healthy(new) {
         return Err("the new database does not open".into());
     }
     if !healthy(old) {
@@ -110,11 +119,11 @@ fn taken_over(old: &Path, data: &Path) -> Result<(), String> {
     let mut wal = old.as_os_str().to_owned();
     wal.push("-wal");
     let last = written(old).into_iter().chain(written(Path::new(&wal)).filter(|(len, _)| *len > 0)).map(|(_, at)| at).max();
-    let made = std::fs::metadata(&new).and_then(|m| m.created()).map_err(|e| e.to_string())?;
+    let made = std::fs::metadata(new).and_then(|m| m.created()).map_err(|e| e.to_string())?;
     if last.is_none_or(|at| at > made) {
         return Err("it was used after it was taken over".into());
     }
-    if has_settings(old) && !has_settings(&new) {
+    if has_settings(old) && !has_settings(new) {
         return Err("its settings are not in the new database".into());
     }
     Ok(())
@@ -194,7 +203,7 @@ mod tests {
         }
         later();
         profile(&new, r#"{"startButtonImagePath":"frame-1.png"}"#);
-        assert_eq!(remove_profile(&old, "lucent.db", &new), Ok(true));
+        assert_eq!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new), Ok(true));
         assert!(!old.exists());
         assert!(new.join("widget_media/frame-1.png").exists(), "a picture in use that was missing");
         assert!(!new.join("widget_media/frame-2.png").exists(), "one the user took off since");
@@ -212,7 +221,7 @@ mod tests {
         }
         later();
         profile(&new, "{}");
-        assert_eq!(remove_profile(&old, "lucent.db", &new), Ok(false));
+        assert_eq!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new), Ok(false));
         assert!(!old.join("lucent.db").exists() && !old.join("icon_cache_128_cut").exists());
         for name in ["notes.txt", "lucent.db.backup-mine", "widget_media/holiday.png"] {
             assert!(old.join(name).exists(), "{name}");
@@ -225,18 +234,48 @@ mod tests {
         let root = folder("kept");
         let (old, new) = (root.join("old"), root.join("new"));
         profile(&old, "{}");
-        assert!(remove_profile(&old, "lucent.db", &new).is_err(), "nothing was taken over");
+        assert!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new).is_err(), "nothing was taken over");
         std::fs::write(new.join("lucent.db"), "unreadable").unwrap();
-        assert!(remove_profile(&old, "lucent.db", &new).is_err(), "the copy does not open");
+        assert!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new).is_err(), "the copy does not open");
         std::fs::remove_file(new.join("lucent.db")).unwrap();
         later();
         drop(Db::open_file(&new.join("lucent.db")).unwrap());
-        assert!(remove_profile(&old, "lucent.db", &new).is_err(), "the copy has no settings");
+        assert!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new).is_err(), "the copy has no settings");
         profile(&new, "{}");
         later();
         profile(&old, r#"{"theme":"cobalt"}"#);
-        assert!(remove_profile(&old, "lucent.db", &new).is_err(), "the former version was used again");
+        assert!(remove_profile(&old, "lucent.db", &new.join("lucent.db"), &new).is_err(), "the former version was used again");
         assert!(old.join("lucent.db").exists() && old.join("icon_cache_128_cut").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn each_former_version_is_held_against_the_next_one() {
+        let root = folder("chain");
+        let (lucent, obsidian, data) = (root.join("lucent"), root.join("lucent-obsidian"), root.join("airybar"));
+        for dir in [&lucent, &obsidian, &data] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // Lucent used again after Lucent Obsidian had taken it over: older than Airybar's data, yet nowhere in it.
+        profile(&obsidian, "{}");
+        later();
+        profile(&lucent, "{}");
+        later();
+        profile(&data, "{}");
+        for _ in 0..2 {
+            assert!(remove_profiles(&root, &data).is_err());
+            assert!(lucent.join("lucent.db").exists() && obsidian.join("lucent.db").exists());
+        }
+        std::fs::remove_dir_all(&obsidian).unwrap();
+        std::fs::create_dir_all(&obsidian).unwrap();
+        profile(&obsidian, "{}");
+        // Another folder: Windows gives a file made again under its old name its old date.
+        let data = root.join("airybar-2");
+        std::fs::create_dir_all(&data).unwrap();
+        later();
+        profile(&data, "{}");
+        assert_eq!(remove_profiles(&root, &data), Ok(()));
+        assert!(!lucent.exists() && !obsidian.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

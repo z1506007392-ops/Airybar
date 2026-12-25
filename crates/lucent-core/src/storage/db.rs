@@ -93,7 +93,7 @@ fn snapshot(from: &std::path::Path, partial: &std::path::Path) -> Result<(), Box
     }
     let _ = std::fs::remove_file(partial);
     // Nothing read is no copy: starting over with an empty profile must not pass for one.
-    let rows: i64 = salvage(from, partial)?.query_row("SELECT count(*) FROM kv", [], |r| r.get(0))?;
+    let rows: i64 = salvage(from, partial)?.query_row("SELECT (SELECT count(*) FROM kv) + (SELECT count(*) FROM notes) + (SELECT count(*) FROM todos)", [], |r| r.get(0))?;
     if rows > 0 && healthy(partial) { Ok(()) } else { Err("the former profile cannot be read".into()) }
 }
 

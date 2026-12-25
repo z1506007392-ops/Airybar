@@ -138,6 +138,8 @@ if ($From -eq "1.0.1") {
     Start-Sleep 10
     Start-Process $old "--quit" -Wait
     Seed "airybar" "launchAtLogin=True, dockRadius=21"
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desk\Airybar.lnk")
+    $link.TargetPath = $old; $link.Save()
     Start-Process $old "--hide-taskbar"
     Start-Sleep 20
     Check "Airybar 1.0.1 runs, the Windows taskbar hidden" ((@(Main-Process "airybar").Count -eq 1) -and -not [Tray]::Visible())
@@ -184,9 +186,15 @@ if ($From -in "obsidian", "nsis", "msi", "1.0.0") {
 
 $setup = (Get-ChildItem $SetupDir -Recurse -Filter "Airybar_*_x64-setup.exe" | Select-Object -First 1).FullName
 # Lucent 2.x's own updater started an installer like this.
-$arguments = if ($From -in "nsis", "msi") { "/P /R /UPDATE /ARGS" } elseif ($From -eq "1.0.1") { "/S /RELAUNCH /D=$env:LOCALAPPDATA\Airybar" } else { "/S /RELAUNCH" }
+$arguments = if ($From -in "nsis", "msi") { "/P /R /UPDATE /ARGS" } elseif ($From -eq "1.0.1") { "/S /D=$env:LOCALAPPDATA\Airybar" } else { "/S /RELAUNCH" }
 $p = Start-Process $setup $arguments -PassThru
 Check "the installer ends" ($p.WaitForExit(180000))
+if ($From -eq "1.0.1") {
+    # Not opened by the installer: what starts it must not wait for its first start.
+    Check "it starts with the session from the new folder" ((Get-ItemProperty $run).Airybar -eq "`"$new`"")
+    Check "the desktop shortcut opens the new one" ((New-Object -ComObject WScript.Shell).CreateShortcut("$desk\Airybar.lnk").TargetPath -eq $new)
+    Start-Process "$desk\Airybar.lnk"
+}
 Start-Sleep 25
 Save-Screen "2-airybar"
 
