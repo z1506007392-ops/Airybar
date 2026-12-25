@@ -1579,6 +1579,8 @@ impl App {
     fn apply_for(&mut self, event_loop: &ActiveEventLoop, n: usize, s: Settings) {
         let s = match n {
             0 => {
+                // The day's or night's theme just picked becomes the theme shown first: the screens take that one too.
+                let s = self.synced_look(s);
                 self.all_looks_follow(&s);
                 s
             }
@@ -4490,6 +4492,12 @@ mod tests {
         let mut bar = old.clone();
         copy_look(&mut bar, &own);
         assert_eq!(bar.window_gap, 8.0);
+        // Day and night themes: the day's one picked by day is the theme that changes, once the look is synced.
+        let old = Settings { auto_theme: "windows".into(), theme: "frost".into(), day_theme: "frost".into(), night_theme: "black".into(), ..old };
+        let mut new = Settings { day_theme: "rose".into(), ..old.clone() };
+        lucent_core::appearance::sync_day_night(&old, &mut new, Some(false));
+        follow_look(&mut own, &old, &new);
+        assert_eq!(own.theme, "rose");
     }
 
     #[test]
