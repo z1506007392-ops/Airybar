@@ -1,0 +1,45 @@
+name: measure
+on:
+  push:
+    branches: [measure/settings]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: measure, run-id: 51786266826, github-token: "${{ github.token }}", path: m }
+      - run: |
+          python3 -m pip -q install pillow
+          cd m && ls -la && python3 - <<'P'
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob("*.png")):
+              if f in ("100-light-0-appearance.png", "100-dark-0-appearance.png"): b = open(f, "rb").read()
+              else:
+                  o = io.BytesIO(); Image.open(f).convert("RGB").save(o, "JPEG", quality=88); b = o.getvalue()
+              t = base64.b64encode(b).decode()
+              for i in range(0, len(t), 8000): print("PIC", f, t[i:i+8000])
+          P
+  memory:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main, ref: main }
+          - { name: new, ref: f939912a619eecf94211fa0479e69b3b4a2bfd0b }
+          - { name: culled, ref: measure/settings }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          python measure/rep.py src
+          python -m pip install -q psutil pillow
+          cd src; cargo build --profile dist -p lucent-app; cd ..
+          Copy-Item C:/BuildCache/lucent-optimized/dist/airybar.exe C:/airybar-preview.exe
+          python measure/mem.py C:/airybar-preview.exe ${{ matrix.name }}
