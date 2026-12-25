@@ -4259,9 +4259,7 @@ fn main() {
     }
     // A start that never shows a bar must still leave a trace (#190: only the guardian's line was written).
     lucent_core::win32::exit_log(concat!("airybar: started ", env!("CARGO_PKG_VERSION")));
-    // WinGloss / WinGlass -> Lucent: copies the old data folder when %APPDATA%\lucent does not exist yet (Tauri parity,
-    // invariant 4b), before anything opens it.
-    lucent_core::storage::db::migrate_legacy_data();
+    lucent_core::storage::leftovers::adopt_taskbar_state();
     // Lucent's settings, pins and widget layout come from its database.
     let db = match Db::open() {
         Ok(db) => db,
@@ -4350,6 +4348,7 @@ fn main() {
     if let Err(err) = host.db().forget_secrets() {
         eprintln!("[airybar] could not delete the stored secrets: {err}");
     }
+    let _ = std::thread::Builder::new().name("lucent-leftovers".into()).spawn(lucent_core::storage::leftovers::remove);
     let db_start_pins: Option<Vec<serde_json::Value>> = stored_start_pins(host.db());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let body = if options.test_pill { body } else { shared_body(&settings, &screen_settings, dxgi_capture::live_supported()) };
