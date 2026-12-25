@@ -289,6 +289,12 @@ pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, closing: bool, 
     }
 }
 
+/// Is the app on its way out? Every window of it is gone, or a main window it was asked to close (`asked`: window,
+/// process) is gone while its process still runs. A helper process that already ended says nothing about the rest.
+fn is_closing(asked: &[(isize, u32)], left: &[isize], alive: &HashSet<u32>) -> bool {
+    left.is_empty() || asked.iter().any(|(hwnd, pid)| alive.contains(pid) && !left.contains(hwnd))
+}
+
 /// A process family used `cpu` of processor time over `span`: closing (saving, cleaning up) or at rest.
 pub fn at_rest(cpu: Duration, span: Duration) -> bool {
     cpu.as_micros() * 100 <= span.as_micros() * 15
@@ -1360,7 +1366,7 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
         if unsafe { PostMessageW(Some(w.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() {
             posted += 1;
             if w.main_like {
-                asked.push(w.hwnd);
+                asked.push((w.hwnd.0 as isize, apps_enum::window_pid(w.hwnd)));
             }
         }
     }
@@ -1380,7 +1386,8 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
             windows = windows_of(&alive);
         }
         let visible = windows.iter().filter(|w| w.visible && w.main_like).count();
-        let closing = windows.is_empty() || asked.iter().any(|h| !windows.iter().any(|w| w.hwnd == *h));
+        let left: Vec<isize> = windows.iter().map(|w| w.hwnd.0 as isize).collect();
+        let closing = is_closing(&asked, &left, &alive);
         match quit_step(start.elapsed(), alive.len(), posted, closing, visible, idle) {
             QuitStep::Wait => std::thread::sleep(Duration::from_millis(50)),
             step => break step,
@@ -1686,6 +1693,17 @@ mod tests {
         // Processor time: 2 ms in a quarter second is rest, 100 ms is work.
         assert!(at_rest(ms(2), ms(250)));
         assert!(!at_rest(ms(100), ms(250)));
+    }
+
+    #[test]
+    fn a_helper_that_ended_does_not_hold_quit_back() {
+        let alive = |v: &[u32]| v.iter().copied().collect::<HashSet<u32>>();
+        // The tray app (10) hid its window 1; its helper (11) closed window 2 and ended: the app stays, not closing.
+        assert!(!is_closing(&[(1, 10), (2, 11)], &[1], &alive(&[10])));
+        // The app itself closed its window and still runs (saving): closing.
+        assert!(is_closing(&[(1, 10), (2, 11)], &[2], &alive(&[10, 11])));
+        // No window left at all: closing.
+        assert!(is_closing(&[(1, 10)], &[], &alive(&[10])));
     }
 
     fn proc(pid: u32, parent: u32, exe: &str) -> Proc {
