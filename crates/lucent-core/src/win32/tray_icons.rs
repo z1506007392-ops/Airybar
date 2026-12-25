@@ -268,13 +268,13 @@ pub enum QuitStep {
 }
 
 /// What Quit does `elapsed` after WM_CLOSE went to the `posted` windows of the app's processes, `alive` of which
-/// still run, with `left` of their windows still there and `visible` of those main windows on screen. `idle`: the app
-/// still answers messages and used next to no processor time lately.
+/// still run, with `visible` main windows on screen. `closing`: a main window that was sent WM_CLOSE is gone, or
+/// every window is. `idle`: the app still answers messages and used next to no processor time lately.
 ///
 /// Most tray apps only hide on WM_CLOSE: waiting the whole grace period for them is what made Quit take seconds. An
-/// app that is closing destroys its windows or works; one that answers, idle, with its windows still there, has read
-/// WM_CLOSE and decided to stay.
-pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, left: usize, visible: usize, idle: bool) -> QuitStep {
+/// app that is closing destroys its main window or works; one that answers, idle, with its main windows still there,
+/// has read WM_CLOSE and decided to stay.
+pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, closing: bool, visible: usize, idle: bool) -> QuitStep {
     if alive == 0 {
         QuitStep::Done
     } else if elapsed >= QUIT_GRACE {
@@ -282,7 +282,7 @@ pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, left: usize, vi
     } else if posted == 0 {
         // No window to be asked: nothing can close it but ending it.
         QuitStep::Terminate
-    } else if elapsed < QUIT_SETTLE || visible > 0 || left == 0 || !idle {
+    } else if elapsed < QUIT_SETTLE || visible > 0 || closing || !idle {
         QuitStep::Wait
     } else {
         QuitStep::Terminate
@@ -1353,9 +1353,15 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
         return Err("this app is no longer running".into());
     }
     let mut posted = 0;
+    // Its main windows that were asked: one of them gone means the app is closing (a nameless helper window that
+    // Windows destroys on WM_CLOSE by itself says nothing).
+    let mut asked = Vec::new();
     for w in windows_of(&pids) {
         if unsafe { PostMessageW(Some(w.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() {
             posted += 1;
+            if w.main_like {
+                asked.push(w.hwnd);
+            }
         }
     }
     const CPU_SPAN: Duration = Duration::from_millis(250);
@@ -1365,14 +1371,17 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
     let mut idle = false;
     let step = loop {
         alive.retain(|p| is_alive(*p));
-        let windows = if alive.is_empty() { Vec::new() } else { windows_of(&alive) };
-        let visible = windows.iter().filter(|w| w.visible && w.main_like).count();
+        let mut windows = if alive.is_empty() { Vec::new() } else { windows_of(&alive) };
         if !alive.is_empty() && sample.0.elapsed() >= CPU_SPAN {
             let cpu = cpu_time(&alive);
             idle = at_rest(cpu.saturating_sub(sample.1), sample.0.elapsed()) && answering(&windows);
             sample = (Instant::now(), cpu);
+            // Asking can take a moment: a prompt that came meanwhile counts.
+            windows = windows_of(&alive);
         }
-        match quit_step(start.elapsed(), alive.len(), posted, windows.len(), visible, idle) {
+        let visible = windows.iter().filter(|w| w.visible && w.main_like).count();
+        let closing = windows.is_empty() || asked.iter().any(|h| !windows.iter().any(|w| w.hwnd == *h));
+        match quit_step(start.elapsed(), alive.len(), posted, closing, visible, idle) {
             QuitStep::Wait => std::thread::sleep(Duration::from_millis(50)),
             step => break step,
         }
@@ -1380,6 +1389,8 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
     match step {
         QuitStep::Done => Ok(Outcome::Closed),
         QuitStep::Wait | QuitStep::LeaveToUser => Ok(Outcome::StillOpen),
+        // Last look: never end an app under a prompt it just showed.
+        QuitStep::Terminate if windows_of(&alive).iter().any(|w| w.visible && w.main_like) => Ok(Outcome::StillOpen),
         QuitStep::Terminate => {
             let mut denied = 0;
             for pid in &alive {
@@ -1647,12 +1658,12 @@ mod tests {
     #[test]
     fn quit_terminates_only_background_leftovers() {
         let ms = Duration::from_millis;
-        // (elapsed, alive processes, windows sent WM_CLOSE, windows left, visible main windows, idle)
-        assert_eq!(quit_step(ms(50), 0, 2, 0, 0, false), QuitStep::Done);
+        // (elapsed, alive processes, windows sent WM_CLOSE, closing, visible main windows, idle)
+        assert_eq!(quit_step(ms(50), 0, 2, true, 0, false), QuitStep::Done);
         // A "save changes?" prompt survived WM_CLOSE: never kill the app under the user's eyes, however long it waits.
-        assert_eq!(quit_step(ms(600), 1, 2, 2, 1, true), QuitStep::Wait);
-        assert_eq!(quit_step(QUIT_GRACE, 1, 2, 2, 1, true), QuitStep::LeaveToUser);
-        assert_eq!(quit_step(QUIT_GRACE, 3, 2, 0, 0, false), QuitStep::Terminate);
+        assert_eq!(quit_step(ms(600), 1, 2, false, 1, true), QuitStep::Wait);
+        assert_eq!(quit_step(QUIT_GRACE, 1, 2, false, 1, true), QuitStep::LeaveToUser);
+        assert_eq!(quit_step(QUIT_GRACE, 3, 2, true, 0, false), QuitStep::Terminate);
         assert_eq!(Action::parse("quit"), Some(Action::Quit));
         assert_eq!(Action::parse("open"), Some(Action::Open));
         assert!(Action::parse("right").is_none());
@@ -1662,15 +1673,16 @@ mod tests {
     fn an_app_that_hides_on_close_is_ended_without_the_full_wait() {
         let ms = Duration::from_millis;
         // It gets a moment to start closing first.
-        assert_eq!(quit_step(ms(200), 1, 3, 3, 0, true), QuitStep::Wait);
-        // Then: its windows are all still there, it answers and rests: it read WM_CLOSE and stays in the tray.
-        assert_eq!(quit_step(QUIT_SETTLE, 1, 3, 3, 0, true), QuitStep::Terminate);
+        assert_eq!(quit_step(ms(200), 1, 3, false, 0, true), QuitStep::Wait);
+        // Then: its main windows are all still there, it answers and rests: it read WM_CLOSE and stays in the tray.
+        assert_eq!(quit_step(QUIT_SETTLE, 1, 3, false, 0, true), QuitStep::Terminate);
         // Still working (saving), or busy in its close: it keeps the whole grace period.
-        assert_eq!(quit_step(ms(1500), 1, 3, 3, 0, false), QuitStep::Wait);
-        // Its windows are gone but the process still runs: it is on its way out.
-        assert_eq!(quit_step(ms(1500), 1, 3, 0, 0, true), QuitStep::Wait);
+        assert_eq!(quit_step(ms(1500), 1, 3, false, 0, false), QuitStep::Wait);
+        // A main window it was asked to close is gone but the process still runs (a helper may still answer while
+        // it saves): it is on its way out, and gets the whole grace period.
+        assert_eq!(quit_step(ms(1500), 1, 3, true, 0, true), QuitStep::Wait);
         // A background process with no window: nothing to ask, no reason to wait.
-        assert_eq!(quit_step(ms(0), 1, 0, 0, 0, false), QuitStep::Terminate);
+        assert_eq!(quit_step(ms(0), 1, 0, true, 0, false), QuitStep::Terminate);
         // Processor time: 2 ms in a quarter second is rest, 100 ms is work.
         assert!(at_rest(ms(2), ms(250)));
         assert!(!at_rest(ms(100), ms(250)));

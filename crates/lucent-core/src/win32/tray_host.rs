@@ -186,7 +186,13 @@ fn record(n: &Notify) {
             let icon = HICON(h as usize as *mut c_void);
             apps_enum::resource_icon_key(icon).or_else(|| Some(format!("data:image/png;base64,{}", STANDARD.encode(apps_enum::native_icon_png(icon)?))))
         });
-    let known = LIVE.lock().iter().any(|l| l.is(n));
+    let current = LIVE.lock().iter().find(|l| l.is(n)).map(|l| (l.hwnd, l.pid));
+    let known = current.is_some();
+    // An icon added again by GUID from another process's window: that process owns it now (clicks, Quit).
+    let moved = current.filter(|(hwnd, _)| n.hwnd != 0 && *hwnd != n.hwnd as isize).and_then(|(_, pid)| {
+        let now = apps_enum::window_pid(HWND(n.hwnd as usize as *mut c_void));
+        (now != 0 && now != pid).then(|| super::tray_icons::exe_of(now).map(|exe| (now, exe))).flatten()
+    });
     // Looked up outside the lock: a new icon only.
     let owner = if known {
         None
@@ -222,6 +228,10 @@ fn record(n: &Notify) {
         // An icon added again by GUID may come from a new window.
         if n.hwnd != 0 {
             l.hwnd = n.hwnd as isize;
+        }
+        if let Some((pid, exe)) = moved {
+            l.pid = pid;
+            l.exe = exe;
         }
         if let Some(callback) = n.callback {
             l.callback = callback;
