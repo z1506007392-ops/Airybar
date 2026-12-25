@@ -1582,7 +1582,7 @@ impl App {
                 // The day's or night's theme just picked becomes the theme shown first: the screens take that one too.
                 let s = self.synced_look(s);
                 self.all_looks_follow(&s);
-                s
+                return self.apply_synced(event_loop, s, true);
             }
             n => {
                 if let Some(name) = self.bars.get(n - 1).and_then(|b| b.monitor.name()) {
@@ -2847,16 +2847,22 @@ impl App {
         let s = self.synced_look(self.settings.clone());
         if s.theme != self.settings.theme || s.accent != self.settings.accent {
             self.all_looks_follow(&s);
-            self.apply_settings(event_loop, s, false);
+            self.apply_synced(event_loop, s, false);
             self.settings_save = Some(Instant::now() + Duration::from_millis(250));
         }
     }
 
     fn apply_settings(&mut self, event_loop: &ActiveEventLoop, new: Settings, save: bool) {
+        let new = self.synced_look(new);
+        self.apply_synced(event_loop, new, save);
+    }
+
+    /// `apply_settings` for a look already synced. Never synced twice: night falling between the two would take the
+    /// day's theme for one picked by hand and save it as the night's.
+    fn apply_synced(&mut self, event_loop: &ActiveEventLoop, new: Settings, save: bool) {
         if save {
             self.remember();
         }
-        let new = self.synced_look(new);
         let old = std::mem::replace(&mut self.settings, new.clone());
         if old.start_button_image_path != new.start_button_image_path {
             self.retired_icons.extend(old.start_button_image_path.iter().cloned());
