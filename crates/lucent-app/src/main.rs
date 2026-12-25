@@ -561,7 +561,7 @@ fn run(cmd: Command, wake: Sender<()>) {
             Command::RunAsAdmin(target) => apps_enum::launch_elevated(target),
             Command::Activate(hwnd) => apps_enum::toggle_window(*hwnd),
             Command::Focus(hwnd) => window_previews::focus(*hwnd),
-            Command::Close(hwnds) => hwnds.iter().map(|&h| apps_enum::close_window(h)).collect(),
+            Command::Close(hwnds) => apps_enum::close_windows(hwnds),
             Command::Kill(hwnds) => kill_windows(hwnds),
             Command::Reveal(target) => app_search::open_path(target),
             // Quoted, as Explorer's own « Copy as path » gives it.

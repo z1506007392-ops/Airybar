@@ -74,6 +74,11 @@ pub struct LiveIcon {
     pub repainted: bool,
     pub hidden: bool,
     pub clickable: bool,
+    /// The process that added the icon: its clicks, menu and Quit go there.
+    pub pid: u32,
+    /// Known only from a change, never added in front of the host: asking the app again gives its callback. An icon
+    /// the app did add is never asked again, since some apps answer with a second, identical icon.
+    pub needs_ask: bool,
 }
 
 /// The `WM_COPYDATA` payload: magic, NIM_* message, then NOTIFYICONDATAW with 32-bit handles (same layout for 32 and
@@ -123,6 +128,8 @@ struct Live {
     png: Option<String>,
     repainted: bool,
     changed: Instant,
+    /// The app sent `NIM_ADD` for it, not only changes.
+    added: bool,
 }
 
 impl Live {
@@ -208,6 +215,7 @@ fn record(n: &Notify) {
                 png: None,
                 repainted: false,
                 changed: Instant::now(),
+                added: false,
             });
         }
         let Some(l) = live.iter_mut().find(|l| l.is(n)) else { return };
@@ -221,6 +229,7 @@ fn record(n: &Notify) {
         if n.message == NIM_SETVERSION {
             l.version = n.version;
         }
+        l.added |= n.message == NIM_ADD;
         if let Some(hidden) = n.hidden {
             l.hidden = hidden;
         }
@@ -244,7 +253,9 @@ fn record(n: &Notify) {
 /// Snapshot all active notification icons registered through the tray host window.
 pub fn live_icons() -> Vec<LiveIcon> {
     let live = LIVE.lock();
+    // An app that just ended (Quit) is gone from the list now, not at the next tick.
     live.iter()
+        .filter(|l| unsafe { IsWindow(Some(HWND(l.hwnd as *mut c_void))) }.as_bool())
         .map(|l| LiveIcon {
             id: l.id.clone(),
             exe: l.exe.clone(),
@@ -253,6 +264,8 @@ pub fn live_icons() -> Vec<LiveIcon> {
             repainted: l.repainted,
             hidden: l.hidden,
             clickable: l.callback != 0,
+            pid: l.pid,
+            needs_ask: l.callback == 0 && !l.added,
         })
         .collect()
 }
@@ -716,6 +729,7 @@ mod tests {
             png: None,
             repainted: false,
             changed: Instant::now(),
+            added: true,
         };
         assert_eq!(first.id, "live:app.exe:1", "no window handle, no version folder");
         let live = [first];
