@@ -177,58 +177,6 @@ pub(crate) struct UiPipeline {
     count: u32,
 }
 
-/// The first levels of `mips` that hold what a square of `size >> level` px needs.
-fn whole_mips(mips: &[Vec<u8>], size: u32, levels: u32) -> &[Vec<u8>] {
-    let whole = mips.iter().zip(0..levels).take_while(|(m, level)| m.len() == ((size >> level).max(1).pow(2) * 4) as usize).count();
-    &mips[..whole]
-}
-
-/// Where each level's rows start in one upload, the bytes between two rows, and the size of it all (Direct3D 12 wants
-/// rows on 256 bytes and levels on 512).
-fn mip_offsets(size: u32, levels: usize) -> (Vec<(u64, u32)>, u64) {
-    let mut end = 0;
-    let at = (0..levels)
-        .map(|level| {
-            let edge = (size >> level).max(1);
-            let row = (edge * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-            let start = end;
-            end = (start + u64::from(row * edge)).next_multiple_of(512);
-            (start, row)
-        })
-        .collect();
-    (at, end)
-}
-
-/// Every level of one layer in one upload, sent at once. `write_texture` takes a buffer of its own for each level, 64 KB
-/// at least on Direct3D 12, held until the next frame: the 27 icons of a Settings page held 16 MB.
-fn upload_layer(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, mips: &[Vec<u8>]) {
-    let (at, size) = mip_offsets(texture.width(), mips.len());
-    let mut bytes = vec![0; size as usize];
-    for (level, (pixels, &(start, row))) in mips.iter().zip(&at).enumerate() {
-        let line = (texture.width() >> level).max(1) as usize * 4;
-        for (y, px) in pixels.chunks_exact(line).enumerate() {
-            let to = start as usize + y * row as usize;
-            bytes[to..to + line].copy_from_slice(px);
-        }
-    }
-    let staging = device.create_buffer(&wgpu::BufferDescriptor { label: Some("layer upload"), size, usage: wgpu::BufferUsages::COPY_SRC, mapped_at_creation: true });
-    // A lost device maps nothing: its windows are made again, with their icons.
-    let Ok(mut mapped) = staging.slice(..).get_mapped_range_mut() else { return };
-    mapped.copy_from_slice(&bytes);
-    drop(mapped);
-    staging.unmap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("layer upload") });
-    for (level, (offset, row)) in at.into_iter().enumerate() {
-        let edge = (texture.width() >> level).max(1);
-        encoder.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo { buffer: &staging, layout: wgpu::TexelCopyBufferLayout { offset, bytes_per_row: Some(row), rows_per_image: Some(edge) } },
-            wgpu::TexelCopyTextureInfo { texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
-            wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: 1 },
-        );
-    }
-    queue.submit([encoder.finish()]);
-}
-
 fn tex2d(device: &wgpu::Device, w: u32, h: u32, layers: u32, mips: u32, label: &str) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -366,12 +314,19 @@ impl UiPipeline {
 
     /// One icon layer: `mips[k]` = premultiplied RGBA8 rows of `ICON_SIZE >> k` px.
     pub(crate) fn set_icon(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layer: u32, mips: &[Vec<u8>]) {
-        let mips = whole_mips(mips, ICON_SIZE, ICON_MIPS);
-        if mips.is_empty() || layer >= ICON_LAYERS {
-            return;
+        for (level, pixels) in mips.iter().enumerate().take(ICON_MIPS as usize) {
+            let edge = (ICON_SIZE >> level).max(1);
+            if pixels.len() != (edge * edge * 4) as usize || layer >= ICON_LAYERS {
+                return;
+            }
+            self.grow_icons(device, queue, layer);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.icons, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+                pixels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(edge * 4), rows_per_image: Some(edge) },
+                wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: 1 },
+            );
         }
-        self.grow_icons(device, queue, layer);
-        upload_layer(device, queue, &self.icons, layer, mips);
     }
 
     /// Room for `layer` in the icon array; the icons already there are copied over.
@@ -397,16 +352,23 @@ impl UiPipeline {
 
     /// One picture layer: `mips[k]` = premultiplied RGBA8 rows of `PICTURE_SIZE >> k` px.
     pub(crate) fn set_picture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layer: u32, mips: &[Vec<u8>]) {
-        let mips = whole_mips(mips, PICTURE_SIZE, PICTURE_MIPS);
-        if mips.is_empty() || layer >= PICTURE_LAYERS {
-            return;
+        for (level, pixels) in mips.iter().enumerate().take(PICTURE_MIPS as usize) {
+            let edge = (PICTURE_SIZE >> level).max(1);
+            if pixels.len() != (edge * edge * 4) as usize || layer >= PICTURE_LAYERS {
+                return;
+            }
+            if self.pictures.width() == 1 {
+                self.pictures = tex2d(device, PICTURE_SIZE, PICTURE_SIZE, PICTURE_LAYERS, PICTURE_MIPS, "widget pictures");
+                self.pictures_view = array_view(&self.pictures);
+                self.rebind(device);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.pictures, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+                pixels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(edge * 4), rows_per_image: Some(edge) },
+                wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: 1 },
+            );
         }
-        if self.pictures.width() == 1 {
-            self.pictures = tex2d(device, PICTURE_SIZE, PICTURE_SIZE, PICTURE_LAYERS, PICTURE_MIPS, "widget pictures");
-            self.pictures_view = array_view(&self.pictures);
-            self.rebind(device);
-        }
-        upload_layer(device, queue, &self.pictures, layer, mips);
     }
 
     /// The Start button picture (premultiplied RGBA8, `w * h * 4`); reallocated only when its size changes.
@@ -552,19 +514,6 @@ mod tests {
 
         queue.submit([]);
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    }
-
-    #[test]
-    fn one_upload_holds_every_level() {
-        let mips: Vec<Vec<u8>> = (0..ICON_MIPS).map(|k| vec![k as u8; ((ICON_SIZE >> k).pow(2) * 4) as usize]).collect();
-        assert_eq!(whole_mips(&mips, ICON_SIZE, ICON_MIPS).len(), ICON_MIPS as usize);
-        assert_eq!(whole_mips(&mips[1..], ICON_SIZE, ICON_MIPS).len(), 0, "the first level is missing");
-        assert_eq!(whole_mips(&[mips[0].clone(), vec![0; 4]], ICON_SIZE, ICON_MIPS).len(), 1);
-        let (at, size) = mip_offsets(ICON_SIZE, 8);
-        assert_eq!(at[..3], [(0, 512), (65536, 256), (81920, 256)]);
-        assert!(at.iter().all(|(start, row)| start % 512 == 0 && row % 256 == 0));
-        assert!(at.windows(2).enumerate().all(|(k, w)| w[1].0 >= w[0].0 + u64::from(w[0].1 * (ICON_SIZE >> k))));
-        assert!(size < 128 << 10, "{size}");
     }
 
     #[test]
