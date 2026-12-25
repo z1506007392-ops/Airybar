@@ -239,7 +239,7 @@ fn parse_args() -> Result<Options, String> {
                 if tab.is_some() {
                     args.next();
                 }
-                o.open_settings = Some(tab.unwrap_or(settings::Tab::General));
+                o.open_settings = Some(tab.unwrap_or(settings::Tab::Appearance));
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -460,8 +460,8 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
                 std::fs::read(path).ok().and_then(|b| ui::icons::icon_mips(&b)).or_else(|| ui::icons::icon_mips(&apps_enum::icon_png(path)?))
             } else if let Some(name) = key.strip_prefix("media:") {
                 ui::icons::picture_bytes(name).and_then(|b| ui::icons::icon_mips(&b))
-            } else if key.starts_with("settings:") {
-                settings::nav_png(&key).and_then(ui::icons::icon_mips)
+            } else if let Some(id) = key.strip_prefix(settings::STONE) {
+                settings::stone_mips(id)
             } else if key.starts_with("metric:") {
                 widgets::system::metric_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("devices:") {
@@ -1579,8 +1579,10 @@ impl App {
     fn apply_for(&mut self, event_loop: &ActiveEventLoop, n: usize, s: Settings) {
         let s = match n {
             0 => {
+                // The day's or night's theme just picked becomes the theme shown first: the screens take that one too.
+                let s = self.synced_look(s);
                 self.all_looks_follow(&s);
-                s
+                return self.apply_synced(event_loop, s, true);
             }
             n => {
                 if let Some(name) = self.bars.get(n - 1).and_then(|b| b.monitor.name()) {
@@ -2604,7 +2606,7 @@ impl App {
         // Settings is never excluded from capture nor backed by a live capture of the desktop: dwm.exe crashed (udwm.dll
         // access violation, the whole screen froze) as it opened with that big excluded window over a duplicated output.
         let scale = bar.scale;
-        let tab = tab.unwrap_or(settings::Tab::General);
+        let tab = tab.unwrap_or(settings::Tab::Appearance);
         match settings::SettingsPanel::new(event_loop, &mut self.gpus, work, scale, self.lang, self.settings.settings_always_on_top, tab) {
             Ok(mut p) => {
                 p.set_presets(presets::load(self.host.db()));
@@ -2845,16 +2847,22 @@ impl App {
         let s = self.synced_look(self.settings.clone());
         if s.theme != self.settings.theme || s.accent != self.settings.accent {
             self.all_looks_follow(&s);
-            self.apply_settings(event_loop, s, false);
+            self.apply_synced(event_loop, s, false);
             self.settings_save = Some(Instant::now() + Duration::from_millis(250));
         }
     }
 
     fn apply_settings(&mut self, event_loop: &ActiveEventLoop, new: Settings, save: bool) {
+        let new = self.synced_look(new);
+        self.apply_synced(event_loop, new, save);
+    }
+
+    /// `apply_settings` for a look already synced. Never synced twice: night falling between the two would take the
+    /// day's theme for one picked by hand and save it as the night's.
+    fn apply_synced(&mut self, event_loop: &ActiveEventLoop, new: Settings, save: bool) {
         if save {
             self.remember();
         }
-        let new = self.synced_look(new);
         let old = std::mem::replace(&mut self.settings, new.clone());
         if old.start_button_image_path != new.start_button_image_path {
             self.retired_icons.extend(old.start_button_image_path.iter().cloned());
@@ -4489,6 +4497,12 @@ mod tests {
         let mut bar = old.clone();
         copy_look(&mut bar, &own);
         assert_eq!(bar.window_gap, 8.0);
+        // Day and night themes: the day's one picked by day is the theme that changes, once the look is synced.
+        let old = Settings { auto_theme: "windows".into(), theme: "frost".into(), day_theme: "frost".into(), night_theme: "black".into(), ..old };
+        let mut new = Settings { day_theme: "rose".into(), ..old.clone() };
+        lucent_core::appearance::sync_day_night(&old, &mut new, Some(false));
+        follow_look(&mut own, &old, &new);
+        assert_eq!(own.theme, "rose");
     }
 
     #[test]
