@@ -18,8 +18,6 @@ parking_lot.workspace = true
 pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 chrono = { version = "0.4.45", features = ["serde"] }
-chrono-tz = "0.10.4"
-ical = "0.11.0"
 base64 = "0.23.1"
 # Same build as src-tauri's (HICON -> PNG in apps_enum).
 image = { version = "0.25.10", default-features = false, features = ["png", "bmp"] }

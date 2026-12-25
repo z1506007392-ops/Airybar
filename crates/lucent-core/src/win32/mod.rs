@@ -15,7 +15,6 @@ pub mod color_mode;
 pub mod desktop_icons;
 pub mod desktops;
 pub mod dock;
-pub mod dpapi;
 pub mod guardian;
 pub mod media_smtc;
 pub mod hidpp;

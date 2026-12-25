@@ -1,7 +1,5 @@
-//! HTTPS providers: weather and calendar. Every provider returns a `ProviderResult` with status
-//! `unconfigured | ok | error`, so widgets always have a clean state to render.
-//!
-//! Secrets are read through DPAPI only inside this process.
+//! HTTPS providers: the weather. Every provider returns a `ProviderResult` with status `ok | error`, so widgets always
+//! have a clean state to render.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -13,12 +11,10 @@ use reqwest::{Client, RequestBuilder};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::ical_parser;
 use crate::host::HostRef;
-use crate::storage::secrets;
 use crate::storage::settings::Settings;
 
-pub const PROVIDERS: &[&str] = &["weather", "calendar"];
+pub const PROVIDERS: &[&str] = &["weather"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,11 +30,6 @@ impl ProviderResult {
     fn new(id: &str, status: &str, data: Option<Value>, error: Option<String>) -> Self {
         Self { id: id.into(), status: status.into(), data, error, fetched_at: Utc::now().timestamp_millis() }
     }
-}
-
-enum Outcome {
-    Unconfigured(String),
-    Data(Value),
 }
 
 type R<T> = Result<T, String>;
@@ -62,9 +53,6 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn secret(&self, name: &str) -> Option<String> {
-        secrets::get(self.app.db(), name)
-    }
     fn kv_get(&self, key: &str) -> Option<String> {
         self.app.db().kv_get(key)
     }
@@ -74,7 +62,7 @@ impl Ctx {
 // HTTP helpers
 // ---------------------------------------------------------------------------------------------
 
-/// The most a weather or calendar answer may weigh: a server that keeps sending (broken or hostile) cannot fill the memory.
+/// The most a weather answer may weigh: a server that keeps sending (broken or hostile) cannot fill the memory.
 pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// The body as text, refused past `max` bytes (the declared length is checked first, then what actually arrives).
@@ -124,7 +112,7 @@ fn path<'a>(v: &'a Value, p: &str) -> Option<&'a Value> {
 }
 
 
-async fn fetch_weather(ctx: &Ctx) -> R<Outcome> {
+async fn fetch_weather(ctx: &Ctx) -> R<Value> {
     let p = &ctx.settings.providers;
     let unit = if p.weather_fahrenheit { "fahrenheit" } else { "celsius" };
     let v = send_json(CLIENT.get("https://api.open-meteo.com/v1/forecast").query(&[
@@ -168,7 +156,7 @@ async fn fetch_weather(ctx: &Ctx) -> R<Outcome> {
             })
         })
         .collect();
-    Ok(Outcome::Data(json!({
+    Ok(json!({
         "city": p.weather_city,
         "unit": if p.weather_fahrenheit { "F" } else { "C" },
         "current": path(&v, "current.temperature_2m").and_then(num),
@@ -178,7 +166,7 @@ async fn fetch_weather(ctx: &Ctx) -> R<Outcome> {
         "low": path(&v, "daily.temperature_2m_min.0").and_then(num),
         "hourly": hourly,
         "daily": daily,
-    })))
+    }))
 }
 
 /// The language Open-Meteo geocoding answers in: Chinese for the Chinese UI, else English (the geocoder matches the
@@ -217,77 +205,9 @@ pub async fn geocode(query: &str, language: &str) -> R<Vec<Value>> {
         .collect())
 }
 
-const LOCAL_EVENTS_KEY: &str = "calendar_local_events";
-
-/// Events added from the calendar flyout's quick-add bar (kept in SQLite, merged into every feed).
-pub fn local_events(db: &crate::storage::db::Db) -> Vec<Value> {
-    let mut events: Vec<Value> = db.kv_get(LOCAL_EVENTS_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    // Added before the app was renamed.
-    for e in events.iter_mut().filter(|e| e["calendar"] == "Lucent") {
-        e["calendar"] = "Airybar".into();
-    }
-    events
-}
-
-pub fn save_local_events(db: &crate::storage::db::Db, events: &[Value]) -> R<()> {
-    let json = serde_json::to_string(events).map_err(|e| e.to_string())?;
-    db.kv_set(LOCAL_EVENTS_KEY, &json).map_err(|e| e.to_string())
-}
-
-/// Quick-add from the calendar flyout: validates and stores a local event (refresh the `calendar` provider after).
-pub fn add_local_event(db: &crate::storage::db::Db, title: &str, start: &str, end: &str) -> R<()> {
-    let title = title.trim();
-    if title.is_empty() || title.chars().count() > 200 {
-        return Err("invalid event title".into());
-    }
-    let parse = |s: &str| chrono::DateTime::parse_from_rfc3339(s).map_err(|_| format!("invalid date '{s}'"));
-    let (from, to) = (parse(start)?, parse(end)?);
-    if to <= from {
-        return Err("the event must end after it starts".into());
-    }
-    let mut events = local_events(db);
-    events.push(json!({
-        "uid": format!("local-{}", chrono::Utc::now().timestamp_millis()),
-        "title": title,
-        "start": from.to_rfc3339(),
-        "end": to.to_rfc3339(),
-        "allDay": false,
-        "location": null,
-        "url": null,
-        "calendar": "Airybar",
-    }));
-    // Past events are pruned so the list stays small.
-    let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
-    events.retain(|e| e["end"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).is_some_and(|d| d > cutoff));
-    save_local_events(db, &events)
-}
-
-pub fn delete_local_event(db: &crate::storage::db::Db, uid: &str) -> R<()> {
-    let mut events = local_events(db);
-    events.retain(|e| e["uid"].as_str() != Some(uid));
-    save_local_events(db, &events)
-}
-
-async fn fetch_calendar(ctx: &Ctx) -> R<Outcome> {
-    let local = local_events(ctx.app.db());
-    let Some(urls) = ctx.secret("ics_urls") else {
-        if !local.is_empty() {
-            return Ok(Outcome::Data(json!({ "events": local })));
-        }
-        return Ok(Outcome::Unconfigured("Add a private ICS / iCal feed URL in Settings › Calendar".into()));
-    };
-    let events = ical_parser::fetch_all(&CLIENT, &urls).await?;
-    let mut events = serde_json::to_value(events).map_err(|e| e.to_string())?;
-    if let Some(list) = events.as_array_mut() {
-        list.extend(local);
-    }
-    Ok(Outcome::Data(json!({ "events": events })))
-}
-
-async fn fetch_one(ctx: &Ctx, id: &str) -> R<Outcome> {
+async fn fetch_one(ctx: &Ctx, id: &str) -> R<Value> {
     match id {
         "weather" => fetch_weather(ctx).await,
-        "calendar" => fetch_calendar(ctx).await,
         other => Err(format!("unknown provider '{other}'")),
     }
 }
@@ -298,8 +218,7 @@ pub async fn refresh(app: &HostRef, id: &str) -> ProviderResult {
     let settings = app.settings();
     let ctx = Ctx { app: app.clone(), settings };
     let result = match fetch_one(&ctx, id).await {
-        Ok(Outcome::Data(data)) => ProviderResult::new(id, "ok", Some(data), None),
-        Ok(Outcome::Unconfigured(hint)) => ProviderResult::new(id, "unconfigured", None, Some(hint)),
+        Ok(data) => ProviderResult::new(id, "ok", Some(data), None),
         Err(err) => {
             // Keep showing the last good data alongside the error (weather: even after a
             // restart while offline, from SQLite).
@@ -324,8 +243,7 @@ pub async fn retry(app: &HostRef, id: &str) {
     refresh(app, id).await;
 }
 
-/// Sequential on purpose: unconfigured providers return instantly, and serial requests keep
-/// lucent a polite API citizen.
+/// Sequential on purpose: serial requests keep the app a polite API citizen.
 pub async fn refresh_all(app: &HostRef) {
     for id in PROVIDERS {
         refresh(app, id).await;

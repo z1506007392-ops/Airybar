@@ -20,7 +20,6 @@ pub mod ui;
 mod activity;
 pub(crate) mod audio;
 pub mod brand;
-mod calendar;
 mod clipboard;
 mod clock;
 mod day;
@@ -156,7 +155,6 @@ struct StoredItem {
 const DEFAULT_LAYOUT: &[(&str, &str, &str)] = &[
     ("apps-default", "apps", "auto"),
     ("search-default", "search", "2x1"),
-    ("calendar-default", "calendar", "2x1"),
     ("cpu-default", "cpu", "1x1"),
     ("weather-default", "weather", "2x1"),
     ("volume-default", "volume", "1x1"),
@@ -192,8 +190,8 @@ pub fn note_with_ratio(data: &Data, id: &str, ratio: f32) -> String {
 /// Every widget id of the registry, with its default span (`apps` is the dock's own app strip).
 pub const KNOWN: &[(&str, &str)] = &[
     ("apps", "auto"),
-    ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
-    ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
+    ("pomodoro", "2x1"), ("todos", "2x1"),
+    ("clipboard", "2x1"), ("notes", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
     ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"),
@@ -278,7 +276,7 @@ pub enum Need {
     /// The per-app mixer (only while the volume flyout is open).
     Mixer,
     Clipboard,
-    /// The HTTPS providers (weather, calendar).
+    /// The HTTPS providers (weather).
     Providers,
     Usb,
     Brightness,
@@ -421,7 +419,6 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
         .or_else(|| notifications::make(id))
         .or_else(|| weather::make(id))
         .or_else(|| utility::make(id))
-        .or_else(|| calendar::make(id))
         .or_else(|| day::make(id))
         .or_else(|| activity::make(id))
         .or_else(|| workspace::make(id))
@@ -983,7 +980,7 @@ mod tests {
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         let allowed: Vec<&str> = if lucent_core::win32::power::has_battery() { Vec::new() } else { vec!["battery"] };
         assert_eq!(missing, allowed, "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 37, "the widgets this build ships");
+        assert_eq!(KNOWN.len(), 35, "the widgets this build ships");
     }
 
     #[test]
@@ -1021,6 +1018,14 @@ mod tests {
         assert_eq!(got, [("apps", Span::Auto), ("search", Span::Two), ("hidden-tray", Span::Auto)]);
         assert_eq!(layout(None, &[]).len(), DEFAULT_LAYOUT.len());
         assert_eq!(layout(Some("{bad"), &[]).first().map(|i| i.widget.as_str()), Some("apps"));
+    }
+
+    #[test]
+    fn a_layout_saved_with_the_removed_calendar_widgets_keeps_the_rest() {
+        let json = r#"[{"instanceId":"apps-default","widgetId":"apps","span":"auto"},{"instanceId":"calendar-default","widgetId":"calendar","span":"2x1"},
+            {"instanceId":"d","widgetId":"day-timeline","span":"3x1"},{"instanceId":"clock-default","widgetId":"clock","span":"1x1"}]"#;
+        let left: Vec<String> = layout(Some(json), &["calendar".to_string()]).into_iter().map(|i| i.widget).collect();
+        assert_eq!(left, ["apps", "clock"]);
     }
 
     #[test]

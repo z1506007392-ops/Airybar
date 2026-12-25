@@ -42,7 +42,6 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "keyboard layout" => "切换键盘布局",
         "hotspot" => "热点",
         "folder picture" => "文件夹图片",
-        "event" => "添加日程",
         "dark mode" => "深色模式",
         "copy" => "复制",
         "battery saver" => "省电模式",
@@ -50,7 +49,6 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "app mute" => "应用静音",
         "app icon" => "应用图标",
         "eject" => "弹出",
-        "secret" => "保存日历订阅地址",
         _ => return None,
     })
 }

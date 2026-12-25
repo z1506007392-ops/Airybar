@@ -21,7 +21,7 @@ pub fn lucide_for(g: char) -> Option<&'static str> {
         (SUN, "sun"), (CLOUD, "cloud"), (BOLT, "zap"), (SUNRISE, "sunrise"), (GLOBE, "globe"), (KEYBOARD, "keyboard"),
         (MIC, "mic"), (VOLUME[0], "volume"), (VOLUME[1], "volume-1"), (VOLUME[2], "volume-2"), (VOLUME[3], "volume-2"),
         (MUTE, "volume-x"), (PLAY, "play-fill"), (PAUSE, "pause-fill"), (PREV, "skip-back-fill"), (NEXT, "skip-forward-fill"),
-        (MUSIC, "music"), (CALENDAR, "calendar"), (CPU, "cpu"), (RAM, "memory-stick"), (GPU, "gpu"), (TEMP, "thermometer"),
+        (MUSIC, "music"), (CPU, "cpu"), (RAM, "memory-stick"), (GPU, "gpu"), (TEMP, "thermometer"),
         (GAME, "gamepad-2"), (CODE, "code"), (PASTE, "clipboard"), (NOTE, "sticky-note"), (DESKTOPS, "layout-grid"),
         (DELETE, "trash-2"), (PIN, "pin"), (UNPIN, "pin-off"), (POWER, "power"), (ADD, "plus"), (CLOSE, "x"),
         (REFRESH, "rotate-cw"), (SETTINGS, "settings"), (UP, "chevron-up"), (DOWN, "chevron-down"), (SEARCH, "search"),
@@ -66,7 +66,6 @@ pub mod glyph {
     pub const PREV: char = '\u{F8AC}';
     pub const NEXT: char = '\u{F8AD}';
     pub const MUSIC: char = '\u{EC4F}';
-    pub const CALENDAR: char = '\u{E787}';
     pub const NOTE: char = '\u{E70B}';
     pub const DESKTOPS: char = '\u{E7C4}';
     pub const CODE: char = '\u{E943}';
@@ -106,7 +105,6 @@ pub mod glyph {
     pub const BELL_OFF: char = '\u{E7ED}';
     pub const CHEVRON_LEFT: char = '\u{E76B}';
     pub const CHEVRON_RIGHT: char = '\u{E76C}';
-    pub const FILTER: char = '\u{E71C}';
     pub const COPY: char = '\u{E8C8}';
     pub const WARNING: char = '\u{E7BA}';
 }

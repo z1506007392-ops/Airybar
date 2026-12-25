@@ -1,135 +1,23 @@
-//! « Fil de la journée » (today's calendar events on a line, with a now marker) and « Lever et coucher du soleil »
-//! (DayWidgets.tsx). The sun times are computed on this PC from the weather location (`Need::Sun`, no network).
-//! The time axis and the sun's arc never mirror right to left.
+//! « Lever et coucher du soleil » (DayWidgets.tsx). The sun times are computed on this PC from the weather location
+//! (`Need::Sun`, no network). The sun's arc never mirrors right to left.
 
-use chrono::{Duration, Local, TimeZone};
+use chrono::{Local, TimeZone};
 use lucent_render::Quad;
 use serde_json::Value;
 
-use super::calendar::{self, day_start};
 use super::data::{num, text};
-use super::provider;
-use super::ui::{AMBER, GREEN, RED, Ui, glyph};
-use super::{Act, Cx, DockWidget, Need, Span, brand, format};
+use super::ui::{AMBER, Ui, glyph};
+use super::{Cx, DockWidget, Need, Span, brand, format};
 use crate::ui::paint::Align;
-use crate::ui::theme::with_alpha;
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     Some(match id {
-        "day-timeline" => Box::new(DayTimeline),
         "sun" => Box::new(Sun),
         _ => return None,
     })
 }
 
 const HOUR: i64 = 3_600_000;
-
-/// The window the line covers (ms): 8:00–20:00, widened to every event of the day and to now ± 1 h.
-fn timeline_window(day: i64, events: &[(i64, i64)], now: i64) -> (i64, i64) {
-    let floor = |ms: i64| ms.div_euclid(HOUR) * HOUR;
-    let ceil = |ms: i64| (ms + HOUR - 1).div_euclid(HOUR) * HOUR;
-    let (mut from, mut to) = (day + 8 * HOUR, day + 20 * HOUR);
-    for &(s, e) in events {
-        from = from.min(floor(s));
-        to = to.max(ceil(e));
-    }
-    from = from.min(floor(now - HOUR));
-    to = to.max(ceil(now + HOUR));
-    (from.max(day), to.min(day + 24 * HOUR))
-}
-
-struct DayTimeline;
-
-impl DockWidget for DayTimeline {
-    fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
-        let cx = ui.cx;
-        let v = provider::view(cx, "calendar");
-        // shortcut: with no calendar a click refetches (Settings › Calendar is Step 3b), like `state_tile`.
-        if ui.card(r, v.data.is_none()) {
-            ui.act(Act::Refresh("calendar".into()));
-        }
-        let now = cx.now.timestamp_millis();
-        let today = cx.now.date_naive();
-        let day = day_start(today).timestamp_millis();
-        let day_end = day_start(today + Duration::days(1)).timestamp_millis();
-        let all = v.data.map(calendar::events).unwrap_or_default();
-        let timed: Vec<(i64, i64, &str)> = all
-            .iter()
-            .filter(|e| !e.all_day)
-            .map(|e| (e.start.timestamp_millis(), e.end.timestamp_millis(), e.title))
-            .filter(|&(s, e, _)| e > day && s < day_end)
-            .collect();
-        let all_day = all.iter().filter(|e| e.all_day && e.end.timestamp_millis() > day && e.start.timestamp_millis() < day_end).count();
-        let spans: Vec<(i64, i64)> = timed.iter().map(|&(s, e, _)| (s, e)).collect();
-        let (from, to) = timeline_window(day, &spans, now);
-        let current = timed.iter().find(|&&(s, e, _)| s <= now && now < e);
-        let next = timed.iter().find(|&&(s, _, _)| s > now);
-        let headline = if v.data.is_none() {
-            if v.status == "loading" { cx.t("common.loading").to_string() } else { cx.t("timeline.connect").to_string() }
-        } else if let Some(c) = current {
-            cx.tf("timeline.now", &[("title", c.2)])
-        } else if let Some(n) = next {
-            format!("{} · {}", n.2, format::countdown(cx.lang, (n.0 - now) as f64 / 60_000.0, false))
-        } else {
-            cx.t("timeline.free").to_string()
-        };
-
-        let (ix, iw) = (r[0] + 10.0, r[2] - 20.0);
-        let inner = [ix, r[1], iw, r[3]];
-        let three = span == Span::Three;
-        let (hy, by, ly) = if three { (0.26, 0.56, 0.83) } else { (0.36, 0.68, 0.0) };
-        let small = cx.size.small;
-        let (text_c, faint) = (cx.theme.text, cx.theme.faint);
-        let extra = (all_day > 0).then(|| format!("· {}", cx.tf("timeline.allDay", &[("n", &all_day.to_string())])));
-        let ew = extra.as_ref().map_or(0.0, |e| ui.measure(e, small - 1.0, 400) + 6.0);
-        let hw = ui.label(&headline, small, 600, ui.at(inner, 0.0, iw - ew), iw - ew, r[1] + r[3] * hy, Align::Start, text_c);
-        if let Some(e) = &extra {
-            ui.label(e, small - 1.0, 400, ui.at(inner, hw + 6.0, ew), ew, r[1] + r[3] * hy, Align::Start, cx.theme.muted);
-        }
-
-        // The line: time runs left to right in every language.
-        let x_of = |ms: i64| ix + ((ms - from) as f32 / (to - from).max(1) as f32).clamp(0.0, 1.0) * iw;
-        let cy = r[1] + r[3] * by;
-        let track = cx.theme.track;
-        ui.quad(Quad::new(ix, cy - crate::widgets::ls(1.0), iw, 2.0, track).radius(1.0));
-        let step = if three { 3 } else { 4 } * HOUR;
-        let mut ticks = Vec::new();
-        // Ticks on local hours, counted from local midnight.
-        let mut h = day + (from - day + step - 1) / step * step;
-        while h <= to {
-            ticks.push(h);
-            h += step;
-        }
-        for &t in &ticks {
-            ui.quad(Quad::new(x_of(t) - 0.5, cy - crate::widgets::ls(3.0), 1.0, 6.0, faint));
-        }
-        let accent = cx.theme.accent;
-        for &(s, e, _) in &timed {
-            let (x0, x1) = (x_of(s), x_of(e));
-            let w = (x1 - x0).max(iw * 0.012);
-            let on = s <= now && now < e;
-            let c = if on { GREEN } else { accent };
-            ui.quad(Quad::new(x0, cy - crate::widgets::ls(4.0), w, 8.0, if e <= now { with_alpha(c, 0.4) } else { c }).radius(4.0));
-        }
-        let nx = x_of(now);
-        ui.quad(Quad::new(nx - 1.0, cy - crate::widgets::ls(6.0), 2.0, 12.0, RED).radius(1.0));
-        if three {
-            for &t in &ticks {
-                let hour = ((t - day) / HOUR) as u32 % 24;
-                let label = format::hour(cx.lang, &cx.settings.time_format, hour);
-                ui.label_ltr(&label, 9.0, 400, x_of(t) - 20.0, 40.0, r[1] + r[3] * ly, Align::Center, faint);
-            }
-        }
-    }
-
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
-    }
-
-    fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {
-        Some(super::clock::to_next_minute(cx))
-    }
-}
 
 struct Sun;
 
@@ -224,20 +112,5 @@ impl DockWidget for Sun {
     fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {
         // The arc moves and the countdown counts down by the minute.
         Some(super::clock::to_next_minute(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_timeline_widens_to_events_and_now() {
-        let day = 0;
-        assert_eq!(timeline_window(day, &[], 12 * HOUR), (8 * HOUR, 20 * HOUR));
-        // An early meeting and a late evening now.
-        assert_eq!(timeline_window(day, &[(6 * HOUR + 30 * 60_000, 7 * HOUR)], 22 * HOUR + 10 * 60_000), (6 * HOUR, 24 * HOUR));
-        // Never past the day's ends.
-        assert_eq!(timeline_window(day, &[], 30 * 60_000), (0, 20 * HOUR));
     }
 }
