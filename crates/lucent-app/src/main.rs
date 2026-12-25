@@ -239,7 +239,7 @@ fn parse_args() -> Result<Options, String> {
                 if tab.is_some() {
                     args.next();
                 }
-                o.open_settings = Some(tab.unwrap_or(settings::Tab::General));
+                o.open_settings = Some(tab.unwrap_or(settings::Tab::Appearance));
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -460,8 +460,8 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
                 std::fs::read(path).ok().and_then(|b| ui::icons::icon_mips(&b)).or_else(|| ui::icons::icon_mips(&apps_enum::icon_png(path)?))
             } else if let Some(name) = key.strip_prefix("media:") {
                 ui::icons::picture_bytes(name).and_then(|b| ui::icons::icon_mips(&b))
-            } else if key.starts_with("settings:") {
-                settings::nav_png(&key).and_then(ui::icons::icon_mips)
+            } else if let Some(id) = key.strip_prefix(settings::STONE) {
+                settings::stone_mips(id)
             } else if key.starts_with("metric:") {
                 widgets::system::metric_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("devices:") {
@@ -2604,7 +2604,7 @@ impl App {
         // Settings is never excluded from capture nor backed by a live capture of the desktop: dwm.exe crashed (udwm.dll
         // access violation, the whole screen froze) as it opened with that big excluded window over a duplicated output.
         let scale = bar.scale;
-        let tab = tab.unwrap_or(settings::Tab::General);
+        let tab = tab.unwrap_or(settings::Tab::Appearance);
         match settings::SettingsPanel::new(event_loop, &mut self.gpus, work, scale, self.lang, self.settings.settings_always_on_top, tab) {
             Ok(mut p) => {
                 p.set_presets(presets::load(self.host.db()));

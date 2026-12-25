@@ -340,6 +340,7 @@ impl Panel {
         };
         let cx = parts.cx(data, &self.instance);
         let mut out = Frame::default();
+        let over;
         {
             let mut ui = Ui::new(&mut p, self.renderer.text(), &mut self.input, &mut out.acts, &cx, self.alpha);
             f(&mut ui, card);
@@ -352,6 +353,7 @@ impl Panel {
             ui.input.kb_total = ui.kb_count();
             out.a11y = ui.take_a11y();
             out.moving = ui.moving;
+            over = ui.over;
             out.wake = if ui.input.acted() { Some(0.0) } else { ui.wake };
             out.icons = std::mem::take(&mut ui.icons);
             out.pictures = std::mem::take(&mut ui.pictures);
@@ -369,7 +371,7 @@ impl Panel {
             let scene = (glass, crate::content_hash(&p.quads, &p.texts));
             if self.dirty || self.last_scene.as_ref() != Some(&scene) {
                 self.window.pre_present_notify();
-                self.dirty = !self.renderer.render(&glass, &[], &p.quads, &p.texts, (p.quads.len(), p.texts.len()));
+                self.dirty = !self.renderer.render(&glass, &[], &p.quads, &p.texts, over.unwrap_or((p.quads.len(), p.texts.len())));
                 if !self.dirty {
                     self.last_scene = Some(scene);
                 }

@@ -122,6 +122,8 @@ pub struct Settings {
     pub launch_at_login: bool,
     /// Keep the Settings window above other apps after it loses focus.
     pub settings_always_on_top: bool,
+    /// The Settings window's own look, apart from the bar's theme: "auto" (Windows' light or dark mode) | "light" | "dark".
+    pub settings_look: String,
     /// « Mode économie (PC peu puissant) »: live glass at 15 fps, slower hardware sampling. A missing
     /// value (fresh install or an older settings document) starts on when the PC is low-end.
     pub eco_mode: bool,
@@ -303,6 +305,7 @@ impl Default for Settings {
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,
             settings_always_on_top: false,
+            settings_look: "auto".into(),
             eco_mode: crate::win32::os::low_end_pc(),
             accent: "#0A84FF".into(),
             auto_theme: "off".into(),
@@ -519,6 +522,9 @@ impl Settings {
         }
         if !matches!(settings.auto_hide_style.as_str(), "fade" | "scale") {
             settings.auto_hide_style = "slide".into();
+        }
+        if !matches!(settings.settings_look.as_str(), "light" | "dark") {
+            settings.settings_look = "auto".into();
         }
         if !matches!(settings.auto_theme.as_str(), "windows" | "sun") {
             settings.auto_theme = "off".into();
@@ -810,6 +816,19 @@ mod tests {
         settings.settings_always_on_top = true;
         let (saved, _) = Settings::parse(&serde_json::to_string(&settings).unwrap());
         assert!(saved.settings_always_on_top);
+    }
+
+    #[test]
+    fn the_settings_windows_look_follows_windows_until_it_is_picked() {
+        // A file from before the choice existed opens as before, on « auto ».
+        let (mut s, _) = Settings::parse(r#"{"schema":11,"theme":"cobalt","settingsAlwaysOnTop":true}"#);
+        assert_eq!((s.settings_look.as_str(), s.theme.as_str(), s.settings_always_on_top), ("auto", "cobalt", true));
+        for look in ["light", "dark"] {
+            s.settings_look = look.into();
+            let (back, _) = Settings::parse(&serde_json::to_string(&s).unwrap());
+            assert_eq!((back.settings_look.as_str(), back.theme.as_str()), (look, "cobalt"));
+        }
+        assert_eq!(Settings::parse(r#"{"schema":11,"settingsLook":"purple"}"#).0.settings_look, "auto");
     }
 
     #[test]
