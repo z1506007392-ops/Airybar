@@ -4277,9 +4277,7 @@ fn main() {
     }
     // A start that never shows a bar must still leave a trace (#190: only the guardian's line was written).
     lucent_core::win32::exit_log(concat!("airybar: started ", env!("CARGO_PKG_VERSION")));
-    // WinGloss / WinGlass -> Lucent: copies the old data folder when %APPDATA%\lucent does not exist yet (Tauri parity,
-    // invariant 4b), before anything opens it.
-    lucent_core::storage::db::migrate_legacy_data();
+    lucent_core::storage::leftovers::adopt_taskbar_state();
     // Lucent's settings, pins and widget layout come from its database.
     let db = match Db::open() {
         Ok(db) => db,
@@ -4288,6 +4286,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let _ = std::thread::Builder::new().name("lucent-leftovers".into()).spawn(lucent_core::storage::leftovers::remove);
     apps_enum::load_pins(&db);
     // Once after an older version: its minimize animations turned Windows' own off on the window they played on.
     let old_animations = db.kv_get("settings").is_some_and(|j| j.contains("\"macosWindowAnimation\""));

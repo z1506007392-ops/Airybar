@@ -48,9 +48,9 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 
 ### 从 Lucent Obsidian 或 Lucent 升级
 
-直接运行安装包。旧版会被关掉并卸载，设置、固定的应用、小组件和图片在第一次启动时自动搬过来。旧数据还留在 `%APPDATA%\lucent-obsidian`（更早的版本是 `%APPDATA%\lucent`），确认没问题后可以自己删掉。
+直接运行安装包。旧版会被关掉并卸载，设置、固定的应用、小组件和图片在第一次启动时自动搬过来。搬完并确认能正常打开后，旧版留下的设置文件夹、缓存和登记也会一起清掉。没搬成功就保留旧的，下次启动再试。
 
-更新 Airybar 也一样：在 Releases 页下载新的安装包，覆盖安装。程序不会自己检查或下载更新。
+更新 Airybar 也一样：在 Releases 页下载新的安装包，覆盖安装。换了安装文件夹，旧文件夹里的程序会删掉。程序不会自己检查或下载更新。
 
 ## 卸载
 
