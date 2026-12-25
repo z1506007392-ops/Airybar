@@ -43,6 +43,7 @@ pub fn remove() {
     if guardian::instance_running(guardian::TAURI_MUTEX) || uninstall::installed(&FORMER_APPS) {
         return;
     }
+    remove_downloads(&std::env::temp_dir());
     if let Err(err) = remove_profiles(&appdata(), &data_dir()) {
         exit_log(&format!("airybar: kept the data of a former version: {err}"));
         return;
@@ -53,7 +54,6 @@ pub fn remove() {
             let _ = std::fs::remove_dir(local.join(id));
         }
     }
-    remove_downloads(&std::env::temp_dir());
 }
 
 /// Oldest first: each version took over the one before it, which only the dates of both can tell. One that has to stay keeps
