@@ -246,13 +246,12 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Whether there was a `secrets` table to drop.
-fn drop_secrets(conn: &Connection) -> rusqlite::Result<bool> {
-    let there = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets')", [], |r| r.get(0))?;
+fn drop_secrets(conn: &Connection) -> rusqlite::Result<()> {
+    let there: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets')", [], |r| r.get(0))?;
     if there {
         conn.execute_batch("PRAGMA secure_delete = ON; DROP TABLE secrets; VACUUM; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA secure_delete = OFF;")?;
     }
-    Ok(there)
+    Ok(())
 }
 
 fn now_ts() -> i64 {
@@ -346,9 +345,8 @@ impl Db {
     /// more: it goes, from the backups beside the database too, and the files are rewritten so no copy stays in a free page.
     pub fn forget_secrets(&self) -> rusqlite::Result<()> {
         let conn = self.conn.lock();
-        if !drop_secrets(&conn)? {
-            return Ok(());
-        }
+        drop_secrets(&conn)?;
+        // Checked every time: a rebuilt database has no such table while its older backups still do.
         let Some(path) = conn.path().map(PathBuf::from) else { return Ok(()) };
         for file in path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
             if file.file_name().to_string_lossy().starts_with("lucent.db.backup-") {
@@ -649,10 +647,15 @@ mod tests {
         db.kv_set("settings", "{}").unwrap();
         db.conn.lock().execute_batch(&format!("CREATE TABLE secrets (name TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL); INSERT INTO secrets VALUES ('ics_urls', '{marker}', 0);")).unwrap();
         db.backup_to(&backup).unwrap();
+        let late = root.join("lucent.db.backup-2");
+        std::fs::copy(&backup, &late).unwrap();
         let holds = |p: &std::path::Path| std::fs::read(p).unwrap().windows(marker.len()).any(|w| w == marker.as_bytes());
         assert!(holds(&backup));
+        let kept = std::fs::read(&late).unwrap();
         db.forget_secrets().unwrap();
-        // Nothing left to do on the next start.
+        // A database already without the table (rebuilt, or cleaned before) still cleans a backup that has it.
+        std::fs::write(&late, kept).unwrap();
+        assert!(holds(&late));
         db.forget_secrets().unwrap();
         assert_eq!(db.kv_get("settings").as_deref(), Some("{}"));
         assert_eq!(Db::open_file(&backup).unwrap().kv_get("settings").as_deref(), Some("{}"));
