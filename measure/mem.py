@@ -88,7 +88,7 @@ def cost(p, secs):
 
 screen(1920, 1080); time.sleep(2); setup()
 for turn in range(2):
-    for page in (None, "appearance", "dock", "performance", "about"):
+    for page in (None, "appearance", "general", "gaming", "about"):
         p = start(after, *(("--open-settings", page) if page else ()))
         time.sleep(2); m = psutil.Process(p.pid).memory_info(); u8 = psutil.Process(p.pid).memory_full_info().uss
         print("MEM", name, turn, page, "private", round(m.private / 2**20, 1), "uss", round(u8 / 2**20, 1), flush=True); stop(after, p)
