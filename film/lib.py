@@ -142,8 +142,10 @@ def typing(s, gap=0.12):
 CHROME = PF + r"\Google\Chrome\Application\chrome.exe"; EDGE = PF86 + r"\Microsoft\Edge\Application\msedge.exe"; FIREFOX = PF + r"\Mozilla Firefox\firefox.exe"
 S32 = W + r"\System32"; DEMO = pathlib.Path(r"C:\demo")
 def lnk(path, exe, args="", icon=None):
+    final = pathlib.Path(path); path = DEMO / "tmp.lnk"  # the script host only writes plain names
     q = lambda t: "'" + str(t).replace("'", "''") + "'"
     subprocess.run(["powershell", "-NoProfile", "-Command", f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({q(path)});$s.TargetPath={q(exe)};$s.Arguments={q(args)};$s.Save()"], check=True)
+    os.replace(path, final)
 def web(exe, prof, page, x, y, w, h):
     return f'--no-first-run --no-default-browser-check --disable-sync --hide-crash-restore-bubble --lang=zh-CN --user-data-dir={DEMO}\\{prof} --app=file:///C:/demo/{page}.html --window-position={x},{y} --window-size={w},{h}'
 def pin(n, target, exe=None, icon=None): return {"target": str(target), "name": n, "iconKey": icon or exe or str(target), "exe": exe or str(target)}
