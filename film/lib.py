@@ -127,6 +127,10 @@ class Rec:
             r = subprocess.run([FF, "-hide_banner", "-y", "-loglevel", "error", "-i", str(self.path), "-fps_mode", "passthrough", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-preset", "medium", "-crf", str(crf), str(m)], capture_output=True, text=True)
             log("enc", r.returncode, r.stderr[-300:]); emit(m)
 
+HK = 3.5  # the bar at its largest height setting (96) on a 175 % screen
+def hplace(i, shelf, total, tail=146): return round(960 + (place(i, shelf, total, tail) - 960) / K * HK)
+HY = 1080 - 101
+def dpi(): log("dpi", u.GetDpiForSystem(), [u.GetDpiForWindow(h) for h in tops()][:3])
 def pos():
     p = wt.POINT(); u.GetCursorPos(ctypes.byref(p)); return p.x, p.y
 PTR = []
@@ -164,15 +168,15 @@ def lnk(path, exe, args="", icon=None):
 def web(exe, prof, page, x, y, w, h):
     return f'--no-first-run --no-default-browser-check --disable-sync --hide-crash-restore-bubble --lang=zh-CN --user-data-dir={DEMO}\\{prof} --app=file:///C:/demo/{page}.html --window-position={x},{y} --window-size={w},{h}'
 def pin(n, target, exe=None, icon=None): return {"target": str(target), "name": n, "iconKey": icon or exe or str(target), "exe": exe or str(target)}
-def desk(steps=2):
+def desk(steps=2, wall="wall.jpg", win=None):
     """A clean Chinese-time desktop: wallpaper, no icons, no console, demo pages, the browsers' first run done."""
     import shutil
     subprocess.run(["tzutil", "/s", "China Standard Time"])
-    clean_desktop(); icons_off(); wallpaper(HERE / "wall.jpg"); screen(1920, 1080, steps); explorer_restart(); clean_desktop()
+    clean_desktop(); icons_off(); wallpaper(HERE / wall); screen(1920, 1080, steps); explorer_restart(); clean_desktop()
     shutil.copytree(HERE / "demo", DEMO, dirs_exist_ok=True)
-    lnk(DEMO / "Google Chrome.lnk", CHROME, web(CHROME, "c", "plan", 350, 175, 640, 420))
+    lnk(DEMO / "Google Chrome.lnk", CHROME, web(CHROME, "c", "plan", *(win or (350, 175, 640, 420))))
     lnk(DEMO / "Google Chrome 2.lnk", CHROME, web(CHROME, "c", "read", 300, 145, 640, 420))
-    lnk(DEMO / "Microsoft Edge.lnk", EDGE, web(EDGE, "e", "photos", 295, 130, 640, 420))
+    lnk(DEMO / "Microsoft Edge.lnk", EDGE, web(EDGE, "e", "photos", *(win or (295, 130, 640, 420))))
     sm = pathlib.Path(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs")
     for n, e in (("画图", "mspaint"), ("计算器", "win32calc"), ("记事本", "notepad")): lnk(sm / (n + ".lnk"), S32 + "\\" + e + ".exe")
     for l in ("Google Chrome", "Microsoft Edge"): os.startfile(DEMO / (l + ".lnk"))
