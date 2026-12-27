@@ -7,32 +7,39 @@ permissions:
   actions: read
 concurrency: { group: film, cancel-in-progress: true }
 jobs:
-  parts:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: windows-latest
     outputs: { parts: "${{ steps.p.outputs.parts }}" }
     steps:
       - uses: actions/checkout@v4
       - id: p
+        shell: bash
         run: echo "parts=$(cat film/parts.json)" >> $GITHUB_OUTPUT
+      - uses: actions/cache@v4
+        id: c
+        with: { path: "${{ github.workspace }}/bin", key: "film-exe-${{ hashFiles('film/patch.py', 'crates/**', 'Cargo.lock') }}" }
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.c.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          python film/patch.py && git diff --stat
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release -p lucent-app
+          mkdir -p bin && cp C:/BuildCache/lucent-optimized/release/airybar.exe bin/airybar-preview.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: film-exe, path: bin, if-no-files-found: error }
   film:
-    needs: parts
+    needs: build
     runs-on: windows-latest
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { part: "${{ fromJson(needs.parts.outputs.parts) }}" } }
+    strategy: { fail-fast: false, matrix: { part: "${{ fromJson(needs.build.outputs.parts) }}" } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: installer, path: setup, run-id: 52003718836, github-token: "${{ github.token }}" }
-      - shell: pwsh
-        run: |
-          $f = (Get-ChildItem setup/*-setup.exe).FullName
-          if ((Get-FileHash $f).Hash -ne '7CCADC29C833D6D446D1654DE16F9B6B8D75649360261E58E2547F4C553872F5') { throw 'not the released 1.0.2' }
-          Start-Process $f -ArgumentList '/S' -Wait
-          Get-Process airybar -ErrorAction Ignore | Stop-Process -Force
-          Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter airybar.exe -ErrorAction Ignore | ForEach-Object { "OUT exe $($_.FullName) $($_.VersionInfo.FileVersion)"; "AIRYBAR=$($_.FullName)" >> $env:GITHUB_ENV }
+        with: { name: film-exe, path: exe }
       - run: pip install -q pillow psutil imageio-ffmpeg
       - shell: pwsh
         run: |
           "FFMPEG=$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')" >> $env:GITHUB_ENV
-      - run: python film/${{ matrix.part }}.py "$env:AIRYBAR"
+      - run: python film/${{ matrix.part }}.py "$pwd\exe\airybar-preview.exe"
         shell: pwsh

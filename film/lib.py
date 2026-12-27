@@ -53,6 +53,9 @@ def clean_desktop():
         if cls(h) in ("CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "CabinetWClass", "#32770"): u.ShowWindow(h, 0); log("hidden", cls(h), repr(title(h)))
 def icons_off():
     reg(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideIcons", 1)
+    # A tidy Windows taskbar for the « before » picture: no search box, no task view.
+    reg(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Search", "SearchboxTaskbarMode", 0)
+    reg(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowTaskViewButton", 0)
 def explorer_restart():
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(3)
     if not any(cls(h) == "Shell_TrayWnd" for h in tops()): subprocess.Popen([W + r"\explorer.exe"])
@@ -68,8 +71,13 @@ def setup(ws, pins, kv={}, **st):
         db.execute("INSERT OR REPLACE INTO kv VALUES (?,?,0)", (k, v))
     db.commit(); db.close()
 def bars(p): return [h for h in tops() if pid(h) == p.pid and cls(h) == "LucentObsidianDock"]
+S = 1.0  # how many times slower the take runs
+def slow(n):
+    global S
+    S = float(n)
+def nap(t): time.sleep(t * S)
 def start(*args, wait=4):
-    p = subprocess.Popen([EXE, *args], stderr=open("stderr.txt", "a"), env={**os.environ, "USERNAME": "Airybar"})
+    p = subprocess.Popen([EXE, *args], stderr=open("stderr.txt", "a"), env={**os.environ, "USERNAME": "Airybar", "FILM_SPEED": str(1 / S)})
     for _ in range(60):
         if bars(p): break
         time.sleep(0.2)
@@ -92,23 +100,28 @@ FF = os.environ.get("FFMPEG", "ffmpeg")
 class Rec:
     """Records a part of the screen, the cursor drawn in."""
     how = None
-    def __init__(self, name, box, fps=60, mouse=1):
-        self.name, (x, y, w, h) = name, box
+    def __init__(self, name, box, fps=30, mouse=0):
+        PTR.clear(); PTR.append((time.time(), *pos(), 0)); self.marks = []
+        self.box = box; self.name, (x, y, w, h) = name, box
         self.path = OUT / (name + ".mkv")
         ways = {"dd": ["-init_hw_device", "d3d11va", "-filter_complex", f"ddagrab=framerate={fps}:video_size={w}x{h}:offset_x={x}:offset_y={y}:draw_mouse={mouse}:dup_frames=0,hwdownload,format=bgra"],
                 "gdi": ["-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", str(mouse), "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]}
-        for how in ([Rec.how] if Rec.how else ["dd", "gdi"]):
+        for how in ("gdi",):
             lf = OUT / (name + "." + how + ".log")
             self.p = subprocess.Popen([FF, "-hide_banner", "-y", "-loglevel", "info", *ways[how], "-fps_mode", "passthrough", "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "8", "-threads", "2", str(self.path)], stdin=subprocess.PIPE, stderr=open(lf, "w"))
             time.sleep(2.5); self.lf = lf
             if self.p.poll() is None: Rec.how = how; break
             log("rec failed", how, lf.read_text(errors="replace")[-900:])
         log("rec", name, Rec.how, "started")
+    def mark(self, n): self.marks.append((time.time(), n)); log("mark", n)
     def stop(self, crf=12, send=True):
         time.sleep(0.5)
         try: self.p.communicate(b"q", timeout=60)
         except Exception as e: log("rec stop", e); return
         log("rec", self.name, "stopped"); log("rec log", self.lf.read_text(errors="replace")[-400:].replace("\r", "\n").strip().splitlines()[-2:])
+        import re
+        t0 = float(re.search(r"start: ([0-9.]+)", self.lf.read_text(errors="replace"))[1])
+        j = OUT / (self.name + ".json"); j.write_text(json.dumps({"S": S, "box": self.box, "ptr": [(round(a - t0, 3), x, y, d) for a, x, y, d in PTR], "marks": [(round(a - t0, 3), n) for a, n in self.marks]})); emit(j)
         if send:
             m = OUT / (self.name + ".mp4")
             r = subprocess.run([FF, "-hide_banner", "-y", "-loglevel", "error", "-i", str(self.path), "-fps_mode", "passthrough", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-preset", "medium", "-crf", str(crf), str(m)], capture_output=True, text=True)
@@ -116,17 +129,19 @@ class Rec:
 
 def pos():
     p = wt.POINT(); u.GetCursorPos(ctypes.byref(p)); return p.x, p.y
+PTR = []
+def at(x, y): u.SetCursorPos(x, y); PTR.append((time.time(), x, y, 0))
 def glide(x, y, t=0.6):
     """The pointer moves like a hand: eased, on a slight arc."""
     import math
-    x0, y0 = pos(); a = time.perf_counter(); d = math.hypot(x - x0, y - y0); nx, ny = (-(y - y0) / d, (x - x0) / d) if d else (0, 0)
+    t *= S; x0, y0 = pos(); a = time.perf_counter(); d = math.hypot(x - x0, y - y0); nx, ny = (-(y - y0) / d, (x - x0) / d) if d else (0, 0)
     while True:
         k = min(1, (time.perf_counter() - a) / t); e = k * k * k * (k * (6 * k - 15) + 10); b = math.sin(math.pi * e) * d * 0.04
-        u.SetCursorPos(round(x0 + (x - x0) * e + nx * b), round(y0 + (y - y0) * e + ny * b))
+        at(round(x0 + (x - x0) * e + nx * b), round(y0 + (y - y0) * e + ny * b))
         u.mouse_event(1, 0, 0, 0, 0)
         if k >= 1: break
-        time.sleep(0.004)
-def click(hold=0.07): u.mouse_event(2, 0, 0, 0, 0); time.sleep(hold); u.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.004 if S == 1 else 0.02)
+def click(hold=0.07): PTR.append((time.time(), *pos(), 1)); u.mouse_event(2, 0, 0, 0, 0); time.sleep(hold); u.mouse_event(4, 0, 0, 0, 0)
 def key(vk, up=None):
     if up is None: u.keybd_event(vk, 0, 0, 0); time.sleep(0.04); u.keybd_event(vk, 0, 2, 0)
     else: u.keybd_event(vk, 0, 2 if up else 0, 0)
@@ -179,4 +194,9 @@ def place(i, shelf, total, tail=146):
 BOX = (420, 0, 1080, 1080)
 WEATHER = {"providers": {"weatherLatitude": 31.2304, "weatherLongitude": 121.4737, "weatherCity": "上海", "weatherFahrenheit": False}}
 BASE = [("apps", "auto"), ("clock", "1x1")]
-def rest(): glide(1180, 760, 0.5)
+def rest(x=1150, y=840, t=0.5): glide(x, y, t)
+def wait_window(name, limit=20):
+    a = time.time()
+    while time.time() - a < limit:
+        if any(title(h) == name for h in tops()): return
+        time.sleep(0.05)
