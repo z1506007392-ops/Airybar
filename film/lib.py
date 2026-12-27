@@ -69,7 +69,7 @@ def setup(ws, pins, kv={}, **st):
     db.commit(); db.close()
 def bars(p): return [h for h in tops() if pid(h) == p.pid and cls(h) == "LucentObsidianDock"]
 def start(*args, wait=4):
-    p = subprocess.Popen([EXE, *args], stderr=open("stderr.txt", "a"), env={**os.environ, "LUCENT_FORCE_LIVE": "1"})
+    p = subprocess.Popen([EXE, *args], stderr=open("stderr.txt", "a"), env={**os.environ, "USERNAME": "Airybar"})
     for _ in range(60):
         if bars(p): break
         time.sleep(0.2)
@@ -91,18 +91,27 @@ def shot(name, box=None, scale=1.0, q=0):
 FF = os.environ.get("FFMPEG", "ffmpeg")
 class Rec:
     """Records a part of the screen, the cursor drawn in."""
+    how = None
     def __init__(self, name, box, fps=60, mouse=1):
         self.name, (x, y, w, h) = name, box
         self.path = OUT / (name + ".mkv")
-        src = f"ddagrab=framerate={fps}:video_size={w}x{h}:offset_x={x}:offset_y={y}:draw_mouse={mouse}:dup_frames=0"
-        self.p = subprocess.Popen([FF, "-hide_banner", "-y", "-loglevel", "info", "-f", "lavfi", "-i", src + ",hwdownload,format=bgra", "-fps_mode", "passthrough", "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "8", "-threads", "2", str(self.path)], stdin=subprocess.PIPE, stderr=open(OUT / (name + ".log"), "w"))
-        time.sleep(2.5); log("rec", name, "started")
-    def stop(self, crf=14, send=True):
-        time.sleep(0.5); self.p.communicate(b"q", timeout=60); log("rec", self.name, "stopped")
-        t = (OUT / (self.name + ".log")).read_text(errors="replace"); log("rec log", t[-600:].replace("\r", "\n").strip().splitlines()[-4:])
+        ways = {"dd": ["-init_hw_device", "d3d11va", "-filter_complex", f"ddagrab=framerate={fps}:video_size={w}x{h}:offset_x={x}:offset_y={y}:draw_mouse={mouse}:dup_frames=0,hwdownload,format=bgra"],
+                "gdi": ["-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", str(mouse), "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]}
+        for how in ([Rec.how] if Rec.how else ["dd", "gdi"]):
+            lf = OUT / (name + "." + how + ".log")
+            self.p = subprocess.Popen([FF, "-hide_banner", "-y", "-loglevel", "info", *ways[how], "-fps_mode", "passthrough", "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "8", "-threads", "2", str(self.path)], stdin=subprocess.PIPE, stderr=open(lf, "w"))
+            time.sleep(2.5); self.lf = lf
+            if self.p.poll() is None: Rec.how = how; break
+            log("rec failed", how, lf.read_text(errors="replace")[-900:])
+        log("rec", name, Rec.how, "started")
+    def stop(self, crf=12, send=True):
+        time.sleep(0.5)
+        try: self.p.communicate(b"q", timeout=60)
+        except Exception as e: log("rec stop", e); return
+        log("rec", self.name, "stopped"); log("rec log", self.lf.read_text(errors="replace")[-400:].replace("\r", "\n").strip().splitlines()[-2:])
         if send:
             m = OUT / (self.name + ".mp4")
-            r = subprocess.run([FF, "-hide_banner", "-y", "-loglevel", "error", "-i", str(self.path), "-fps_mode", "passthrough", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-preset", "slow", "-crf", str(crf), str(m)], capture_output=True, text=True)
+            r = subprocess.run([FF, "-hide_banner", "-y", "-loglevel", "error", "-i", str(self.path), "-fps_mode", "passthrough", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-preset", "medium", "-crf", str(crf), str(m)], capture_output=True, text=True)
             log("enc", r.returncode, r.stderr[-300:]); emit(m)
 
 def pos():
@@ -128,3 +137,44 @@ def typing(s, gap=0.12):
         for f in (4, 6):
             i = INP(1, KI(0, ord(c), f, 0, 0)); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(INP))
         time.sleep(gap)
+
+# ---- the set
+CHROME = PF + r"\Google\Chrome\Application\chrome.exe"; EDGE = PF86 + r"\Microsoft\Edge\Application\msedge.exe"; FIREFOX = PF + r"\Mozilla Firefox\firefox.exe"
+S32 = W + r"\System32"; DEMO = pathlib.Path(r"C:\demo")
+def lnk(path, exe, args="", icon=None):
+    q = lambda t: "'" + str(t).replace("'", "''") + "'"
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({q(path)});$s.TargetPath={q(exe)};$s.Arguments={q(args)};$s.Save()"], check=True)
+def web(exe, prof, page, x, y, w, h):
+    return f'--no-first-run --no-default-browser-check --disable-sync --hide-crash-restore-bubble --lang=zh-CN --user-data-dir={DEMO}\\{prof} --app=file:///C:/demo/{page}.html --window-position={x},{y} --window-size={w},{h}'
+def pin(n, target, exe=None, icon=None): return {"target": str(target), "name": n, "iconKey": icon or exe or str(target), "exe": exe or str(target)}
+def desk(steps=2):
+    """A clean Chinese-time desktop: wallpaper, no icons, no console, demo pages, the browsers' first run done."""
+    import shutil
+    subprocess.run(["tzutil", "/s", "China Standard Time"])
+    clean_desktop(); icons_off(); wallpaper(HERE / "wall.jpg"); screen(1920, 1080, steps); explorer_restart(); clean_desktop()
+    shutil.copytree(HERE / "demo", DEMO, dirs_exist_ok=True)
+    lnk(DEMO / "Google Chrome.lnk", CHROME, web(CHROME, "c", "plan", 350, 175, 640, 420))
+    lnk(DEMO / "Google Chrome 2.lnk", CHROME, web(CHROME, "c", "read", 300, 145, 640, 420))
+    lnk(DEMO / "Microsoft Edge.lnk", EDGE, web(EDGE, "e", "photos", 295, 130, 640, 420))
+    sm = pathlib.Path(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs")
+    for n, e in (("画图", "mspaint"), ("计算器", "win32calc"), ("记事本", "notepad")): lnk(sm / (n + ".lnk"), S32 + "\\" + e + ".exe")
+    for l in ("Google Chrome", "Microsoft Edge"): os.startfile(DEMO / (l + ".lnk"))
+    time.sleep(12); list_windows("warm"); close_all()
+def close_all():
+    for h in tops():
+        if cls(h) in ("Chrome_WidgetWin_1", "CabinetWClass", "Notepad", "MozillaWindowClass"): u.PostMessageW(h, 0x10, 0, 0)
+    time.sleep(2)
+    for n in ("chrome.exe", "msedge.exe", "notepad.exe", "firefox.exe"): subprocess.run(["taskkill", "/f", "/im", n], capture_output=True)
+    time.sleep(1)
+def open_app(l, wait=5): os.startfile(DEMO / (l + ".lnk")); time.sleep(wait)
+PINS = [pin("文件资源管理器", W + r"\explorer.exe"), pin("Google Chrome", DEMO / "Google Chrome.lnk", CHROME), pin("Microsoft Edge", DEMO / "Microsoft Edge.lnk", EDGE), pin("Firefox", FIREFOX), pin("记事本", S32 + r"\notepad.exe"), pin("计算器", S32 + r"\win32calc.exe"), pin("画图", S32 + r"\mspaint.exe")]
+K, Y = 1.5, 1080 - 58
+def place(i, shelf, total, tail=146):
+    """The i-th app icon's centre: `shelf` closed ones, the divider, the open ones."""
+    split = 15 if 0 < shelf < total else 0
+    w = 53 + 44 * total + tail + split
+    return round(960 + K * (-w / 2 + 53 + 21 + 44 * i + (split if i >= shelf else 0)))
+BOX = (420, 0, 1080, 1080)
+WEATHER = {"providers": {"weatherLatitude": 31.2304, "weatherLongitude": 121.4737, "weatherCity": "上海", "weatherFahrenheit": False}}
+BASE = [("apps", "auto"), ("clock", "1x1")]
+def rest(): glide(1180, 760, 0.5)

@@ -1,0 +1,11 @@
+from lib import *
+desk()
+SP = json.dumps([{"name": q["name"], "path": q["target"], "iconKey": q["iconKey"]} for q in PINS] + [{"name": n, "path": S32 + "\\" + e, "iconKey": S32 + "\\" + e} for n, e in (("任务管理器", "Taskmgr.exe"), ("截图工具", "SnippingTool.exe"))])
+setup(BASE, PINS, kv={"start_pins": SP}); p = start(wait=6); u.SetCursorPos(1180, 760); time.sleep(6)
+key(0x5B); time.sleep(3); shot("menu", (420, 0, 1500, 1080), 1, 88); key(0x1B); time.sleep(1.5)
+r = Rec("search", BOX); log("win"); key(0x5B); time.sleep(2.2)
+log("type 1"); typing("画图", 0.25); time.sleep(2.0); shot("hit", (420, 0, 1500, 1080), 1, 88)
+log("clear"); key(8); time.sleep(0.12); key(8); time.sleep(0.5)
+log("type 2"); typing("128*6.5", 0.17); time.sleep(2.2); shot("sum", (420, 0, 1500, 1080), 1, 88)
+log("clear"); [ (key(8), time.sleep(0.06)) for _ in range(7) ]; time.sleep(0.4)
+log("type 3"); typing("10 km to mi", 0.12); time.sleep(1.6); key(0x1B); time.sleep(0.4); key(0x1B); time.sleep(1.2); r.stop(); stop(p)
