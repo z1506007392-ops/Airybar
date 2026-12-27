@@ -1,0 +1,40 @@
+name: Airybar studio
+on:
+  push:
+    branches: [codex/airybar-studio]
+    paths: ['film/**', '.github/workflows/studio.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  shoot:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [split, preview, search, themes]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: film-exe
+          run-id: 52074468614
+          github-token: ${{ github.token }}
+          path: exe
+      - run: pip install -q pillow psutil imageio-ffmpeg numpy
+      - name: Film Airybar
+        run: |
+          $env:FFMPEG = python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())'
+          python film/set.py
+          python film/${{ matrix.scene }}.py "$pwd\exe\airybar-preview.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: take-${{ matrix.scene }}
+          retention-days: 7
+          path: |
+            out/*.json
+            out/*.mp4
+            out/*.png
+            out/*.jpg
+          if-no-files-found: error

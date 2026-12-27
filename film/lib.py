@@ -1,5 +1,5 @@
 # Filming branch only, never merge: drives the real Airybar on a clean cloud Windows and records it.
-import base64, ctypes, ctypes.wintypes as wt, hashlib, io, json, os, pathlib, sqlite3, subprocess, sys, threading, time, winreg
+import ctypes, ctypes.wintypes as wt, io, json, os, pathlib, sqlite3, subprocess, sys, threading, time, winreg
 from PIL import Image, ImageGrab
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 u = ctypes.windll.user32
@@ -88,9 +88,7 @@ def stop(p):
     except Exception: p.kill()
 
 def emit(path, name=None):
-    b = pathlib.Path(path).read_bytes(); name = name or pathlib.Path(path).name; t = base64.b64encode(b).decode()
-    for i in range(0, len(t), 16000): print("FILE", name, i // 16000, t[i:i + 16000])
-    log("file", name, len(b), hashlib.sha256(b).hexdigest()[:16])
+    log('saved', pathlib.Path(path).name, pathlib.Path(path).stat().st_size)
 def shot(name, box=None, scale=1.0, q=0):
     im = ImageGrab.grab(box).convert("RGB")
     if scale != 1: im = im.resize((int(im.width * scale), int(im.height * scale)), Image.LANCZOS)
