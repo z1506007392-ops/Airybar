@@ -130,6 +130,11 @@ class Rec:
 HK = 3.5  # the bar at its largest height setting (96) on a 175 % screen
 def hplace(i, shelf, total, tail=146): return round(960 + (place(i, shelf, total, tail) - 960) / K * HK)
 HY = 1080 - 101
+COV = None
+def cover(name):
+    global COV
+    if COV: COV.kill()
+    COV = subprocess.Popen([sys.executable, str(HERE / "cover.py"), str(HERE / name)]); time.sleep(3)
 def dpi(): log("dpi", u.GetDpiForSystem(), [u.GetDpiForWindow(h) for h in tops()][:3])
 def pos():
     p = wt.POINT(); u.GetCursorPos(ctypes.byref(p)); return p.x, p.y
