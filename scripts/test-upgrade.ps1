@@ -4,9 +4,10 @@
 #   nsis, msi  Lucent 2.1.6, running
 #   1.0.0      installed over Lucent Obsidian 3.0.25, as this app's first users did, running
 #   1.0.1      in another folder than the new one, ended as by a power cut: the Windows taskbar was not given back
+#   1.0.2      in the usual folder, running: what most people update from
 #   none
 # For a throw-away machine only (CI): it installs and uninstalls for real.
-param([ValidateSet("obsidian", "nsis", "msi", "1.0.0", "1.0.1", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
+param([ValidateSet("obsidian", "nsis", "msi", "1.0.0", "1.0.1", "1.0.2", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
 $ErrorActionPreference = "Stop"
 if (-not $env:CI) { throw "throw-away machines only" }
 New-Item -ItemType Directory -Force upgrade-log | Out-Null
@@ -148,6 +149,20 @@ if ($From -eq "1.0.1") {
     Start-Sleep 3
     Check "ended by force, it leaves what the Windows taskbar was like" (Test-Path "$env:APPDATA\lucent\taskbar_state.json")
 }
+if ($From -eq "1.0.2") {
+    Get-Setup "$airybar/v1.0.2/Airybar_1.0.2_x64-setup.exe" older.exe "7ccadc29c833d6d446d1654de16f9b6b8d75649360261e58e2547f4c553872f5"
+    Start-Process .\older.exe "/S" -Wait
+    Check "Airybar 1.0.2 is installed" (Test-Path $new)
+    $oldHash = (Get-FileHash $new).Hash
+    Start-Process $new "--hide-taskbar"
+    Check "it makes its database" (Wait-For 60 { Test-Path "$env:APPDATA\airybar\lucent.db" })
+    Start-Sleep 10
+    Start-Process $new "--quit" -Wait
+    Seed "airybar" "launchAtLogin=True, dockRadius=21"
+    Start-Process $new "--hide-taskbar"
+    Start-Sleep 20
+    Check "Airybar 1.0.2 runs, the Windows taskbar hidden" ((@(Main-Process "airybar").Count -eq 1) -and -not [Tray]::Visible())
+}
 if ($From -in "nsis", "msi") {
     if ($From -eq "nsis") {
         $old = "$env:LOCALAPPDATA\Lucent\lucent.exe"
@@ -219,6 +234,7 @@ if ($From -in "obsidian", "1.0.0") {
     Check "kept: Task Manager's choice" ($choice.Airybar[0] -eq 3)
 }
 if ($From -in "obsidian", "1.0.0", "nsis") { Check "kept: the desktop shortcut" (Test-Path "$desk\Airybar.lnk") }
+if ($From -eq "1.0.2") { Check "the program is the new one" ((Get-FileHash $new).Hash -ne $oldHash) }
 if ($From -eq "1.0.1") { Check "the other folder is gone" (-not (Test-Path (Split-Path $old))) }
 if ($From -eq "obsidian") {
     # A silent install may not ask for administrator rights: the app does it later, with this.
