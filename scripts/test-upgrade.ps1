@@ -4,7 +4,7 @@
 #   nsis, msi  Lucent 2.1.6, running
 #   1.0.0      installed over Lucent Obsidian 3.0.25, as this app's first users did, running
 #   1.0.1      in another folder than the new one, ended as by a power cut: the Windows taskbar was not given back
-#   1.0.2      in the usual folder, running: what most people update from
+#   1.0.2      in the usual folder, running: the version before this one
 #   none
 # For a throw-away machine only (CI): it installs and uninstalls for real.
 param([ValidateSet("obsidian", "nsis", "msi", "1.0.0", "1.0.1", "1.0.2", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
