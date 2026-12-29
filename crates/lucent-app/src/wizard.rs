@@ -31,8 +31,8 @@ const STEPS: usize = 5;
 const LANGS: [Lang; 2] = [Lang::En, Lang::Zh];
 /// The Lucent colour themes (`APP_ICON_THEMES` but black).
 const THEMES: [&str; 9] = ["beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean"];
-/// The glass looks offered after the colours: (Settings style id, name, theme drawn on the swatch).
-const GLASS: [(&str, &str, &str); 3] = [("optical", "Transparent", "liquid-glass"), ("smoked", "Mat", "matte-glass"), ("calibrated", "iOS", "liquid-glass")];
+/// The glass looks offered after the colours: (Settings style id, theme drawn on the swatch).
+const GLASS: [(&str, &str); 3] = [("optical", "liquid-glass"), ("smoked", "matte-glass"), ("calibrated", "liquid-glass")];
 const TASKBAR: [(&str, &str, &str); 3] = [
     ("completely_hidden", "settings.taskbar.hidden", "settings.taskbar.hintHidden"),
     ("auto_hide", "settings.taskbar.autoHide", "settings.taskbar.hintAutoHide"),
@@ -313,7 +313,7 @@ fn themes(ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
     }
     // The glass styles, one more row under the colours.
     let picked = crate::settings::style_of(s);
-    for (n, (id, name, look)) in GLASS.iter().enumerate() {
+    for (n, (id, look)) in GLASS.iter().enumerate() {
         let y = r[1] + (THEMES.len() / cols) as f32 * (h + gap);
         let b = [ui.at(r, n as f32 * (w + gap), w), y, w, h];
         if choice(ui, b, picked == Some(*id)) {
@@ -321,6 +321,7 @@ fn themes(ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
         }
         tile_swatch(ui, [ui.at(b, 10.0, 40.0), y + 10.0, 40.0, 40.0], &theme::theme(look, &s.accent), 10.0);
         let lw = w - 72.0;
+        let name = lucent_core::i18n::ui_dyn(lang, &format!("style.{id}")).unwrap_or(id);
         ui.label(name, 13.0, 600, ui.at(b, 60.0, lw), lw, y + h / 2.0, Align::Start, tc.text);
     }
     // Day and night themes with Windows' mode; Settings › Appearance picks the two themes and the sun instead.
@@ -400,7 +401,6 @@ fn dock(ui: &mut Ui, r: [f32; 4], s: &mut Settings, lang: Lang) {
     }
     if let (_, Some(v)) = switch_row(ui, r[0], y + h + 10.0, r[2], tr(lang, "settings.winKeyMenu"), tr(lang, "settings.winKeyMenuHint"), s.win_key_menu) {
         s.win_key_menu = v;
-        s.win_key_search &= !v;
     }
 }
 
@@ -446,6 +446,7 @@ mod tests {
         keys.extend(TIPS.iter().flat_map(|(_, a, b)| [a.to_string(), b.to_string()]).filter(|k| k.contains('.')));
         keys.extend(["settings.dayNight", "setup.dayNight.hint"].map(String::from));
         keys.extend(["setup.back", "setup.next", "setup.finish", "setup.lang.note", "setup.fullscreen.label", "setup.fullscreen.hint", "settings.winKeyMenu", "settings.winKeyMenuHint", "settings.taskbar", "settings.dockHeight"].map(String::from));
+        keys.extend(GLASS.iter().map(|(id, _)| format!("style.{id}")));
         for k in &keys {
             for l in LANGS {
                 assert!(ui_dyn(l, k).is_some_and(|v| !v.is_empty()), "{k} in {}", l.code());
