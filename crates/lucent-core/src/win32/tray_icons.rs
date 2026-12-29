@@ -1033,7 +1033,8 @@ struct ProcWindow {
     overlay: bool,
     /// No place for a question: click-through, or off the taskbar and never focused.
     passive: bool,
-    /// A dialog by its behavior, whatever its style: its app's window waits for it, or it is Windows' own dialog kind.
+    /// A dialog by its behavior, whatever its style: its app's window on screen waits for it (a hidden, disabled owner only
+    /// keeps a window off the taskbar), or it is Windows' own dialog kind.
     modal: bool,
     /// A window without a taskbar button that has the focus: it may ask something too.
     focused_tool: bool,
@@ -1046,17 +1047,17 @@ struct ProcWindow {
 struct Before {
     /// Its windows on screen.
     shown: HashSet<isize>,
-    /// It has a window that is no floating extra, on screen or not.
+    /// Its floating windows are extras: it sits next to the clock, or has another window, on screen or not.
     main: bool,
 }
 
 impl Before {
-    fn of(windows: &[ProcWindow]) -> Self {
+    fn of(windows: &[ProcWindow], in_tray: bool) -> Self {
         // Helper windows (input methods add titled ones of no size) are none.
-        const MAIN_AREA: i64 = 40_000;
+        const MAIN_AREA: i64 = 10_000;
         Self {
             shown: windows.iter().filter(|w| w.visible).map(|w| w.hwnd.0 as isize).collect(),
-            main: windows.iter().any(|w| w.main_like && !w.overlay && (w.iconic || w.area >= MAIN_AREA)),
+            main: in_tray || windows.iter().any(|w| w.main_like && !w.overlay && (w.iconic || w.area >= MAIN_AREA)),
         }
     }
 }
@@ -1065,8 +1066,8 @@ impl Before {
 ///
 /// A window that came since Quit began counts even without a title. One that was there counts when it is a main window or
 /// a dialog that was already waiting for an answer, but not as a floating extra: desktop lyrics stay on screen when a
-/// music player only hides on WM_CLOSE, and Quit took them for a question and gave up (NetEase Cloud Music). Next to no
-/// other window, the floating one is the app itself.
+/// music player only hides on WM_CLOSE, and Quit took them for a question and gave up (NetEase Cloud Music). With no
+/// other window and no tray icon, the floating one is the app itself.
 fn holding(windows: &[ProcWindow], before: &Before) -> usize {
     let asks = |w: &ProcWindow| {
         if before.shown.contains(&(w.hwnd.0 as isize)) {
@@ -1125,7 +1126,7 @@ fn windows_of(pids: &HashSet<u32>) -> Vec<ProcWindow> {
                     main_like: !owned && ex & WS_EX_TOOLWINDOW.0 == 0 && GetWindowTextLengthW(hwnd) > 0,
                     overlay: is_overlay(ex, owner.is_some(), &class),
                     passive: is_passive(ex, &class),
-                    modal: usable && (class == DIALOG_CLASS || owner.is_some_and(|o| !IsWindowEnabled(o).as_bool())),
+                    modal: usable && (class == DIALOG_CLASS || owner.is_some_and(|o| owned && !IsWindowEnabled(o).as_bool())),
                     focused_tool: usable && ex & WS_EX_TOOLWINDOW.0 != 0 && GetForegroundWindow() == hwnd,
                     dialog: usable && ex & no_dialog == 0,
                     area: i64::from(r.right - r.left) * i64::from(r.bottom - r.top),
@@ -1433,7 +1434,7 @@ fn is_alive(pid: u32) -> bool {
                     let _ = CloseHandle(h);
                     alive
                 }
-                Err(_) => image_names(&[pid]).len() == 1,
+                Err(_) => image_names(&HashSet::from([pid])).len() == 1,
             },
             Err(_) => false,
         }
@@ -1446,16 +1447,16 @@ fn has_exited(h: HANDLE) -> bool {
     unsafe { GetExitCodeProcess(h, &mut code) }.is_ok() && code != STILL_ACTIVE.0 as u32
 }
 
-/// The file names of the programs of these processes, those that still run, without opening any of them.
-fn image_names(pids: &[u32]) -> Vec<String> {
-    let mut out = Vec::new();
+/// The file name of the program of each of these processes that still runs, without opening any of them.
+fn image_names(pids: &HashSet<u32>) -> std::collections::HashMap<u32, String> {
+    let mut out = std::collections::HashMap::new();
     unsafe {
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut ok = Process32FirstW(snap, &mut entry).is_ok();
             while ok {
                 if pids.contains(&entry.th32ProcessID) {
-                    out.push(from_wide(&entry.szExeFile));
+                    out.insert(entry.th32ProcessID, from_wide(&entry.szExeFile));
                 }
                 ok = Process32NextW(snap, &mut entry).is_ok();
             }
@@ -1539,7 +1540,8 @@ fn dock_pids(pids: &[u32], windows: bool, exe: Option<&str>) -> HashSet<u32> {
 /// another app started them. With windows, the copies those belong to; without, the ones the user started, or every one
 /// when there is no such copy (the dock shows the app as running: Quit must find it).
 fn with_tray_copies(mut own: HashSet<u32>, windows: bool, copies: &[(HashSet<u32>, bool)]) -> HashSet<u32> {
-    let users = copies.iter().any(|(_, by_app)| !by_app);
+    // One without processes ended just now.
+    let users = copies.iter().any(|(family, by_app)| !by_app && !family.is_empty());
     let base = own.clone();
     for (family, by_app) in copies {
         let goes = if windows { !family.is_disjoint(&base) } else { !by_app || !users };
@@ -1562,7 +1564,9 @@ pub fn quit_app(hwnds: &[i64], exe: Option<&str>) -> Result<Outcome, String> {
     if own.is_empty() && !shared.is_empty() {
         return asked;
     }
-    let out = quit_pids(dock_pids(&own, !hwnds.is_empty(), exe));
+    let pids = dock_pids(&own, !hwnds.is_empty(), exe);
+    let in_tray = tray_host::live_icons().iter().any(|i| !i.hidden && pids.contains(&i.pid));
+    let out = quit_pids(pids, in_tray);
     *RUNNING.lock() = None;
     out
 }
@@ -1588,6 +1592,7 @@ fn end_pids(mut pids: HashSet<u32>) -> Result<Outcome, String> {
     if pids.is_empty() {
         return Err(NOT_RUNNING.into());
     }
+    let names = image_names(&pids);
     let refused = terminate(&pids, 1);
     // Held open while the user decides, so Windows cannot give the number to another program meanwhile.
     let (mut held, mut loose) = (Vec::new(), Vec::new());
@@ -1597,15 +1602,16 @@ fn end_pids(mut pids: HashSet<u32>) -> Result<Outcome, String> {
             Err(_) => loose.push(pid),
         }
     }
-    let out = end_elevated(&held, &loose);
+    let out = end_elevated(&held, &loose, &names);
     for (_, h) in held {
         let _ = unsafe { CloseHandle(h) };
     }
     out
 }
 
-/// `end_pids` for the processes Windows refused to end: `held` open, or `loose` when not even that is allowed.
-fn end_elevated(held: &[(u32, HANDLE)], loose: &[u32]) -> Result<Outcome, String> {
+/// `end_pids` for the processes Windows refused to end: `held` open, or `loose` when not even that is allowed. `names`:
+/// their programs, as read before anything was ended.
+fn end_elevated(held: &[(u32, HANDLE)], loose: &[u32], names: &std::collections::HashMap<u32, String>) -> Result<Outcome, String> {
     let running = || -> (Vec<u32>, Vec<u32>) {
         (held.iter().filter(|(_, h)| !has_exited(*h)).map(|(p, _)| *p).collect(), loose.iter().copied().filter(|p| is_alive(*p)).collect())
     };
@@ -1614,11 +1620,11 @@ fn end_elevated(held: &[(u32, HANDLE)], loose: &[u32]) -> Result<Outcome, String
     if targets.is_empty() && loose.is_empty() {
         return Ok(Outcome::Terminated);
     }
-    // The number of a loose one may pass to another program while the user decides: only named as well is it safe to end.
+    // The number of a loose one may pass to another program meanwhile: only with the name it had is it safe to end.
     let mut name = None;
     if !loose.is_empty() {
         let all: Vec<u32> = targets.iter().chain(&loose).copied().collect();
-        name = one_name(&image_names(&all));
+        name = all.iter().map(|p| names.get(p).cloned()).collect::<Option<Vec<_>>>().and_then(|n| one_name(&n));
         if name.is_some() {
             targets = all;
         }
@@ -1669,13 +1675,14 @@ fn terminate(pids: &HashSet<u32>, code: u32) -> Vec<u32> {
     pids.iter().copied().filter(|&p| !ended(p) && is_alive(p)).collect()
 }
 
-fn quit_pids(mut pids: HashSet<u32>) -> Result<Outcome, String> {
+/// `in_tray`: the app sits next to the clock, so a floating window of it is an extra.
+fn quit_pids(mut pids: HashSet<u32>, in_tray: bool) -> Result<Outcome, String> {
     pids.remove(&std::process::id());
     if pids.is_empty() {
         return Err(NOT_RUNNING.into());
     }
     let windows = windows_of(&pids);
-    let before = Before::of(&windows);
+    let before = Before::of(&windows, in_tray);
     let mut posted = 0;
     // Its main windows that were asked: one of them gone means the app is closing (a nameless helper window that
     // Windows destroys on WM_CLOSE by itself says nothing).
@@ -1783,7 +1790,7 @@ pub fn act(id: &str, action: Action) -> Result<Outcome, String> {
             }
         }
         Action::Quit => {
-            let out = quit_pids(target_pids(&target));
+            let out = quit_pids(target_pids(&target), true);
             *RUNNING.lock() = None;
             out
         }
@@ -2111,6 +2118,8 @@ mod tests {
         assert_eq!(with_tray_copies(set(&[]), false, &[user.clone(), helper.clone()]), set(&[10, 11]));
         // Only copies another app started: those, never « no longer running » for an app that is.
         assert_eq!(with_tray_copies(set(&[]), false, &[helper.clone()]), set(&[21]));
+        // The user's copy ended just now.
+        assert_eq!(with_tray_copies(set(&[]), false, &[(set(&[]), false), helper.clone()]), set(&[21]));
         // With windows: the copy they belong to, whoever started it.
         assert_eq!(with_tray_copies(set(&[11]), true, &[user.clone(), helper.clone()]), set(&[10, 11]));
         assert_eq!(with_tray_copies(set(&[21]), true, &[user.clone(), helper]), set(&[21]));
@@ -2260,7 +2269,7 @@ mod tests {
 
         let before = shell_state();
         assert_eq!(open_target(&target, ""), Ok(Outcome::Focused));
-        let quit = quit_pids(target_pids(&target));
+        let quit = quit_pids(target_pids(&target), false);
         let after = shell_state();
         assert_eq!(quit, Ok(Outcome::Closed));
         assert_eq!((before.0, before.1, before.2), (after.0, after.1, after.2), "the tray / overflow visibility changed");
@@ -2302,14 +2311,19 @@ mod tests {
 
     #[test]
     fn a_main_window_is_told_from_helpers() {
-        let main = |w: ProcWindow| Before::of(&[w]).main;
+        let main = |w: ProcWindow| Before::of(&[w], false).main;
         assert!(main(ProcWindow { area: 320 * 160, ..proc_window(1, true, false, true) }));
         // In the tray or minimized, it is still one.
         assert!(main(ProcWindow { area: 320 * 160, visible: false, ..proc_window(1, true, false, true) }));
         assert!(main(ProcWindow { iconic: true, ..proc_window(1, true, false, true) }));
         // An input method's helper, and desktop lyrics.
         assert!(!main(ProcWindow { area: 0, visible: false, ..proc_window(1, true, false, false) }));
-        assert!(!main(ProcWindow { area: 320 * 160, ..proc_window(1, true, true, true) }));
+        let lyrics = || ProcWindow { area: 320 * 160, ..proc_window(1, true, true, true) };
+        assert!(!main(lyrics()));
+        // Next to the clock, those lyrics are an extra even when the main window was destroyed or never opened.
+        assert!(Before::of(&[lyrics()], true).main);
+        // A player's mini mode.
+        assert!(main(ProcWindow { area: 320 * 80, ..proc_window(1, true, false, true) }));
     }
 
     #[test]
@@ -2350,14 +2364,15 @@ mod tests {
 
     /// Not a test: the app the ones below quit, run as a program of its own (a copy of this test binary). `player` hides
     /// its window on close and leaves its desktop lyrics up; `prompt` hides it and asks something in a nameless window;
-    /// `stays` ignores the request; `saves` closes its window at once and works on for 5 s before it ends by itself.
+    /// `stays` ignores the request; `saves` closes its window at once and works on for 5 s before it ends by itself;
+    /// `floating` has nothing but its lyrics.
     #[test]
     #[ignore]
     fn fake_app() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use windows::Win32::Foundation::{LRESULT, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_STYLE, WNDCLASSW, WS_DISABLED, WS_OVERLAPPEDWINDOW, WS_POPUP,
         };
         static PROMPT: AtomicBool = AtomicBool::new(false);
         static STAYS: AtomicBool = AtomicBool::new(false);
@@ -2391,10 +2406,13 @@ mod tests {
         SAVES.store(kind == "saves", Ordering::Relaxed);
         unsafe {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("AirybarFakeApp"), ..Default::default() });
-            let owner = window(WINDOW_EX_STYLE(0), PCWSTR::null(), WS_POPUP, None);
+            // Disabled, as many a window that is only there to own another.
+            let owner = window(WINDOW_EX_STYLE(0), PCWSTR::null(), WS_POPUP | WS_DISABLED, None);
             let lyrics = window(WS_EX_LAYERED | WS_EX_TOPMOST, w!("Desktop lyrics"), WS_POPUP, Some(owner));
             let _ = ShowWindow(lyrics, SW_SHOWNOACTIVATE);
-            let _ = ShowWindow(window(WINDOW_EX_STYLE(0), w!("Player"), WS_OVERLAPPEDWINDOW, None), SW_SHOWNOACTIVATE);
+            if kind != "floating" {
+                let _ = ShowWindow(window(WINDOW_EX_STYLE(0), w!("Player"), WS_OVERLAPPEDWINDOW, None), SW_SHOWNOACTIVATE);
+            }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 DispatchMessageW(&msg);
@@ -2425,7 +2443,8 @@ mod tests {
         let app = Reap(child, exe);
         let pid = app.0.id();
         let start = Instant::now();
-        while windows_of(&HashSet::from([pid])).iter().filter(|w| w.visible && w.main_like).count() < 2 {
+        let expected = if kind == "floating" { 1 } else { 2 };
+        while windows_of(&HashSet::from([pid])).iter().filter(|w| w.visible && w.main_like).count() < expected {
             assert!(start.elapsed() < Duration::from_secs(20), "the fake app never showed its windows");
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -2436,12 +2455,21 @@ mod tests {
     #[test]
     fn a_player_with_desktop_lyrics_is_quit() {
         with_fake_app("player", |pid| {
-            assert_eq!(quit_pids(HashSet::from([pid])), Ok(Outcome::Terminated));
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::Terminated));
             let start = Instant::now();
             while is_alive(pid) && start.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(20));
             }
             assert!(!is_alive(pid));
+        });
+    }
+
+    /// Lyrics alone: an extra of an app next to the clock, else the app itself.
+    #[test]
+    fn a_player_with_nothing_but_lyrics_is_quit_from_the_tray() {
+        with_fake_app("floating", |pid| {
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::StillOpen));
+            assert_eq!(quit_pids(HashSet::from([pid]), true), Ok(Outcome::Terminated));
         });
     }
 
@@ -2451,7 +2479,7 @@ mod tests {
         with_fake_app("saves", |pid| {
             let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.unwrap();
             let start = Instant::now();
-            assert_eq!(quit_pids(HashSet::from([pid])), Ok(Outcome::Closed));
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::Closed));
             assert!(start.elapsed() > QUIT_GRACE);
             let mut code = 0;
             unsafe { GetExitCodeProcess(h, &mut code) }.unwrap();
@@ -2474,18 +2502,38 @@ mod tests {
     fn taskkill_ends_only_the_named_program() {
         use std::os::windows::process::CommandExt;
         with_fake_app("stays", |pid| {
+            // Two more of the same program: one is to be ended too, the other not.
+            let exe = apps_enum::process_image_path(pid).unwrap();
+            let mut more: Vec<_> = (0..2)
+                .map(|_| {
+                    std::process::Command::new(&exe)
+                        .args(["--ignored", "--exact", "win32::tray_icons::tests::fake_app"])
+                        .env("AIRYBAR_FAKE_APP", "stays")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            let (second, other) = (more[0].id(), more[1].id());
             let run = |name: &str| {
-                let args = kill_args(&[pid], Some(name));
+                let args = kill_args(&[pid, second], Some(name));
                 std::process::Command::new(taskkill()).raw_arg(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
             };
             run("someone-else.exe");
-            assert!(is_alive(pid));
-            run(&one_name(&image_names(&[pid])).unwrap());
+            let spared = is_alive(pid) && is_alive(second);
+            run(&image_names(&HashSet::from([pid]))[&pid]);
             let start = Instant::now();
-            while is_alive(pid) && start.elapsed() < Duration::from_secs(5) {
+            while (is_alive(pid) || is_alive(second)) && start.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            assert!(!is_alive(pid));
+            let left = [pid, second, other].map(is_alive);
+            for app in &mut more {
+                let _ = app.kill();
+                let _ = app.wait();
+            }
+            assert!(spared);
+            assert_eq!(left, [false, false, true]);
         });
     }
 
@@ -2501,7 +2549,7 @@ mod tests {
     fn an_app_that_may_be_asking_is_left_to_the_user() {
         for kind in ["prompt", "stays"] {
             with_fake_app(kind, |pid| {
-                assert_eq!(quit_pids(HashSet::from([pid])), Ok(Outcome::StillOpen), "{kind}");
+                assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::StillOpen), "{kind}");
                 assert!(is_alive(pid), "{kind}");
                 assert_eq!(end_pids(HashSet::from([pid])), Ok(Outcome::Terminated), "{kind}");
             });
