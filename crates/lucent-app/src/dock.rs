@@ -3206,7 +3206,7 @@ impl Dock {
         let app = key.as_ref().and_then(|k| if let Key::App(id) = k { self.apps.iter().find(|a| &a.id == id) } else { None });
         let (target, mut entries) = match (app, &key) {
             (Some(app), _) => {
-                let in_tray = app.exe_path.as_ref().is_some_and(|exe| lucent_core::win32::tray_icons::quits_from_tray(&exe.to_ascii_lowercase()));
+                let in_tray = app.exe_path.as_ref().is_some_and(|exe| lucent_core::win32::tray_icons::quits_from_tray(exe));
                 let in_start = app.launch_path.as_ref().map(|p| self.start_pins.iter().any(|s| s == p));
                 let mut e = menu::app_entries_with(self.lang, app.windows.len(), in_tray, app.launch_path.is_some(), Self::shell_target(app).is_some_and(|t| widgets::has_location(&t)), app.pinned_path.is_some(), in_start);
                 let at = e.iter().position(|x| x.action == menu::Action::Uninstall).unwrap_or(e.len());

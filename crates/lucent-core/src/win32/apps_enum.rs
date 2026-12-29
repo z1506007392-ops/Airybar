@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANCELLED, HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
@@ -21,12 +21,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    QueryFullProcessImageNameW, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     ILFree, IShellLinkW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_PIDL, SHGetFileInfoW, SHParseDisplayName,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DI_MASK, DI_NORMAL, DestroyIcon, DrawIconEx, EnumChildWindows, EnumWindows, GCLP_HICON, GW_OWNER,
@@ -1632,12 +1632,11 @@ pub fn close_window(hwnd: i64) -> Result<(), String> {
 }
 
 /// `close_window` for each of these windows, the open windows listed once for all of them. Every one is asked, whatever
-/// the others answer: one that closed meanwhile (an app that shuts its windows together) left the rest open.
+/// the others answer: one that closed or hid meanwhile (an app that shuts its windows together) left the rest open.
 pub fn close_windows(hwnds: &[i64]) -> Result<(), String> {
-    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
     let apps = list_apps();
     let listed = |hwnd: i64| apps.iter().any(|a| a.windows.iter().any(|w| w.hwnd == hwnd));
-    let gone = |hwnd: i64| !unsafe { IsWindow(Some(HWND(hwnd as isize as *mut core::ffi::c_void))) }.as_bool();
+    let gone = |hwnd: i64| !unsafe { IsWindowVisible(HWND(hwnd as isize as *mut core::ffi::c_void)) }.as_bool();
     let ask = |h: i64| if listed(h) { post_close(h) } else { Err("window is not an open app window".into()) };
     hwnds.iter().map(|&h| ask(h).or_else(|e| if gone(h) { Ok(()) } else { Err(e) })).fold(Ok(()), |all, one| all.and(one))
 }
@@ -1670,7 +1669,8 @@ pub(crate) fn post_close(hwnd: i64) -> Result<(), String> {
     // What the Windows taskbar's « Close window » sends. A bare WM_CLOSE made apps that hide to the tray quit
     // instead (#38: Cider, Discord, Spotify, Steam; WinForms, for one, reports it as a non-user close).
     let h = HWND(hwnd as isize as *mut core::ffi::c_void);
-    unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) }.map_err(|e| e.to_string())
+    unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) }
+        .map_err(|e| if e.code() == ERROR_ACCESS_DENIED.to_hresult() { super::tray_icons::REFUSED.into() } else { e.to_string() })
 }
 
 /// Brings `hwnd` in front of every other app. Windows often refuses SetForegroundWindow from the dock (the click's
@@ -1792,8 +1792,8 @@ pub fn launch_elevated(target: &str) -> Result<(), String> {
     })
 }
 
-/// Runs a Windows command-line tool as administrator, without its console window. Windows asks the user first, for as
-/// long as they take.
+/// Runs a Windows command-line tool as administrator, without its console window, and waits for it to end (10 s at most).
+/// Windows asks the user first, for as long as they take; `tray_icons::DECLINED` when they say no.
 pub(crate) fn run_elevated(file: String, args: String) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     std::thread::Builder::new()
@@ -1803,7 +1803,24 @@ pub(crate) fn run_elevated(file: String, args: String) -> Result<(), String> {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
             }
             let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let out = shell_exec("runas", &file, Some(&args), SW_HIDE);
+            let (verb, file, args) = (wide("runas"), wide(&file), wide(&args));
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                lpParameters: PCWSTR(args.as_ptr()),
+                nShow: SW_HIDE.0,
+                ..Default::default()
+            };
+            let out = unsafe { ShellExecuteExW(&mut info) }
+                .map_err(|e| if e.code() == ERROR_CANCELLED.to_hresult() { super::tray_icons::DECLINED.into() } else { format!("ShellExecuteExW failed ({e})") });
+            if !info.hProcess.is_invalid() {
+                unsafe {
+                    let _ = WaitForSingleObject(info.hProcess, 10_000);
+                    let _ = CloseHandle(info.hProcess);
+                }
+            }
             if hr.is_ok() {
                 unsafe { CoUninitialize() };
             }
