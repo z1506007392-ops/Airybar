@@ -347,7 +347,7 @@ pub fn restore() {
     let icons = if (reserved || flips) && !QUITTING.load(Ordering::SeqCst) { super::desktop_icons::snapshot() } else { None };
     super::appbar::release_all();
     show_all();
-    // Only the call that took ownership can finish the repair. WM_QUERYENDSESSION,
+    // Only the call that took ownership can finish the repair. WM_ENDSESSION,
     // the sentinel callback and TaskbarGuard::drop can all run for the same exit.
     if MODIFIED.swap(false, Ordering::SeqCst) {
         if flips {

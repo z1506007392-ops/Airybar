@@ -178,7 +178,6 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
             SentinelEvent::SearchHotkey => Event::SearchHotkey,
             SentinelEvent::DevicesChanged => Event::DevicesChanged,
             SentinelEvent::BrightnessChanged(_) => Event::BrightnessChanged,
-            _ => return,
         };
         let _ = proxy.lock().send_event(ev.into());
     }));
