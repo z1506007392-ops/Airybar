@@ -1631,14 +1631,41 @@ pub fn close_window(hwnd: i64) -> Result<(), String> {
     close_windows(&[hwnd])
 }
 
-/// `close_window` for each of these windows, the open windows listed once for all of them.
+/// `close_window` for each of these windows, the open windows listed once for all of them. Every one is asked, whatever
+/// the others answer: one that closed meanwhile (an app that shuts its windows together) left the rest open.
 pub fn close_windows(hwnds: &[i64]) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
     let apps = list_apps();
     let listed = |hwnd: i64| apps.iter().any(|a| a.windows.iter().any(|w| w.hwnd == hwnd));
-    hwnds.iter().try_for_each(|&h| if listed(h) { post_close(h) } else { Err("window is not an open app window".into()) })
+    let gone = |hwnd: i64| !unsafe { IsWindow(Some(HWND(hwnd as isize as *mut core::ffi::c_void))) }.as_bool();
+    let ask = |h: i64| if listed(h) { post_close(h) } else { Err("window is not an open app window".into()) };
+    hwnds.iter().map(|&h| ask(h).or_else(|e| if gone(h) { Ok(()) } else { Err(e) })).fold(Ok(()), |all, one| all.and(one))
 }
 
-fn post_close(hwnd: i64) -> Result<(), String> {
+/// The processes behind these dock windows, for Quit and End task: (theirs, the windows drawn by a process that also
+/// serves other apps, with their own process if there is one). A web app lives in its browser's process and a Store
+/// app's frame in Windows' own host: ending those would take every other app in them along.
+pub(crate) fn owners(hwnds: &[i64]) -> (Vec<u32>, Vec<(i64, Option<u32>)>) {
+    let (mut pids, mut shared) = (Vec::new(), Vec::new());
+    for w in enumerate_windows() {
+        let hwnd = w.hwnd.0 as i64;
+        if !hwnds.contains(&hwnd) {
+            continue;
+        }
+        let pid = window_pid(w.hwnd);
+        let host = process_image_path(pid).unwrap_or_default().to_ascii_lowercase();
+        if host.ends_with("\\applicationframehost.exe") {
+            shared.push((hwnd, resolve_uwp_pid(w.hwnd, pid)));
+        } else if w.app_id.is_some() || host.ends_with("\\explorer.exe") {
+            shared.push((hwnd, None));
+        } else if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    (pids, shared)
+}
+
+pub(crate) fn post_close(hwnd: i64) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_CLOSE, WM_SYSCOMMAND};
     // What the Windows taskbar's « Close window » sends. A bare WM_CLOSE made apps that hide to the tray quit
     // instead (#38: Cider, Discord, Spotify, Steam; WinForms, for one, reports it as a non-user close).
@@ -1763,6 +1790,28 @@ pub fn launch_elevated(target: &str) -> Result<(), String> {
         };
         shell_exec("runas", &file, None, SW_SHOWNORMAL)
     })
+}
+
+/// Runs a Windows command-line tool as administrator, without its console window. Windows asks the user first, for as
+/// long as they take.
+pub(crate) fn run_elevated(file: String, args: String) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    std::thread::Builder::new()
+        .name("lucent-elevated".into())
+        .spawn(move || {
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+            }
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let out = shell_exec("runas", &file, Some(&args), SW_HIDE);
+            if hr.is_ok() {
+                unsafe { CoUninitialize() };
+            }
+            out
+        })
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "launch thread panicked".to_string())?
 }
 
 /// Runs an app's uninstaller (`uninstall::uninstall`), elevated for a machine-wide install. Brought to the

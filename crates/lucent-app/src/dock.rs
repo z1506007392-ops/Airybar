@@ -113,8 +113,10 @@ pub enum Command {
     Tool(usize),
     /// A row of an app's jump list: what its icon launches, and the row.
     Jump(String, jump_list::Item),
+    /// Quit an app: its windows, and its program when that is known.
+    QuitApp(Vec<i64>, Option<String>),
     /// Middle click on an app: end its processes (Task Manager's Â« End task Â»).
-    Kill(Vec<i64>),
+    Kill(Vec<i64>, Option<String>),
     Pin { target: String, name: String, icon_key: String },
     Unpin(String),
     /// The new `appOrder`.
@@ -2992,7 +2994,7 @@ impl Dock {
             Button::Middle => match press.key? {
                 Key::App(id) if self.key_at(p) == Some(Key::App(id.clone())) => {
                     let a = self.apps.iter().find(|a| a.id == id)?;
-                    (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect()))
+                    (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect(), a.exe_path.clone()))
                 }
                 // Middle click on a widget: it melts out of the bar, like « Retirer ».
                 Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) && !self.settings.lock_widgets && !self.widgets.takes_middle_click(k, p) => {
@@ -3165,6 +3167,7 @@ impl Dock {
                 v.push(e(Action::Open, ui("tray.open"), !has_menu));
                 v.push(e(Action::Settings, ui("tray.settings"), false));
                 v.push(e(Action::Quit, ui("tray.quit"), true));
+                v.push(e(Action::EndTask, ui("menu.endTask"), false));
                 (Target::Tray { id, pin }, v, Vec::new())
             }
             Act::PowerMenu => {
@@ -3203,8 +3206,9 @@ impl Dock {
         let app = key.as_ref().and_then(|k| if let Key::App(id) = k { self.apps.iter().find(|a| &a.id == id) } else { None });
         let (target, mut entries) = match (app, &key) {
             (Some(app), _) => {
+                let in_tray = app.exe_path.as_ref().is_some_and(|exe| lucent_core::win32::tray_icons::quits_from_tray(&exe.to_ascii_lowercase()));
                 let in_start = app.launch_path.as_ref().map(|p| self.start_pins.iter().any(|s| s == p));
-                let mut e = menu::app_entries_with(self.lang, app.windows.len(), app.launch_path.is_some(), Self::shell_target(app).is_some_and(|t| widgets::has_location(&t)), app.pinned_path.is_some(), in_start);
+                let mut e = menu::app_entries_with(self.lang, app.windows.len(), in_tray, app.launch_path.is_some(), Self::shell_target(app).is_some_and(|t| widgets::has_location(&t)), app.pinned_path.is_some(), in_start);
                 let at = e.iter().position(|x| x.action == menu::Action::Uninstall).unwrap_or(e.len());
                 let custom = self.settings.app_icons.contains_key(&app.id);
                 let mut icons = vec![menu::Entry { action: menu::Action::AppIcon, label: lucent_core::i18n::bi(self.lang, "Changer l'icône…", "Change icon…").into(), icon: '\u{EB9F}', enabled: true, separator_before: true }];
@@ -3388,6 +3392,7 @@ impl Dock {
                 Action::Open => Act::Tray(id.clone(), T::Open),
                 Action::Settings => Act::Tray(id.clone(), T::Settings),
                 Action::Quit => Act::Tray(id.clone(), T::Quit),
+                Action::EndTask => Act::Tray(id.clone(), T::EndTask),
                 _ => return None,
             };
             // The card stays open under the app's own menu (it closes with the next click elsewhere, as any menu), and
@@ -3444,7 +3449,8 @@ impl Dock {
             (Action::RunAsAdmin, Some(a)) => a.launch_path.clone().map(Command::RunAsAdmin),
             (Action::Close, Some(a)) => Some(Command::Close(a.windows.iter().map(|w| w.hwnd).collect())),
             (Action::Jump(i), Some(a)) => Self::shell_target(a).zip(self.jump.get(i).cloned()).map(|(target, item)| Command::Jump(target, item)),
-            (Action::EndTask, Some(a)) => (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect())),
+            (Action::QuitApp, Some(a)) => Some(Command::QuitApp(a.windows.iter().map(|w| w.hwnd).collect(), a.exe_path.clone())),
+            (Action::EndTask, Some(a)) => Some(Command::Kill(a.windows.iter().map(|w| w.hwnd).collect(), a.exe_path.clone())),
             (Action::Pin, Some(a)) => a.launch_path.clone().map(|target| Command::Pin { target, name: a.name.clone(), icon_key: a.icon_key.clone() }),
             (Action::Unpin, Some(a)) => a.pinned_path.clone().map(Command::Unpin),
             (Action::UninstallConfirm, Some(a)) => a.launch_path.clone().map(|t| Command::Uninstall(t, a.name.clone())),
@@ -4136,7 +4142,7 @@ mod tests {
         d.frame(0.016, &mut Fixed, 1.0);
         d.set_window(1920.0, d.window_height());
         let menu = d.menu.clone().expect("open");
-        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::EndTask, Action::Unpin, Action::UnpinStart, Action::AppIcon, Action::Uninstall]);
+        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::QuitApp, Action::EndTask, Action::Unpin, Action::UnpinStart, Action::AppIcon, Action::Uninstall]);
         let row = menu.rows[menu.entries.iter().position(|e| e.action == Action::Close).expect("a close row")];
         assert_eq!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Close(vec![8, 9])));
         assert!(d.menu.is_none());

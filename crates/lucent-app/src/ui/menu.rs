@@ -12,6 +12,8 @@ pub enum Action {
     /// « Exécuter en tant qu'administrateur » (Windows asks through its UAC prompt).
     RunAsAdmin,
     Close,
+    /// Ends the whole app (`Close` lets it go on in the tray); unsaved work is asked about.
+    QuitApp,
     /// « Fin de tâche »: ends the app's processes, like Task Manager (the middle click does the same).
     EndTask,
     Pin,
@@ -182,6 +184,7 @@ impl Action {
             Action::NewWindow => "app-window",
             Action::RunAsAdmin => "shield",
             Action::Close => "x",
+            Action::QuitApp => "power",
             Action::EndTask => "circle-x",
             Action::Pin | Action::PinStart | Action::PinBoth => "pin",
             Action::Unpin | Action::UnpinStart => "pin-off",
@@ -219,12 +222,12 @@ fn entry(action: Action, label: impl Into<std::borrow::Cow<'static, str>>, icon:
 /// On an app icon: Open (New window once it runs), Close window(s), then the pin choices (dock, Start menu, both).
 #[cfg(test)]
 pub fn app_entries(lang: Lang, windows: usize, can_launch: bool, pinned: bool) -> Vec<Entry> {
-    app_entries_with(lang, windows, can_launch, false, pinned, None)
+    app_entries_with(lang, windows, false, can_launch, false, pinned, None)
 }
 
 /// `app_entries` plus the app's folder (`on_disk`: its target is a file) and the Start menu pins (`in_start`: None = no
-/// Start menu choice offered).
-pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, on_disk: bool, pinned: bool, in_start: Option<bool>) -> Vec<Entry> {
+/// Start menu choice offered). `in_tray`: it shows an icon next to the clock, so it runs even with no window.
+pub fn app_entries_with(lang: Lang, windows: usize, in_tray: bool, can_launch: bool, on_disk: bool, pinned: bool, in_start: Option<bool>) -> Vec<Entry> {
     let mut e = vec![if windows > 0 {
         entry(Action::NewWindow, i18n::dock(lang, Dock::NewWindow), '\u{E78B}', can_launch, false)
     } else {
@@ -239,6 +242,9 @@ pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, on_disk: b
     if windows > 0 {
         let label = i18n::dock(lang, if windows == 1 { Dock::CloseWindow } else { Dock::CloseWindows });
         e.push(entry(Action::Close, label, '\u{E711}', true, false));
+    }
+    if windows > 0 || in_tray {
+        e.push(entry(Action::QuitApp, i18n::ui(lang, "tray.quit"), '\u{E7E8}', true, false));
         e.push(entry(Action::EndTask, i18n::ui(lang, "menu.endTask"), '\u{E74D}', true, false));
     }
     e.push(if pinned {
@@ -443,11 +449,13 @@ mod tests {
     fn app_menus_follow_the_app_state() {
         let actions = |e: Vec<Entry>| e.iter().map(|e| e.action).collect::<Vec<_>>();
         assert_eq!(actions(app_entries(Lang::En, 0, true, false)), [Action::Open, Action::RunAsAdmin, Action::Pin, Action::Uninstall]);
-        assert_eq!(actions(app_entries(Lang::En, 2, true, true)), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::EndTask, Action::Unpin, Action::Uninstall]);
+        assert_eq!(actions(app_entries(Lang::En, 2, true, true)), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::QuitApp, Action::EndTask, Action::Unpin, Action::Uninstall]);
+        // Closed to the tray: it can still be quit.
+        assert_eq!(actions(app_entries_with(Lang::En, 0, true, true, false, true, None)), [Action::Open, Action::RunAsAdmin, Action::QuitApp, Action::EndTask, Action::Unpin, Action::Uninstall]);
         assert_eq!(app_entries(Lang::En, 2, true, true)[2].label, "Close all windows");
         assert_eq!(app_entries(Lang::Zh, 0, true, false)[0].label, "打开");
         // An app that is a file on disk also shows its folder.
-        assert_eq!(actions(app_entries_with(Lang::En, 1, true, true, true, None))[..3], [Action::NewWindow, Action::RunAsAdmin, Action::Reveal]);
+        assert_eq!(actions(app_entries_with(Lang::En, 1, false, true, true, true, None))[..3], [Action::NewWindow, Action::RunAsAdmin, Action::Reveal]);
         // Nothing can start it again (web app with no Start entry): Open and Pin are greyed out.
         assert!(app_entries(Lang::En, 0, false, false).iter().all(|e| !e.enabled));
         assert_eq!(dock_entries(Lang::Zh)[4].label, "还原任务栏并退出");
