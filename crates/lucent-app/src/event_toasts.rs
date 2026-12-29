@@ -1,6 +1,7 @@
 //! Toasts for results that come back as events: a failed act, an ejected drive.
 
-use lucent_core::i18n::{Lang, ui, ui_dyn, ui_fill};
+use lucent_core::i18n::{Lang, bi, ui, ui_dyn, ui_fill};
+use lucent_core::win32::tray_icons::{DECLINED, NOT_RUNNING, REFUSED, STILL_OPEN};
 use serde_json::Value;
 
 use crate::toast::Toast;
@@ -24,6 +25,9 @@ fn act_name_zh(lang: Lang, what: &str) -> Option<&'static str> {
         "brightness" => "调整亮度",
         "uninstall" => "卸载",
         "tray icon" => "托盘图标",
+        "quit app" => "退出应用",
+        "end task" => "结束任务",
+        "close window" => "关闭窗口",
         "task view" => "任务视图",
         "start image" => "开始按钮图片",
         "settings" => "设置",
@@ -57,9 +61,20 @@ pub fn from_event(topic: &str, v: &Value, usb: &Value, lang: Lang) -> Option<Toa
     match topic {
         "act:failed" => {
             let what = text(v, "what");
+            let error = match text(v, "error") {
+                // Not a failure of Airybar: the app's own window is still there, maybe with a question.
+                STILL_OPEN => {
+                    let why = bi(lang, "", "It may be asking you something. End task closes it anyway.");
+                    return Some(Toast::new(format!("act-{what}"), "warning", bi(lang, "", "The app is still open"), Some(why.into())));
+                }
+                REFUSED => bi(lang, "", "Windows refused: it may run as administrator."),
+                DECLINED => bi(lang, "", "You did not give permission: the app is still open."),
+                NOT_RUNNING => bi(lang, "", "This app is no longer running."),
+                e => e,
+            };
             // The act's code name, in the UI language when it has one.
             let action = ui_dyn(lang, &format!("act.{what}")).or_else(|| act_name_zh(lang, what)).unwrap_or(what);
-            Some(Toast::new(format!("act-{what}"), "warning", ui_fill(lang, "sysmenu.failed", &[("action", action)]), Some(text(v, "error").to_string())))
+            Some(Toast::new(format!("act-{what}"), "warning", ui_fill(lang, "sysmenu.failed", &[("action", action)]), Some(error.to_string())))
         }
         "usb:ejected" => {
             let id = text(v, "id");
@@ -93,5 +108,11 @@ mod tests {
         assert_eq!(failed.title, "volume failed");
         let zh = from_event("act:failed", &json!({ "what": "volume", "error": "no device" }), &Value::Null, Lang::Zh).unwrap();
         assert_eq!(zh.title, "调整音量失败");
+        let open = |lang| from_event("act:failed", &json!({ "what": "quit app", "error": STILL_OPEN }), &Value::Null, lang).unwrap();
+        assert_eq!((open(Lang::En).title.as_str(), open(Lang::Zh).title.as_str()), ("The app is still open", "应用还开着"));
+        let refused = from_event("act:failed", &json!({ "what": "end task", "error": REFUSED }), &Value::Null, Lang::Zh).unwrap();
+        assert_eq!((refused.title.as_str(), refused.subtitle.as_deref()), ("结束任务失败", Some("Windows 不允许：它可能以管理员身份运行。")));
+        let why = |error: &str| from_event("act:failed", &json!({ "what": "end task", "error": error }), &Value::Null, Lang::Zh).unwrap().subtitle.unwrap();
+        assert_eq!((why(DECLINED).as_str(), why(NOT_RUNNING).as_str()), ("您没有授权，应用还开着。", "这个应用已经没在运行了。"));
     }
 }

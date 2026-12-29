@@ -41,7 +41,7 @@ use base64::engine::general_purpose::STANDARD;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::Serialize;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, STILL_ACTIVE, LPARAM, RECT, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Registry::{
@@ -49,18 +49,20 @@ use windows::Win32::System::Registry::{
     RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
     TreeScope_Descendants, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Shell::{ExtractIconExW, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumWindows, FindWindowW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE, SW_SHOW, ShowWindow, WM_APP, WM_CLOSE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_USER, WS_CAPTION, WS_EX_TOOLWINDOW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE, SW_SHOW, ShowWindow, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_USER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR, w};
 
@@ -81,6 +83,8 @@ const ABSENT_TTL: Duration = Duration::from_secs(10 * 60);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
 /// How long an app gets to start closing before Quit judges that it stays (`quit_step`).
 const QUIT_SETTLE: Duration = Duration::from_millis(500);
+/// How long an app that closed its windows and still works (it saves, it uploads) may take before Quit gives up on it.
+const QUIT_WORKING: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +109,8 @@ pub enum Action {
     /// The app's main window to the front (lucent's own Settings are opened by the dock).
     Settings,
     Quit,
+    /// Ends the app at once, unsaved work and all.
+    EndTask,
     /// Left / double click on the icon itself, as on the taskbar (icons pinned to the dock).
     Click,
     DoubleClick,
@@ -118,6 +124,7 @@ impl Action {
             "open" => Some(Action::Open),
             "settings" => Some(Action::Settings),
             "quit" => Some(Action::Quit),
+            "endTask" => Some(Action::EndTask),
             "click" => Some(Action::Click),
             "doubleClick" => Some(Action::DoubleClick),
             "menu" => Some(Action::Menu),
@@ -255,13 +262,21 @@ pub fn has_area(r: RECT) -> bool {
     r.right - r.left >= 4 && r.bottom - r.top >= 4
 }
 
+/// Quit left an app open because one of its windows is still on screen (`Outcome::StillOpen`), as the failure toast is told.
+pub const STILL_OPEN: &str = "the app is still open";
+/// Windows did not let Airybar close or end an app.
+pub const REFUSED: &str = "Windows refused to end this app (it may run as administrator)";
+/// The user said no when Windows asked for permission to end an app.
+pub const DECLINED: &str = "permission to end this app was not given";
+pub const NOT_RUNNING: &str = "this app is no longer running";
+
 /// What Quit does next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum QuitStep {
     /// Give the app more time.
     Wait,
     Done,
-    /// A visible window survived WM_CLOSE: the app is asking the user something.
+    /// A visible window survived WM_CLOSE: the app is asking the user something. Or it closed and never stops working.
     LeaveToUser,
     /// Only background processes remain, or the app read WM_CLOSE and stays (it hides in the tray).
     Terminate,
@@ -278,7 +293,14 @@ pub fn quit_step(elapsed: Duration, alive: usize, posted: usize, closing: bool, 
     if alive == 0 {
         QuitStep::Done
     } else if elapsed >= QUIT_GRACE {
-        if visible > 0 { QuitStep::LeaveToUser } else { QuitStep::Terminate }
+        if visible > 0 {
+            QuitStep::LeaveToUser
+        } else if closing && !idle {
+            // Its windows are gone and it still works: ending it now could cost the user what it is saving.
+            if elapsed < QUIT_WORKING { QuitStep::Wait } else { QuitStep::LeaveToUser }
+        } else {
+            QuitStep::Terminate
+        }
     } else if posted == 0 {
         // No window to be asked: nothing can close it but ending it.
         QuitStep::Terminate
@@ -327,10 +349,24 @@ fn quit_family(owner: u32, procs: &[Proc]) -> HashSet<u32> {
     }
 }
 
+/// Process `pid` and every process of the same program under it. Unlike `quit_family` it never goes up: a game started
+/// by a launcher that is the same program (Java) must not take the launcher along.
+fn descendants(pid: u32, procs: &[Proc]) -> HashSet<u32> {
+    let mut out = HashSet::from([pid]);
+    let Some(me) = procs.iter().find(|p| p.pid == pid) else { return out };
+    loop {
+        let before = out.len();
+        out.extend(procs.iter().filter(|p| p.exe == me.exe && out.contains(&p.parent)).map(|p| p.pid).collect::<Vec<_>>());
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
 /// Programs that only run another one (`started_by_app` looks past them).
 const LAUNCH_SHELLS: &[&str] = &["cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe"];
 
-/// Was process `pid` started by another app (not by the user through Explorer, a Run key or a scheduled task)? Claude
+/// Was process `pid` started by another app (not by the user through Explorer, Airybar, a Run key or a scheduled task)? Claude
 /// runs MCP servers this way, which can be a second copy of a tray app that adds a second, identical icon.
 fn started_by_app(pid: u32, procs: &[Proc]) -> bool {
     let by = |pid: u32| procs.iter().find(|p| p.pid == pid);
@@ -344,8 +380,9 @@ fn started_by_app(pid: u32, procs: &[Proc]) -> bool {
             parent = by(p.parent);
             continue;
         }
-        // Its own program's process, Windows (Explorer, the task scheduler) or a process that hides its path.
-        return p.exe != me.exe && p.exe.contains('\\') && !p.exe.starts_with(&windows);
+        // Its own program's process, Airybar (the user opened it from the dock), Windows (Explorer, the task scheduler) or
+        // a process that hides its path.
+        return p.exe != me.exe && p.exe != own_exe() && p.exe.contains('\\') && !p.exe.starts_with(&windows);
     }
     false
 }
@@ -992,7 +1029,69 @@ struct ProcWindow {
     /// Not owned by a visible window, not a tool window, titled: what a user calls "the app's
     /// window" (a hidden owner is the classic trick to keep a window off the taskbar).
     main_like: bool,
+    /// Floats over the desktop: `passive`, or off the taskbar and always on top (desktop lyrics, a floating ball).
+    overlay: bool,
+    /// No place for a question: click-through, or off the taskbar and never focused.
+    passive: bool,
+    /// A dialog by its behavior, whatever its style: its app's window on screen waits for it (a hidden, disabled owner only
+    /// keeps a window off the taskbar), or it is Windows' own dialog kind.
+    modal: bool,
+    /// A window without a taskbar button that has the focus: it may ask something too.
+    focused_tool: bool,
+    /// Could be a dialog, titled or not: it takes clicks and focus and is large enough to hold a question.
+    dialog: bool,
     area: i64,
+}
+
+/// What an app had when Quit began.
+struct Before {
+    /// Its windows on screen.
+    shown: HashSet<isize>,
+    /// Its floating windows are extras: it sits next to the clock, or has another window, on screen or not.
+    main: bool,
+}
+
+impl Before {
+    fn of(windows: &[ProcWindow], in_tray: bool) -> Self {
+        // Helper windows (input methods add titled ones of no size) are none.
+        const MAIN_AREA: i64 = 10_000;
+        Self {
+            shown: windows.iter().filter(|w| w.visible).map(|w| w.hwnd.0 as isize).collect(),
+            main: in_tray || windows.iter().any(|w| w.main_like && !w.overlay && (w.iconic || w.area >= MAIN_AREA)),
+        }
+    }
+}
+
+/// The windows that keep Quit from ending an app: one of these may be asking the user something.
+///
+/// A window that came since Quit began counts even without a title. One that was there counts when it is a main window or
+/// a dialog that was already waiting for an answer, but not as a floating extra: desktop lyrics stay on screen when a
+/// music player only hides on WM_CLOSE, and Quit took them for a question and gave up (NetEase Cloud Music). With no
+/// other window and no tray icon, the floating one is the app itself.
+fn holding(windows: &[ProcWindow], before: &Before) -> usize {
+    let asks = |w: &ProcWindow| {
+        if before.shown.contains(&(w.hwnd.0 as isize)) {
+            !w.passive && (w.modal || w.main_like && !(w.overlay && before.main))
+        } else {
+            w.main_like || w.dialog || w.modal || w.focused_tool
+        }
+    };
+    windows.iter().filter(|w| w.visible && asks(w)).count()
+}
+
+/// The class of Windows' own dialogs.
+const DIALOG_CLASS: &str = "#32770";
+
+/// `ProcWindow::passive` from a window's styles.
+fn is_passive(ex: u32, class: &str) -> bool {
+    let has = |s: WINDOW_EX_STYLE| ex & s.0 != 0;
+    class != DIALOG_CLASS && (has(WS_EX_LAYERED) && has(WS_EX_TRANSPARENT) || !has(WS_EX_APPWINDOW) && has(WS_EX_NOACTIVATE))
+}
+
+/// `ProcWindow::overlay` from a window's styles. `owned`: it has an owner, even a hidden one.
+fn is_overlay(ex: u32, owned: bool, class: &str) -> bool {
+    let has = |s: WINDOW_EX_STYLE| ex & s.0 != 0;
+    is_passive(ex, class) || class != DIALOG_CLASS && !has(WS_EX_APPWINDOW) && owned && has(WS_EX_LAYERED) && has(WS_EX_TOPMOST)
 }
 
 /// Top-level windows (visible or not) of these processes. Never includes shell windows: the pids
@@ -1008,9 +1107,16 @@ fn windows_of(pids: &HashSet<u32>) -> Vec<ProcWindow> {
         if ctx.pids.contains(&pid) {
             unsafe {
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid() && IsWindowVisible(o).as_bool());
+                let owner = GetWindow(hwnd, GW_OWNER).ok().filter(|o| !o.is_invalid());
+                let owned = owner.is_some_and(|o| IsWindowVisible(o).as_bool());
+                let mut class = [0u16; 64];
+                let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+                let class = String::from_utf16_lossy(&class[..len]);
                 let mut r = RECT::default();
                 let _ = GetWindowRect(hwnd, &mut r);
+                let no_dialog = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0;
+                // Takes clicks and is large enough to hold a question.
+                let usable = IsWindowEnabled(hwnd).as_bool() && r.right - r.left >= 120 && r.bottom - r.top >= 60;
                 ctx.out.push(ProcWindow {
                     hwnd,
                     pid,
@@ -1018,6 +1124,11 @@ fn windows_of(pids: &HashSet<u32>) -> Vec<ProcWindow> {
                     visible: IsWindowVisible(hwnd).as_bool() && !apps_enum::cloaked_by_app(hwnd),
                     iconic: IsIconic(hwnd).as_bool(),
                     main_like: !owned && ex & WS_EX_TOOLWINDOW.0 == 0 && GetWindowTextLengthW(hwnd) > 0,
+                    overlay: is_overlay(ex, owner.is_some(), &class),
+                    passive: is_passive(ex, &class),
+                    modal: usable && (class == DIALOG_CLASS || owner.is_some_and(|o| owned && !IsWindowEnabled(o).as_bool())),
+                    focused_tool: usable && ex & WS_EX_TOOLWINDOW.0 != 0 && GetForegroundWindow() == hwnd,
+                    dialog: usable && ex & no_dialog == 0,
                     area: i64::from(r.right - r.left) * i64::from(r.bottom - r.top),
                 });
             }
@@ -1211,7 +1322,7 @@ struct Target {
 /// `id`: the icon the user picked; an app with several icons gets the click on that one, not on whichever changed last.
 fn open_target(t: &Target, id: &str) -> Result<Outcome, String> {
     if t.pids.is_empty() {
-        return Err("this app is no longer running".into());
+        return Err(NOT_RUNNING.into());
     }
     let windows = windows_of(&t.pids);
     if let Some(w) = main_window(&windows, true) {
@@ -1316,9 +1427,43 @@ fn is_alive(pid: u32) -> bool {
                 let _ = CloseHandle(h);
                 alive
             }
+            // One that may not be opened (run as administrator) can still run: Quit said « closed » and left it.
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                Ok(h) => {
+                    let alive = !has_exited(h);
+                    let _ = CloseHandle(h);
+                    alive
+                }
+                Err(_) => image_names(&HashSet::from([pid])).len() == 1,
+            },
             Err(_) => false,
         }
     }
+}
+
+/// Has the process behind this handle (it may be asked for its exit code) ended?
+fn has_exited(h: HANDLE) -> bool {
+    let mut code = 0;
+    unsafe { GetExitCodeProcess(h, &mut code) }.is_ok() && code != STILL_ACTIVE.0 as u32
+}
+
+/// The file name of the program of each of these processes that still runs, without opening any of them.
+fn image_names(pids: &HashSet<u32>) -> std::collections::HashMap<u32, String> {
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut ok = Process32FirstW(snap, &mut entry).is_ok();
+            while ok {
+                if pids.contains(&entry.th32ProcessID) {
+                    out.insert(entry.th32ProcessID, from_wide(&entry.szExeFile));
+                }
+                ok = Process32NextW(snap, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    out
 }
 
 /// Processor time used so far by these processes.
@@ -1360,20 +1505,201 @@ fn answering(windows: &[ProcWindow]) -> bool {
         .all(|w| unsafe { SendMessageTimeoutW(w.hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, None) }.0 != 0)
 }
 
-fn quit_target(t: &Target) -> Result<Outcome, String> {
-    let own = std::process::id();
-    // The copy of the program whose icon was used; the whole program when that is not known.
+/// The processes an icon stands for: the copy of the program whose icon was used; the whole program when that is not
+/// known.
+fn target_pids(t: &Target) -> HashSet<u32> {
     let family = t.owner.map(|owner| quit_family(owner, &process_list())).filter(|f| !f.is_empty());
-    let pids: HashSet<u32> = family.unwrap_or_else(|| t.pids.clone()).into_iter().filter(|p| *p != own).collect();
-    if pids.is_empty() {
-        return Err("this app is no longer running".into());
+    family.unwrap_or_else(|| t.pids.clone())
+}
+
+/// Does this app (its program as the dock knows it) sit next to the clock, where it can be quit without any window?
+pub fn quits_from_tray(exe: &str) -> bool {
+    tray_host::shown_exes().iter().any(|shown| is_icon_of(exe, shown))
+}
+
+/// Is the tray icon of program `shown` one of the app at `exe`? An app that updates itself runs from a new folder each
+/// time (Discord). Never Windows' own icons: theirs is the process of the desktop itself. Nor Airybar's, which has its
+/// own way out.
+fn is_icon_of(exe: &str, shown: &str) -> bool {
+    let app = |e: &str| !e.is_empty() && !is_shell_owned(e) && e != own_exe();
+    app(&exe.to_ascii_lowercase()) && app(&shown.to_ascii_lowercase()) && apps_enum::exe_matches(exe, shown)
+}
+
+/// The processes of an app on the dock: `pids` (those of its windows) with what they started, and the copy of it behind
+/// its tray icon. `exe`: its program, all there is to go by when it only sits in the tray.
+fn dock_pids(pids: &[u32], windows: bool, exe: Option<&str>) -> HashSet<u32> {
+    let procs = process_list();
+    let own: HashSet<u32> = pids.iter().flat_map(|&pid| descendants(pid, &procs)).collect();
+    let Some(exe) = exe else { return own };
+    let icons = tray_host::live_icons().into_iter().filter(|i| !i.hidden && i.pid != 0 && is_icon_of(exe, &i.exe));
+    let copies: Vec<_> = icons.map(|i| (quit_family(i.pid, &procs), started_by_app(i.pid, &procs))).collect();
+    with_tray_copies(own, windows, &copies)
+}
+
+/// `own` with the tray copies of the app that go with it. `copies`: the processes behind each of its icons, and whether
+/// another app started them. With windows, the copies those belong to; without, the ones the user started, or every one
+/// when there is no such copy (the dock shows the app as running: Quit must find it).
+fn with_tray_copies(mut own: HashSet<u32>, windows: bool, copies: &[(HashSet<u32>, bool)]) -> HashSet<u32> {
+    // One without processes ended just now.
+    let users = copies.iter().any(|(family, by_app)| !by_app && !family.is_empty());
+    let base = own.clone();
+    for (family, by_app) in copies {
+        let goes = if windows { !family.is_disjoint(&base) } else { !by_app || !users };
+        if goes {
+            own.extend(family);
+        }
     }
+    own
+}
+
+/// Asks windows whose process also serves other apps to close: all that may be done to them.
+fn close_shared(windows: impl Iterator<Item = i64>) -> Result<Outcome, String> {
+    windows.map(apps_enum::post_close).fold(Ok(()), |all, one| all.and(one)).map(|()| Outcome::Closed)
+}
+
+/// Quit from the dock: the whole app ends, where « Close window » lets it go on in the tray, as the taskbar's does.
+pub fn quit_app(hwnds: &[i64], exe: Option<&str>) -> Result<Outcome, String> {
+    let (own, shared) = apps_enum::owners(hwnds);
+    let asked = close_shared(shared.iter().map(|w| w.0));
+    if own.is_empty() && !shared.is_empty() {
+        return asked;
+    }
+    let pids = dock_pids(&own, !hwnds.is_empty(), exe);
+    let in_tray = tray_host::live_icons().iter().any(|i| !i.hidden && pids.contains(&i.pid));
+    let out = quit_pids(pids, in_tray);
+    *RUNNING.lock() = None;
+    out
+}
+
+/// End task from the dock, as Task Manager does it.
+pub fn end_app(hwnds: &[i64], exe: Option<&str>) -> Result<Outcome, String> {
+    let (mut own, shared) = apps_enum::owners(hwnds);
+    own.extend(shared.iter().filter_map(|w| w.1));
+    let asked = close_shared(shared.iter().filter(|w| w.1.is_none()).map(|w| w.0));
+    if own.is_empty() && !shared.is_empty() {
+        return asked;
+    }
+    let out = end_pids(dock_pids(&own, !hwnds.is_empty(), exe));
+    *RUNNING.lock() = None;
+    out
+}
+
+/// Ends these processes, every one of them whatever happens to the others. Those Windows protects from Airybar (they run
+/// as administrator) are ended by Windows' own tool, which asks the user for permission.
+fn end_pids(mut pids: HashSet<u32>) -> Result<Outcome, String> {
+    pids.remove(&std::process::id());
+    pids.retain(|p| is_alive(*p));
+    if pids.is_empty() {
+        return Err(NOT_RUNNING.into());
+    }
+    let names = image_names(&pids);
+    let refused = terminate(&pids, 1);
+    // Held open while the user decides, so Windows cannot give the number to another program meanwhile.
+    let (mut held, mut loose) = (Vec::new(), Vec::new());
+    for pid in refused {
+        match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            Ok(h) => held.push((pid, h)),
+            Err(_) => loose.push(pid),
+        }
+    }
+    let out = end_elevated(&held, &loose, &names);
+    for (_, h) in held {
+        let _ = unsafe { CloseHandle(h) };
+    }
+    out
+}
+
+/// `end_pids` for the processes Windows refused to end: `held` open, or `loose` when not even that is allowed. `names`:
+/// their programs, as read before anything was ended.
+fn end_elevated(held: &[(u32, HANDLE)], loose: &[u32], names: &std::collections::HashMap<u32, String>) -> Result<Outcome, String> {
+    let running = || -> (Vec<u32>, Vec<u32>) {
+        (held.iter().filter(|(_, h)| !has_exited(*h)).map(|(p, _)| *p).collect(), loose.iter().copied().filter(|p| is_alive(*p)).collect())
+    };
+    let (mut targets, loose) = running();
+    // Some went on their own meanwhile, with the ones that were ended.
+    if targets.is_empty() && loose.is_empty() {
+        return Ok(Outcome::Terminated);
+    }
+    // The number of a loose one may pass to another program meanwhile: only with the name it had is it safe to end.
+    let mut name = None;
+    if !loose.is_empty() {
+        let all: Vec<u32> = targets.iter().chain(&loose).copied().collect();
+        name = all.iter().map(|p| names.get(p).cloned()).collect::<Option<Vec<_>>>().and_then(|n| one_name(&n));
+        if name.is_some() {
+            targets = all;
+        }
+    }
+    if targets.is_empty() {
+        return Err(REFUSED.into());
+    }
+    let asked = apps_enum::run_elevated(taskkill(), kill_args(&targets, name.as_deref()));
+    let start = Instant::now();
+    loop {
+        let (a, b) = running();
+        if a.is_empty() && b.is_empty() {
+            return Ok(Outcome::Terminated);
+        }
+        // Nothing more to come: the tool never ran, or had its time.
+        if asked.is_err() || start.elapsed() >= QUIT_GRACE {
+            return Err(asked.err().filter(|e| e == DECLINED).unwrap_or_else(|| REFUSED.into()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn taskkill() -> String {
+    format!(r"{}\System32\taskkill.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+}
+
+/// The one name all of these share, if they do.
+fn one_name(names: &[String]) -> Option<String> {
+    let first = names.first()?;
+    names.iter().all(|n| n.eq_ignore_ascii_case(first)).then(|| first.clone())
+}
+
+/// What `taskkill` is told: these processes, and only while they run the program of this name.
+fn kill_args(pids: &[u32], name: Option<&str>) -> String {
+    let only = name.map(|n| format!(" /FI \"IMAGENAME eq {n}\"")).unwrap_or_default();
+    pids.iter().fold(format!("/F{only}"), |args, p| format!("{args} /PID {p}"))
+}
+
+/// Ends these processes; the ones still running that Windows refused to end.
+fn terminate(pids: &HashSet<u32>, code: u32) -> Vec<u32> {
+    let ended = |pid: u32| unsafe {
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
+        let ok = TerminateProcess(h, code).is_ok();
+        let _ = CloseHandle(h);
+        ok
+    };
+    // One that went on its own (with its parent) was not refused.
+    pids.iter().copied().filter(|&p| !ended(p) && is_alive(p)).collect()
+}
+
+/// `in_tray`: the app sits next to the clock, so a floating window of it is an extra.
+fn quit_pids(mut pids: HashSet<u32>, in_tray: bool) -> Result<Outcome, String> {
+    pids.remove(&std::process::id());
+    if pids.is_empty() {
+        return Err(NOT_RUNNING.into());
+    }
+    let windows = windows_of(&pids);
+    let before = Before::of(&windows, in_tray);
     let mut posted = 0;
     // Its main windows that were asked: one of them gone means the app is closing (a nameless helper window that
     // Windows destroys on WM_CLOSE by itself says nothing).
     let mut asked = Vec::new();
-    for w in windows_of(&pids) {
-        if unsafe { PostMessageW(Some(w.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() {
+    // The ones Windows kept from being asked.
+    let mut refused = Vec::new();
+    for w in windows {
+        // An app run as administrator takes no WM_CLOSE from Airybar, but may take its window menu's « Close ».
+        let mut sent = unsafe { PostMessageW(Some(w.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok();
+        if !sent && w.visible && w.main_like {
+            let close = apps_enum::post_close(w.hwnd.0 as i64);
+            sent = close.is_ok();
+            if close.is_err_and(|e| e == REFUSED) {
+                refused.push(w.hwnd);
+            }
+        }
+        if sent {
             posted += 1;
             if w.main_like {
                 asked.push((w.hwnd.0 as isize, w.pid));
@@ -1384,50 +1710,40 @@ fn quit_target(t: &Target) -> Result<Outcome, String> {
     let start = Instant::now();
     let mut alive: HashSet<u32> = pids.clone();
     let mut sample = (Instant::now(), cpu_time(&alive));
-    let mut idle = false;
+    // Readings in a row at rest: one that is closing may just wait for the disk between two.
+    let mut rests = 0;
     let step = loop {
         alive.retain(|p| is_alive(*p));
         let mut windows = if alive.is_empty() { Vec::new() } else { windows_of(&alive) };
         if !alive.is_empty() && sample.0.elapsed() >= CPU_SPAN {
             let cpu = cpu_time(&alive);
-            idle = cpu_used(&sample.1, &cpu, &alive).is_some_and(|used| at_rest(used, sample.0.elapsed())) && answering(&windows);
+            let rest = cpu_used(&sample.1, &cpu, &alive).is_some_and(|used| at_rest(used, sample.0.elapsed())) && answering(&windows);
+            rests = if rest { rests + 1 } else { 0 };
             sample = (Instant::now(), cpu);
             // Asking can take a moment: a prompt that came meanwhile counts.
             windows = windows_of(&alive);
         }
-        let visible = windows.iter().filter(|w| w.visible && w.main_like).count();
+        let visible = holding(&windows, &before);
         let left: Vec<isize> = windows.iter().map(|w| w.hwnd.0 as isize).collect();
         let closing = is_closing(&asked, &left, &alive);
+        let idle = rests >= if closing { 4 } else { 1 };
         match quit_step(start.elapsed(), alive.len(), posted, closing, visible, idle) {
             QuitStep::Wait => std::thread::sleep(Duration::from_millis(50)),
             step => break step,
         }
     };
+    // Not a question to the user when the window was never asked.
+    let still_open = || -> Result<Outcome, String> {
+        if refused.iter().any(|w| unsafe { IsWindowVisible(*w) }.as_bool()) { Err(REFUSED.into()) } else { Ok(Outcome::StillOpen) }
+    };
     match step {
         QuitStep::Done => Ok(Outcome::Closed),
-        QuitStep::Wait | QuitStep::LeaveToUser => Ok(Outcome::StillOpen),
+        QuitStep::Wait | QuitStep::LeaveToUser => still_open(),
         // Last look: never end an app under a prompt it just showed.
-        QuitStep::Terminate if windows_of(&alive).iter().any(|w| w.visible && w.main_like) => Ok(Outcome::StillOpen),
+        QuitStep::Terminate if holding(&windows_of(&alive), &before) > 0 => still_open(),
         QuitStep::Terminate => {
-            let mut denied = 0;
-            for pid in &alive {
-                unsafe {
-                    match OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, *pid) {
-                        Ok(h) => {
-                            if TerminateProcess(h, 0).is_err() {
-                                denied += 1;
-                            }
-                            let _ = CloseHandle(h);
-                        }
-                        Err(_) => denied += 1,
-                    }
-                }
-            }
-            if denied > 0 && denied == alive.len() {
-                Err("Windows refused to close this app (it may run as administrator)".into())
-            } else {
-                Ok(Outcome::Terminated)
-            }
+            let refused = terminate(&alive, 0);
+            if refused.is_empty() { Ok(Outcome::Terminated) } else { Err(REFUSED.into()) }
         }
     }
 }
@@ -1443,7 +1759,7 @@ fn target_by_id(id: &str) -> Result<Target, String> {
             exe: live.exe,
         });
     }
-    let e = live_entries().into_iter().find(|e| e.id == id).ok_or_else(|| "this tray app is no longer running".to_string())?;
+    let e = live_entries().into_iter().find(|e| e.id == id).ok_or_else(|| NOT_RUNNING.to_string())?;
     let lower = e.exe.to_ascii_lowercase();
     Ok(Target { pids: pids_of(&lower).into_iter().collect(), candidates: candidates_for(&e.exe, &e.tooltip), owner: None, exe: e.exe })
 }
@@ -1474,7 +1790,12 @@ pub fn act(id: &str, action: Action) -> Result<Outcome, String> {
             }
         }
         Action::Quit => {
-            let out = quit_target(&target);
+            let out = quit_pids(target_pids(&target), true);
+            *RUNNING.lock() = None;
+            out
+        }
+        Action::EndTask => {
+            let out = end_pids(target_pids(&target));
             *RUNNING.lock() = None;
             out
         }
@@ -1680,7 +2001,11 @@ mod tests {
         // A "save changes?" prompt survived WM_CLOSE: never kill the app under the user's eyes, however long it waits.
         assert_eq!(quit_step(ms(600), 1, 2, false, 1, true), QuitStep::Wait);
         assert_eq!(quit_step(QUIT_GRACE, 1, 2, false, 1, true), QuitStep::LeaveToUser);
-        assert_eq!(quit_step(QUIT_GRACE, 3, 2, true, 0, false), QuitStep::Terminate);
+        assert_eq!(quit_step(QUIT_GRACE, 3, 2, true, 0, true), QuitStep::Terminate);
+        assert_eq!(quit_step(QUIT_GRACE, 3, 2, false, 0, false), QuitStep::Terminate);
+        // It closed its windows and still works (a large file being saved): it gets longer, and is never ended meanwhile.
+        assert_eq!(quit_step(QUIT_GRACE, 1, 2, true, 0, false), QuitStep::Wait);
+        assert_eq!(quit_step(QUIT_WORKING, 1, 2, true, 0, false), QuitStep::LeaveToUser);
         assert_eq!(Action::parse("quit"), Some(Action::Quit));
         assert_eq!(Action::parse("open"), Some(Action::Open));
         assert!(Action::parse("right").is_none());
@@ -1772,12 +2097,33 @@ mod tests {
             proc(30, 5, argus),
             proc(31, 999, argus),
             proc(40, 10, argus),
+            // Opened from the dock.
+            proc(50, 4, &own_exe()),
+            proc(51, 50, argus),
         ];
         let by_app = |pid| started_by_app(pid, &procs);
         assert!(!by_app(10) && !by_app(30) && !by_app(31));
         assert!(by_app(21) && by_app(23));
         // Its own helper is part of its copy, not started by another app.
         assert!(!by_app(40));
+        // The user opened it from Airybar: theirs, as from Explorer.
+        assert!(!by_app(51));
+    }
+
+    #[test]
+    fn quit_from_the_dock_finds_the_copies_in_the_tray() {
+        let set = |v: &[u32]| v.iter().copied().collect::<HashSet<u32>>();
+        let (user, helper) = ((set(&[10, 11]), false), (set(&[21]), true));
+        // No window: the user's copy, not the one another app runs.
+        assert_eq!(with_tray_copies(set(&[]), false, &[user.clone(), helper.clone()]), set(&[10, 11]));
+        // Only copies another app started: those, never « no longer running » for an app that is.
+        assert_eq!(with_tray_copies(set(&[]), false, &[helper.clone()]), set(&[21]));
+        // The user's copy ended just now.
+        assert_eq!(with_tray_copies(set(&[]), false, &[(set(&[]), false), helper.clone()]), set(&[21]));
+        // With windows: the copy they belong to, whoever started it.
+        assert_eq!(with_tray_copies(set(&[11]), true, &[user.clone(), helper.clone()]), set(&[10, 11]));
+        assert_eq!(with_tray_copies(set(&[21]), true, &[user.clone(), helper]), set(&[21]));
+        assert_eq!(with_tray_copies(set(&[30]), true, &[user]), set(&[30]));
     }
 
     fn icon(id: &str, pid: u32, png: &str, tip: &str) -> tray_host::LiveIcon {
@@ -1923,13 +2269,294 @@ mod tests {
 
         let before = shell_state();
         assert_eq!(open_target(&target, ""), Ok(Outcome::Focused));
-        let quit = quit_target(&target);
+        let quit = quit_pids(target_pids(&target), false);
         let after = shell_state();
         assert_eq!(quit, Ok(Outcome::Closed));
         assert_eq!((before.0, before.1, before.2), (after.0, after.1, after.2), "the tray / overflow visibility changed");
         assert!(!after.1 && !after.2, "an overflow window is showing");
         assert_eq!(before.3, after.3, "the cursor moved");
         drop(child);
+    }
+
+    fn proc_window(id: isize, main_like: bool, overlay: bool, dialog: bool) -> ProcWindow {
+        ProcWindow { hwnd: HWND(id as *mut _), pid: 1, visible: true, iconic: false, main_like, overlay, dialog, area: 1, passive: false, modal: false, focused_tool: false }
+    }
+
+    #[test]
+    fn only_a_window_that_can_ask_keeps_an_app_open() {
+        let before = Before { shown: HashSet::from([1]), main: true };
+        // Desktop lyrics, there all along: titled, and no question.
+        assert_eq!(holding(&[proc_window(1, true, true, true)], &before), 0);
+        // The main window that stayed (its own « save changes? » may be drawn inside it).
+        assert_eq!(holding(&[proc_window(1, true, false, true)], &before), 1);
+        // A nameless helper window that was there says nothing; one that came since may be the prompt.
+        assert_eq!(holding(&[proc_window(1, false, false, true)], &before), 0);
+        assert_eq!(holding(&[proc_window(2, false, false, true)], &before), 1);
+        assert_eq!(holding(&[proc_window(2, false, false, false)], &before), 0);
+        // Whatever its style, a titled window that came since counts.
+        assert_eq!(holding(&[proc_window(2, true, true, false)], &before), 1);
+        let hidden = ProcWindow { visible: false, ..proc_window(2, true, false, true) };
+        assert_eq!(holding(&[hidden], &before), 0);
+        // A dialog that was already waiting for an answer, title or not.
+        let open_dialog = ProcWindow { modal: true, ..proc_window(1, false, false, true) };
+        assert_eq!(holding(&[open_dialog], &before), 1);
+        // A prompt without a taskbar button: it has the focus, or its app waits for it.
+        assert_eq!(holding(&[ProcWindow { focused_tool: true, ..proc_window(2, false, false, false) }], &before), 1);
+        assert_eq!(holding(&[ProcWindow { modal: true, ..proc_window(2, false, false, false) }], &before), 1);
+        // A small app that is nothing but a floating window: that one is its main window, unless it takes no clicks.
+        let alone = Before { shown: HashSet::from([1]), main: false };
+        assert_eq!(holding(&[proc_window(1, true, true, true)], &alone), 1);
+        assert_eq!(holding(&[ProcWindow { passive: true, ..proc_window(1, true, true, false) }], &alone), 0);
+    }
+
+    #[test]
+    fn a_main_window_is_told_from_helpers() {
+        let main = |w: ProcWindow| Before::of(&[w], false).main;
+        assert!(main(ProcWindow { area: 320 * 160, ..proc_window(1, true, false, true) }));
+        // In the tray or minimized, it is still one.
+        assert!(main(ProcWindow { area: 320 * 160, visible: false, ..proc_window(1, true, false, true) }));
+        assert!(main(ProcWindow { iconic: true, ..proc_window(1, true, false, true) }));
+        // An input method's helper, and desktop lyrics.
+        assert!(!main(ProcWindow { area: 0, visible: false, ..proc_window(1, true, false, false) }));
+        let lyrics = || ProcWindow { area: 320 * 160, ..proc_window(1, true, true, true) };
+        assert!(!main(lyrics()));
+        // Next to the clock, those lyrics are an extra even when the main window was destroyed or never opened.
+        assert!(Before::of(&[lyrics()], true).main);
+        // A player's mini mode.
+        assert!(main(ProcWindow { area: 320 * 80, ..proc_window(1, true, false, true) }));
+    }
+
+    #[test]
+    fn floating_extras_are_told_from_windows() {
+        let ex = |styles: &[WINDOW_EX_STYLE]| styles.iter().fold(0, |all, s| all | s.0);
+        assert!(is_overlay(ex(&[WS_EX_LAYERED, WS_EX_TRANSPARENT]), false, "Lyrics"));
+        assert!(is_overlay(ex(&[WS_EX_LAYERED, WS_EX_TOPMOST]), true, "Lyrics"));
+        assert!(is_overlay(ex(&[WS_EX_NOACTIVATE]), false, "Ball"));
+        // A pinned-on-top main window, a layered (rounded) one, and a dialog are none.
+        assert!(!is_overlay(ex(&[WS_EX_LAYERED, WS_EX_TOPMOST]), false, "Main"));
+        assert!(!is_overlay(ex(&[WS_EX_LAYERED]), true, "Main"));
+        assert!(!is_overlay(ex(&[WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_APPWINDOW]), true, "Main"));
+        assert!(!is_overlay(ex(&[WS_EX_LAYERED, WS_EX_TOPMOST]), true, "#32770"));
+        // One that takes clicks can be an app of its own; one that takes none asks nothing.
+        assert!(!is_passive(ex(&[WS_EX_LAYERED, WS_EX_TOPMOST]), "Lyrics"));
+        assert!(is_passive(ex(&[WS_EX_LAYERED, WS_EX_TRANSPARENT]), "Lyrics") && is_passive(ex(&[WS_EX_NOACTIVATE]), "Ball"));
+    }
+
+    #[test]
+    fn an_app_is_ended_with_what_it_started_but_not_its_launcher() {
+        let p = |pid, parent, exe: &str| Proc { pid, parent, exe: exe.into() };
+        let procs = [p(1, 0, "java.exe"), p(2, 1, "java.exe"), p(3, 2, "java.exe"), p(4, 2, "other.exe"), p(5, 1, "java.exe")];
+        assert_eq!(descendants(2, &procs), HashSet::from([2, 3]));
+        assert_eq!(descendants(9, &procs), HashSet::from([9]));
+    }
+
+    #[test]
+    fn the_desktop_itself_never_quits_from_the_tray() {
+        assert!(!quits_from_tray(r"c:\windows\explorer.exe"));
+        assert!(!quits_from_tray(""));
+        let explorer = r"c:\windows\explorer.exe";
+        assert!(!is_icon_of(explorer, explorer) && !is_icon_of(&own_exe(), &own_exe()) && !is_icon_of("", ""));
+        // The shortcut's Discord, and the version that runs.
+        assert!(is_icon_of(r"C:\U\Discord\Discord.exe", r"c:\u\discord\app-1.0.9\discord.exe"));
+        assert!(is_icon_of(r"C:\U\Discord\app-1.0.8\Discord.exe", r"c:\u\discord\app-1.0.9\discord.exe"));
+        assert!(!is_icon_of(r"C:\U\Discord\Discord.exe", r"c:\u\slack\slack.exe"));
+    }
+
+    /// Not a test: the app the ones below quit, run as a program of its own (a copy of this test binary). `player` hides
+    /// its window on close and leaves its desktop lyrics up; `prompt` hides it and asks something in a nameless window;
+    /// `stays` ignores the request; `saves` closes its window at once and works on for 5 s before it ends by itself;
+    /// `floating` has nothing but its lyrics.
+    #[test]
+    #[ignore]
+    fn fake_app() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows::Win32::Foundation::{LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_STYLE, WNDCLASSW, WS_DISABLED, WS_OVERLAPPEDWINDOW, WS_POPUP,
+        };
+        static PROMPT: AtomicBool = AtomicBool::new(false);
+        static STAYS: AtomicBool = AtomicBool::new(false);
+        static SAVES: AtomicBool = AtomicBool::new(false);
+        unsafe fn window(ex: WINDOW_EX_STYLE, title: PCWSTR, style: WINDOW_STYLE, owner: Option<HWND>) -> HWND {
+            unsafe { CreateWindowExW(ex, w!("AirybarFakeApp"), title, style, 40, 40, 320, 160, owner, None, None, None) }.expect("window")
+        }
+        unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            unsafe {
+                if msg != WM_CLOSE {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                let main = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+                if main && SAVES.load(Ordering::Relaxed) {
+                    let _ = DestroyWindow(hwnd);
+                    std::thread::sleep(Duration::from_secs(5));
+                    std::process::exit(7);
+                }
+                if main && !STAYS.load(Ordering::Relaxed) {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    if PROMPT.load(Ordering::Relaxed) {
+                        let _ = ShowWindow(window(WINDOW_EX_STYLE(0), PCWSTR::null(), WS_POPUP, None), SW_SHOWNOACTIVATE);
+                    }
+                }
+                LRESULT(0)
+            }
+        }
+        let Ok(kind) = std::env::var("AIRYBAR_FAKE_APP") else { return };
+        PROMPT.store(kind == "prompt", Ordering::Relaxed);
+        STAYS.store(kind == "stays", Ordering::Relaxed);
+        SAVES.store(kind == "saves", Ordering::Relaxed);
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("AirybarFakeApp"), ..Default::default() });
+            // Disabled, as many a window that is only there to own another.
+            let owner = window(WINDOW_EX_STYLE(0), PCWSTR::null(), WS_POPUP | WS_DISABLED, None);
+            let lyrics = window(WS_EX_LAYERED | WS_EX_TOPMOST, w!("Desktop lyrics"), WS_POPUP, Some(owner));
+            let _ = ShowWindow(lyrics, SW_SHOWNOACTIVATE);
+            if kind != "floating" {
+                let _ = ShowWindow(window(WINDOW_EX_STYLE(0), w!("Player"), WS_OVERLAPPEDWINDOW, None), SW_SHOWNOACTIVATE);
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// Runs `f` on the process of a running `fake_app`, and ends it whatever happens.
+    fn with_fake_app(kind: &str, f: impl FnOnce(u32)) {
+        struct Reap(std::process::Child, std::path::PathBuf);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                let _ = std::fs::remove_file(&self.1);
+            }
+        }
+        // Under a name of its own: as the test binary, it would be one app with the tests.
+        // And one per call: tests run at the same time, and a running program's file is locked.
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let exe = std::env::temp_dir().join(format!("airybar-fake-{kind}-{}-{call}.exe", std::process::id()));
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let child = std::process::Command::new(&exe)
+            .args(["--ignored", "--exact", "win32::tray_icons::tests::fake_app"])
+            .env("AIRYBAR_FAKE_APP", kind)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the fake app");
+        let app = Reap(child, exe);
+        let pid = app.0.id();
+        let start = Instant::now();
+        let expected = if kind == "floating" { 1 } else { 2 };
+        while windows_of(&HashSet::from([pid])).iter().filter(|w| w.visible && w.main_like).count() < expected {
+            assert!(start.elapsed() < Duration::from_secs(20), "the fake app never showed its windows");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        f(pid);
+    }
+
+    /// NetEase Cloud Music and its like: the window hides, the lyrics stay, and Quit must still end the app.
+    #[test]
+    fn a_player_with_desktop_lyrics_is_quit() {
+        with_fake_app("player", |pid| {
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::Terminated));
+            let start = Instant::now();
+            while is_alive(pid) && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!is_alive(pid));
+        });
+    }
+
+    /// Lyrics alone: an extra of an app next to the clock, else the app itself.
+    #[test]
+    fn a_player_with_nothing_but_lyrics_is_quit_from_the_tray() {
+        with_fake_app("floating", |pid| {
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::StillOpen));
+            assert_eq!(quit_pids(HashSet::from([pid]), true), Ok(Outcome::Terminated));
+        });
+    }
+
+    /// An app that closed its window and is still saving ends by itself, however long past the grace period.
+    #[test]
+    fn an_app_that_is_saving_is_not_cut_off() {
+        with_fake_app("saves", |pid| {
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.unwrap();
+            let start = Instant::now();
+            assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::Closed));
+            assert!(start.elapsed() > QUIT_GRACE);
+            let mut code = 0;
+            unsafe { GetExitCodeProcess(h, &mut code) }.unwrap();
+            let _ = unsafe { CloseHandle(h) };
+            assert_eq!(code, 7, "it was ended, not left to finish");
+        });
+    }
+
+    #[test]
+    fn what_taskkill_is_told() {
+        assert_eq!(kill_args(&[5, 6], None), "/F /PID 5 /PID 6");
+        assert_eq!(kill_args(&[5], Some("My App.exe")), r#"/F /FI "IMAGENAME eq My App.exe" /PID 5"#);
+        let names = |v: &[&str]| one_name(&v.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(names(&["App.exe", "app.exe"]).as_deref(), Some("App.exe"));
+        assert_eq!((names(&["App.exe", "Helper.exe"]), names(&[])), (None, None));
+    }
+
+    /// The tool itself, without the administrator's rights: a number that now runs another program is left alone.
+    #[test]
+    fn taskkill_ends_only_the_named_program() {
+        use std::os::windows::process::CommandExt;
+        with_fake_app("stays", |pid| {
+            // Two more of the same program: one is to be ended too, the other not.
+            let exe = apps_enum::process_image_path(pid).unwrap();
+            let mut more: Vec<_> = (0..2)
+                .map(|_| {
+                    std::process::Command::new(&exe)
+                        .args(["--ignored", "--exact", "win32::tray_icons::tests::fake_app"])
+                        .env("AIRYBAR_FAKE_APP", "stays")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            let (second, other) = (more[0].id(), more[1].id());
+            let run = |name: &str| {
+                let args = kill_args(&[pid, second], Some(name));
+                std::process::Command::new(taskkill()).raw_arg(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+            };
+            run("someone-else.exe");
+            let spared = is_alive(pid) && is_alive(second);
+            run(&image_names(&HashSet::from([pid]))[&pid]);
+            let start = Instant::now();
+            while (is_alive(pid) || is_alive(second)) && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let left = [pid, second, other].map(is_alive);
+            for app in &mut more {
+                let _ = app.kill();
+                let _ = app.wait();
+            }
+            assert!(spared);
+            assert_eq!(left, [false, false, true]);
+        });
+    }
+
+    #[test]
+    fn a_process_that_may_not_be_opened_still_runs() {
+        // Windows' own « System ».
+        assert!(is_alive(4));
+        assert!(!is_alive(u32::MAX - 3));
+    }
+
+    /// An app that asks something, or whose window stays, is never ended by Quit; End task does.
+    #[test]
+    fn an_app_that_may_be_asking_is_left_to_the_user() {
+        for kind in ["prompt", "stays"] {
+            with_fake_app(kind, |pid| {
+                assert_eq!(quit_pids(HashSet::from([pid]), false), Ok(Outcome::StillOpen), "{kind}");
+                assert!(is_alive(pid), "{kind}");
+                assert_eq!(end_pids(HashSet::from([pid])), Ok(Outcome::Terminated), "{kind}");
+            });
+        }
     }
 
     #[test]

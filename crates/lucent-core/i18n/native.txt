@@ -120,6 +120,11 @@ Not connected|未连接
 Connected|已连接
 Wi-Fi|Wi-Fi
 End task|结束任务
+The app is still open|应用还开着
+It may be asking you something. End task closes it anyway.|它可能在等您确认；要强制关掉请选「结束任务」。
+Windows refused: it may run as administrator.|Windows 不允许：它可能以管理员身份运行。
+You did not give permission: the app is still open.|您没有授权，应用还开着。
+This app is no longer running.|这个应用已经没在运行了。
 Run as administrator|以管理员身份运行
 Also hide over maximized windows|在最大化窗口上也隐藏
 Icons grow on hover|悬停时放大图标

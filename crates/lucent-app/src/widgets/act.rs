@@ -378,6 +378,11 @@ pub(crate) fn report(what: &str, r: Result<(), String>) {
     }
 }
 
+/// An app Quit had to leave open is a failure the user hears about: silent, it looked as if Quit did nothing.
+pub(crate) fn left_open(out: tray_icons::Outcome) -> Result<(), String> {
+    if out == tray_icons::Outcome::StillOpen { Err(tray_icons::STILL_OPEN.into()) } else { Ok(()) }
+}
+
 /// Change one setting: re-read first (only this key changes, whatever the Tauri app saved meanwhile), save, and
 /// hand the result to the docks (`settings`).
 fn edit_settings(host: &HostRef, f: impl FnOnce(&mut lucent_core::storage::settings::Settings)) {
@@ -616,7 +621,12 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Tray(id, action) => {
             let poller = poller.clone();
             slow("tray", move || {
-                report("tray icon", tray_icons::act(&id, action).map(drop));
+                let what = match action {
+                    tray_icons::Action::Quit => "quit app",
+                    tray_icons::Action::EndTask => "end task",
+                    _ => "tray icon",
+                };
+                report(what, tray_icons::act(&id, action).and_then(left_open));
                 poller.now(Need::Tray);
             })
         }

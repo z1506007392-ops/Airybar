@@ -563,7 +563,8 @@ fn run(cmd: Command, wake: Sender<()>) {
             Command::Activate(hwnd) => apps_enum::toggle_window(*hwnd),
             Command::Focus(hwnd) => window_previews::focus(*hwnd),
             Command::Close(hwnds) => apps_enum::close_windows(hwnds),
-            Command::Kill(hwnds) => kill_windows(hwnds),
+            Command::QuitApp(hwnds, exe) => lucent_core::win32::tray_icons::quit_app(hwnds, exe.as_deref()).and_then(widgets::act::left_open),
+            Command::Kill(hwnds, exe) => lucent_core::win32::tray_icons::end_app(hwnds, exe.as_deref()).map(drop),
             Command::Reveal(target) => app_search::open_path(target),
             // Quoted, as Explorer's own « Copy as path » gives it.
             Command::CopyPath(target) => clipboard::copy_text(&format!("\"{target}\"")),
@@ -602,8 +603,15 @@ fn run(cmd: Command, wake: Sender<()>) {
             Command::PickAppIcon(_) | Command::ResetAppIcon(_) | Command::SaveNote(..) | Command::SetSpan(..)
             | Command::PreviewAction(..) => Ok(()),
         };
-        if matches!(cmd, Command::RunAsAdmin(_)) {
-            widgets::act::report("run as administrator", result);
+        let shown = match cmd {
+            Command::RunAsAdmin(_) => Some("run as administrator"),
+            Command::Close(_) => Some("close window"),
+            Command::QuitApp(..) => Some("quit app"),
+            Command::Kill(..) => Some("end task"),
+            _ => None,
+        };
+        if let Some(what) = shown {
+            widgets::act::report(what, result);
         } else if let Err(e) = result {
             eprintln!("airybar: {cmd:?} failed: {e}");
         }
@@ -4134,33 +4142,6 @@ fn content_hash(quads: &[lucent_render::Quad], texts: &[lucent_render::TextDraw]
         (t.style.weight, t.style.icons).hash(&mut h2);
     }
     h.finish() ^ h2.finish().rotate_left(1)
-}
-
-/// Ends the processes owning these windows (never Lucent itself or Explorer, which is the shell).
-fn kill_windows(hwnds: &[i64]) -> Result<(), String> {
-    use windows::Win32::Foundation::{CloseHandle, HWND};
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-    let mut pids: Vec<u32> = Vec::new();
-    for &h in hwnds {
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
-        if pid != 0 && pid != std::process::id() && !pids.contains(&pid) {
-            pids.push(pid);
-        }
-    }
-    for pid in pids {
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(|e| e.to_string())?;
-            let mut buf = [0u16; 512];
-            let mut len = buf.len() as u32;
-            let name = if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok() { String::from_utf16_lossy(&buf[..len as usize]).to_lowercase() } else { String::new() };
-            let r = if name.rsplit(['\\', '/']).next() == Some("explorer.exe") { Ok(()) } else { TerminateProcess(h, 1).map_err(|e| e.to_string()) };
-            let _ = CloseHandle(h);
-            r?;
-        }
-    }
-    Ok(())
 }
 
 /// The standalone CI preview shares settings but must leave the installed copy's Run entry alone.
