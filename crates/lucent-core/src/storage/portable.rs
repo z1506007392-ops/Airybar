@@ -145,7 +145,8 @@ fn is_filesystem_path(target: &str) -> bool {
 }
 
 // On another computer (`\\server\share`, `file://server/…`). Such a path from someone else's file is dropped without a
-// look: only asking if it exists would sign in to that server. `\\?\` and `\\.\` can lead there too.
+// look: only asking if it exists would sign in to that server. `\\?\`, `\\.\` and `\??\` can lead there too, so nothing that
+// starts with a `\` is taken (Airybar itself writes none).
 fn is_network_path(path: &str) -> bool {
     let p = path.trim().trim_start_matches('"').trim_start().replace('/', "\\").to_ascii_lowercase();
     // An icon stored whole, in letters that may well hold « // ».
@@ -154,11 +155,26 @@ fn is_network_path(path: &str) -> bool {
     }
     // `res:<name>|<file>`, an icon inside a program: only from a drive (`apps_enum::resource_icon_key` makes no other).
     if let Some(res) = p.strip_prefix("res:") {
-        return !res.split_once('|').is_some_and(|(_, file)| file.get(1..3) == Some(":\\"));
+        return !res.split_once('|').is_some_and(|(_, file)| matches!(file.as_bytes(), [b'a'..=b'z', b':', b'\\', ..]));
     }
-    // A real link has no `\\` of its own.
-    let link = is_link(path) && !path.contains("\\\\");
-    p.starts_with("\\\\") || p.starts_with("file:") || (p.contains("\\\\") && !link && !p.as_bytes().get(1).is_some_and(|c| *c == b':'))
+    // A real link has no `\\` of its own, in any mix of slashes; `//` it may have, further on (`https://a/https://b`).
+    let link = is_link(path) && path.split_once("://").is_some_and(|(_, rest)| !rest.starts_with("//") && ![r"\\", r"\/", r"/\"].iter().any(|s| rest.contains(s)));
+    let drive = matches!(p.as_bytes(), [b'a'..=b'z', b':', ..]);
+    // A place inside Windows' own Network folder, by its name or its two ids.
+    let network = ["networkplacesfolder\\", "{208d2c60-3aea-1069-a2d7-08002b30309d}\\", "{f02c1a0d-be21-4350-88b0-7367fc96ef3c}\\"].iter().any(|n| p.contains(n));
+    p.starts_with('\\') || p.starts_with("file:") || network || (p.contains("\\\\") && !link && !drive)
+}
+
+// An icon is read as soon as it shows, without a click. Next to files, only keys Airybar makes itself and the links whose
+// icon is the program that opens them; Windows would look up anything else (`http:`, `search-ms:`…) wherever it leads.
+fn icon_is_known(icon: &str) -> bool {
+    const KEYS: [&str; 13] = ["data", "res", "lucide", "brand", "media", "metric", "devices", "picker", "stone", "hwnd", "shell", "steam", "ms-settings"];
+    let drive = |p: &str| matches!(p.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..]);
+    if let Some(picture) = icon.strip_prefix("file:") {
+        return drive(picture);
+    }
+    // No `:`: an app id. Nothing before it: `::{…}`, a place in Windows.
+    drive(icon) || icon.split_once(':').is_none_or(|(s, _)| s.is_empty() || KEYS.contains(&s))
 }
 
 // On this PC.
@@ -202,6 +218,11 @@ fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
             && let Some(o) = item.as_object_mut()
         {
             o.insert("exe".into(), Value::Null);
+        }
+        for k in ["iconKey", "icon"] {
+            if text(item, k).is_some_and(|i| !icon_is_known(i)) {
+                item[k] = "lucide:globe".into();
+            }
         }
         true
     });
@@ -385,18 +406,34 @@ mod tests {
             { "path": here, "iconKey": "res://x|//192.0.2.1/s/f.dll", "name": "Resource 2" },
             { "path": here, "iconKey": r"file:res:#1|\\192.0.2.1\s\g.dll", "name": "Resource 3" },
             { "path": r"any://\\192.0.2.1\s\h.exe", "name": "Scheme" },
+            { "path": r"any:///\192.0.2.1/s/h.exe", "name": "Scheme 2" },
+            { "path": r"any://\/192.0.2.1/s/h.exe", "name": "Scheme 3" },
+            // Windows' own Network folder, and a path as the kernel spells it.
+            { "path": here, "iconKey": r"::{208D2C60-3AEA-1069-A2D7-08002B30309D}\\\192.0.2.1\s\j.ico", "name": "Place" },
+            { "path": here, "iconKey": r"shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}\192.0.2.1\s\k.ico", "name": "Place 2" },
+            { "path": here, "iconKey": r"shell:NetworkPlacesFolder\192.0.2.1", "name": "Place 3" },
+            { "path": here, "iconKey": r"file:\??\UNC\192.0.2.1\s\l.ico", "name": "Kernel" },
+            { "path": here, "iconKey": r"res:#1|::\\192.0.2.1\s\m.dll", "name": "Resource 4" },
             // The same pin without its names.
             [here, "List", r"\\192.0.2.1\s\i.ico", null],
             { "path": here, "iconKey": format!("res:#1|{here}"), "name": "Own icon" },
             { "target": "steam://rungameid/570", "iconKey": "data:image/png;base64,AA//BB==", "name": "Game" },
-            { "target": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "iconKey": "lucide:folder", "name": "UWP" }
+            { "target": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "iconKey": "lucide:folder", "name": "UWP" },
+            { "target": "https://example.com/a/https://example.org", "iconKey": "https://example.com", "name": "Web" },
+            { "target": "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "iconKey": "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "name": "This PC" },
+            { "target": here, "iconKey": "search-ms:crumb=location:%5C%5C192.0.2.1", "name": "Search" },
+            { "target": here, "iconKey": "file:http://192.0.2.1/n.ico", "name": "Picture 2" },
+            { "target": here, "iconKey": format!("file:{here}"), "name": "Own picture" }
         ]);
         let mut skipped = Vec::new();
         filter_missing_pin_paths(&mut pins, &mut skipped);
         let kept: Vec<&str> = pins.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
-        assert_eq!(kept, ["Moved", "Own icon", "Game", "UWP"]);
+        assert_eq!(kept, ["Moved", "Own icon", "Game", "UWP", "Web", "This PC", "Search", "Picture 2", "Own picture"]);
+        // Kept, with a picture that asks nobody.
+        let icons: Vec<&str> = pins.as_array().unwrap().iter().skip(4).map(|p| p["iconKey"].as_str().unwrap()).collect();
+        assert_eq!(icons, ["lucide:globe", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "lucide:globe", "lucide:globe", format!("file:{here}").as_str()]);
         assert!(pins[0]["exe"].is_null());
-        assert_eq!(skipped.len(), 10);
+        assert_eq!(skipped.len(), 17);
 
         let mut look = serde_json::json!({ "startButtonImagePath": r"\\192.0.2.1\s\x.png" });
         clear_missing_picture(&mut look, &mut skipped);
