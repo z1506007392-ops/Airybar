@@ -258,13 +258,16 @@ impl Db {
 
     /// Store related values as one change, so a failed write cannot leave only part of a setup applied.
     pub fn kv_set_many(&self, entries: &[(&str, String)]) -> rusqlite::Result<()> {
-        self.write_setup(entries, &[])
+        self.write_setup(entries, &[], &[])
     }
 
-    /// The Start menu notes belong to the same snapshot as the settings and pins.
-    pub(super) fn write_setup(&self, entries: &[(&str, String)], notes: &[(&str, &str)]) -> rusqlite::Result<()> {
+    /// The Start menu notes belong to the same snapshot as the settings and pins; `gone` keys are deleted.
+    pub(super) fn write_setup(&self, entries: &[(&str, String)], notes: &[(&str, &str)], gone: &[&str]) -> rusqlite::Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
+        for key in gone {
+            tx.execute("DELETE FROM kv WHERE key = ?1", params![key])?;
+        }
         for (key, value) in entries {
             Self::write_kv(&tx, key, value)?;
         }
@@ -469,6 +472,27 @@ mod tests {
             assert_eq!(db.get_note("start-folders"), "old folders");
             assert_eq!(db.get_note("start-order"), "old order");
         }
+    }
+
+    #[test]
+    fn a_failed_profile_switch_changes_nothing() {
+        use super::super::profiles::{self, Profiles};
+        let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        db.kv_set("settings", "b").unwrap();
+        let mut ps = Profiles::default();
+        ps.upsert(profiles::snapshot(&db, "B"));
+        db.kv_set("settings", "a").unwrap();
+        db.kv_set("layout:D1", "[1]").unwrap();
+        ps.upsert(profiles::snapshot(&db, "A"));
+        ps.active = Some("A".into());
+        ps.save(&db).unwrap();
+        db.conn.lock().execute_batch(
+            "CREATE TRIGGER reject_note BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'note write failed'); END;",
+        ).unwrap();
+        assert!(profiles::switch(&db, "B").is_err());
+        assert_eq!(Profiles::load(&db).active.as_deref(), Some("A"));
+        assert_eq!(db.kv_get("settings").as_deref(), Some("a"));
+        assert_eq!(db.kv_get("layout:D1").as_deref(), Some("[1]"));
     }
 
     #[test]

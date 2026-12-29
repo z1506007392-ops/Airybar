@@ -127,41 +127,83 @@ pub fn validate_bundle(bundle: &PortableBundle) -> Result<(), String> {
     Ok(())
 }
 
+// `steam://…`, `https://…`: a link some app opens, not a file. A one-letter scheme is a drive (`c://x`).
+fn is_link(target: &str) -> bool {
+    target.split_once("://").is_some_and(|(s, _)| s.len() > 1 && !s.eq_ignore_ascii_case("file") && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+}
+
 // Distinguish concrete Windows filesystem targets from shell/UWP/URI identifiers before checking `exists()`.
 fn is_filesystem_path(target: &str) -> bool {
     let lower = target.to_ascii_lowercase();
-    if lower.starts_with("shell:") || lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ms-") {
+    if lower.starts_with("shell:") || lower.starts_with("ms-") || is_link(target) {
         return false;
     }
     target.contains('\\') || target.contains('/') || matches!(target.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..])
 }
 
-// On this PC. A network path from someone else's file is dropped without a look: only asking if it exists would sign
-// in to that server.
-fn usable(path: &str) -> bool {
-    !path.replace('/', "\\").starts_with("\\\\") && Path::new(path).exists()
+// On another computer (`\\server\share`, `file://server/…`). Such a path from someone else's file is dropped without a
+// look: only asking if it exists would sign in to that server. `\\?\` and `\\.\` can lead there too.
+fn is_network_path(path: &str) -> bool {
+    let p = path.trim().trim_start_matches('"').trim_start().replace('/', "\\").to_ascii_lowercase();
+    // An icon stored whole, in letters that may well hold « // ».
+    if p.starts_with("data:") {
+        return false;
+    }
+    p.starts_with("\\\\") || p.starts_with("file:") || (p.contains("\\\\") && !is_link(path) && !p.as_bytes().get(1).is_some_and(|c| *c == b':'))
 }
 
-// Filters array pin entries (`pinned_apps` / `start_pins`) whose executable or shortcut path does not exist on this PC.
+// On this PC.
+fn usable(path: &str) -> bool {
+    !is_network_path(path) && Path::new(path).exists()
+}
+
+fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    item.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+// Filters array pin entries (`pinned_apps` / `start_pins`) that cannot be opened on this PC. What a click opens is judged
+// (`target` of a dock pin, `path` of a Start pin, `exe` in older files); every path is checked for another computer, since
+// the icon is read from one of them.
 fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
     let Some(arr) = val.as_array_mut() else {
         return;
     };
-    arr.retain(|item| {
-        let candidate = ["exe", "path", "target"]
-            .iter()
-            .find_map(|k| item.get(*k).and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(p) = candidate
+    arr.retain_mut(|item| {
+        // An icon key may be a picture file behind `file:`; a pin's own paths are plain.
+        let paths = ["target", "path", "exe"].iter().filter_map(|k| text(item, k));
+        let icons = ["iconKey", "icon"].iter().filter_map(|k| text(item, k)).map(|p| p.strip_prefix("file:").unwrap_or(p));
+        if let Some(p) = paths.chain(icons).find(|p| is_network_path(p)) {
+            skipped.push(p.to_string());
+            return false;
+        }
+        let opens = ["target", "path", "exe"].iter().find_map(|k| text(item, k));
+        if let Some(p) = opens
             && is_filesystem_path(p)
             && !usable(p)
         {
             skipped.push(p.to_string());
             return false;
         }
+        // It opens, but the program behind it sits elsewhere here: found again when it runs.
+        if text(item, "exe").is_some_and(|p| is_filesystem_path(p) && !usable(p))
+            && let Some(o) = item.as_object_mut()
+        {
+            o.insert("exe".into(), Value::Null);
+        }
         true
     });
+}
+
+// Takes a Start button picture that is a path away, when it leads to another computer or to nothing.
+fn clear_missing_picture(settings: &mut Value, skipped: &mut Vec<String>) {
+    if let Some(obj) = settings.as_object_mut()
+        && let Some(img) = obj.get("startButtonImagePath").and_then(Value::as_str).map(str::to_string)
+        && is_filesystem_path(&img)
+        && !usable(&img)
+    {
+        skipped.push(img);
+        obj.remove("startButtonImagePath");
+    }
 }
 
 /// Validates `bundle`, creates an automatic backup if `backup_dir` is provided, sanitizes missing paths,
@@ -182,13 +224,9 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     let mut skipped_missing_paths = Vec::new();
 
     // Clear missing custom Start button image paths instead of keeping broken paths from another machine.
-    if let Some(obj) = clean.settings.as_object_mut()
-        && let Some(img) = obj.get("startButtonImagePath").and_then(Value::as_str).map(str::to_string)
-        && is_filesystem_path(&img)
-        && !usable(&img)
-    {
-        skipped_missing_paths.push(img);
-        obj.remove("startButtonImagePath");
+    clear_missing_picture(&mut clean.settings, &mut skipped_missing_paths);
+    for look in clean.screen_settings.as_mut().and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()) {
+        clear_missing_picture(look, &mut skipped_missing_paths);
     }
     if let Some(pins) = clean.pinned_apps.as_mut() {
         filter_missing_pin_paths(pins, &mut skipped_missing_paths);
@@ -229,7 +267,7 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     if let Some(order) = clean.start_order.as_deref() {
         notes.push(("start-order", order));
     }
-    db.write_setup(&kv_refs, &notes).map_err(|e| format!("failed to write imported bundle: {e}"))?;
+    db.write_setup(&kv_refs, &notes, &[]).map_err(|e| format!("failed to write imported bundle: {e}"))?;
     let applied_keys = kv_refs.len() + notes.len();
 
     Ok(ImportReport { backup_path, skipped_missing_paths, applied_keys })
@@ -297,6 +335,35 @@ mod tests {
         drop(src_db);
         drop(dst_db);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pins_are_judged_by_what_they_open_and_never_reach_another_computer() {
+        let here = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let mut pins = serde_json::json!([
+            // Opens a file that is gone, though its program is here.
+            { "target": r"C:\NoSuchDir\gone.lnk", "exe": here, "name": "Gone" },
+            // Opens, with a program that sits elsewhere on this PC.
+            { "target": here, "exe": r"C:\NoSuchDir\old.exe", "name": "Moved" },
+            // The path to another computer hides behind a good one, in every spelling.
+            { "target": r"\\192.0.2.1\s\a.lnk", "exe": here, "name": "Target" },
+            { "path": here, "iconKey": "//192.0.2.1/s/a.ico", "name": "Icon" },
+            { "path": here, "iconKey": r"file:\\192.0.2.1\s\b.ico", "name": "Picture" },
+            { "path": here, "exe": "file://192.0.2.1/s/c.exe", "name": "Link" },
+            { "target": here, "exe": r"\\?\UNC\192.0.2.1\s\d.exe", "name": "Long" },
+            { "target": "steam://rungameid/570", "iconKey": "data:image/png;base64,AA//BB==", "name": "Game" },
+            { "target": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "iconKey": "lucide:folder", "name": "UWP" }
+        ]);
+        let mut skipped = Vec::new();
+        filter_missing_pin_paths(&mut pins, &mut skipped);
+        let kept: Vec<&str> = pins.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+        assert_eq!(kept, ["Moved", "Game", "UWP"]);
+        assert!(pins[0]["exe"].is_null());
+        assert_eq!(skipped.len(), 6);
+
+        let mut look = serde_json::json!({ "startButtonImagePath": r"\\192.0.2.1\s\x.png" });
+        clear_missing_picture(&mut look, &mut skipped);
+        assert!(look.get("startButtonImagePath").is_none());
     }
 
     #[test]

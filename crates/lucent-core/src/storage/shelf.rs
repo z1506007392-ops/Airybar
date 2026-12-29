@@ -33,8 +33,15 @@ pub fn list(db: &Db) -> Vec<ShelfItem> {
         .collect()
 }
 
-fn save(db: &Db, all: &[String]) -> Result<Vec<ShelfItem>, String> {
-    db.kv_set(KEY, &serde_json::to_string(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+/// Changes the list, one caller at a time: drops, pastes and removals each run on a thread of their own, and two that
+/// read the same list lost one of the two changes. `change` only edits the list, no file work under the lock.
+fn edit(db: &Db, change: impl FnOnce(Vec<String>) -> Vec<String>) -> Result<Vec<ShelfItem>, String> {
+    static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    {
+        let _one = LOCK.lock();
+        let all = change(paths(db));
+        db.kv_set(KEY, &serde_json::to_string(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
     Ok(list(db))
 }
 
@@ -51,7 +58,7 @@ fn merged(mut all: Vec<String>, added: Vec<String>) -> Vec<String> {
 /// Files dropped on the shelf tile: existing local paths only.
 pub fn add(db: &Db, added: Vec<String>) -> Result<Vec<ShelfItem>, String> {
     let ok: Vec<String> = added.into_iter().filter(|p| app_search::is_local_path(p) && std::path::Path::new(p).exists()).collect();
-    save(db, &merged(paths(db), ok))
+    edit(db, |all| merged(all, ok))
 }
 
 /// Where dropped texts are kept: `Documents\Airybar` (the real Documents folder, OneDrive's too).
@@ -80,7 +87,7 @@ fn title(text: &str) -> String {
     let out = out.trim_end_matches(['.', ' ']);
     // Words Windows keeps for devices (« con », « nul »…) are no file names.
     let device = matches!(out.to_lowercase().as_str(), "con" | "prn" | "aux" | "nul") || (out.len() == 4 && ["com", "lpt"].iter().any(|d| out.to_lowercase().starts_with(d)));
-    if out.is_empty() || device { "Texte".into() } else { out.into() }
+    if out.is_empty() || device { "Text".into() } else { out.into() }
 }
 
 fn add_text(db: &Db, dir: &std::path::Path, text: &str) -> Result<Vec<ShelfItem>, String> {
@@ -124,12 +131,13 @@ fn own_text(path: &str) -> Option<String> {
 
 /// `path` = None clears the shelf.
 pub fn remove(db: &Db, path: Option<&str>) -> Result<Vec<ShelfItem>, String> {
-    let mut all = paths(db);
-    match path {
-        Some(p) => all.retain(|x| !x.eq_ignore_ascii_case(p)),
-        None => all.clear(),
-    }
-    save(db, &all)
+    edit(db, |mut all| {
+        match path {
+            Some(p) => all.retain(|x| !x.eq_ignore_ascii_case(p)),
+            None => all.clear(),
+        }
+        all
+    })
 }
 
 /// Folder -> Explorer; a program or a shortcut the user put there -> started (its open window comes forward); scripts
@@ -150,8 +158,8 @@ pub fn open(db: &Db, path: &str) -> Result<(), String> {
     }
 }
 
-fn on_shelf(all: &[String], path: &str) -> Result<usize, String> {
-    all.iter().position(|x| x.eq_ignore_ascii_case(path)).ok_or_else(|| "this file is no longer on the shelf".into())
+fn on_shelf(all: &[String], path: &str) -> Result<(), String> {
+    all.iter().any(|x| x.eq_ignore_ascii_case(path)).then_some(()).ok_or_else(|| "this file is no longer on the shelf".into())
 }
 
 /// A name Windows accepts, with no way out of the folder. Windows drops trailing dots and spaces itself.
@@ -163,8 +171,7 @@ fn valid_name(name: &str) -> Option<&str> {
 
 /// Renames the real file in its folder; never over another one.
 pub fn rename(db: &Db, path: &str, name: &str) -> Result<Vec<ShelfItem>, String> {
-    let mut all = paths(db);
-    let i = on_shelf(&all, path)?;
+    on_shelf(&paths(db), path)?;
     let name = valid_name(name).ok_or("this name is not allowed")?;
     let from = std::path::Path::new(path);
     let to = from.with_file_name(name);
@@ -174,8 +181,12 @@ pub fn rename(db: &Db, path: &str, name: &str) -> Result<Vec<ShelfItem>, String>
         return Err(format!("« {name} » already exists in this folder"));
     }
     std::fs::rename(from, &to).map_err(|e| e.to_string())?;
-    all[i] = to_s;
-    save(db, &all)
+    edit(db, |mut all| {
+        if let Some(entry) = all.iter_mut().find(|x| x.eq_ignore_ascii_case(path)) {
+            *entry = to_s;
+        }
+        all
+    })
 }
 
 /// Sends the real file to the Recycle Bin (Windows asks first if that drive has none), then off the shelf. Blocking.
@@ -245,13 +256,33 @@ mod tests {
         let second = add_text(&db, &texts, "Liste: pain / lait ?").unwrap()[0].clone();
         assert_eq!(second.name, "Liste pain lait (2).txt");
         assert_eq!(std::fs::read_to_string(&second.path).unwrap(), "Liste: pain / lait ?");
-        assert_eq!((title("con"), title("..."), title(&"a".repeat(90)).len()), ("Texte".into(), "Texte".into(), 40));
+        assert_eq!((title("con"), title("..."), title(&"a".repeat(90)).len()), ("Text".into(), "Text".into(), 40));
         remove(&db, Some(&second.path)).unwrap();
         remove(&db, Some(&texts.join("Liste pain lait.txt").to_string_lossy())).unwrap();
         assert!(recycle(&db, &p("été.TXT")).unwrap().is_empty());
         assert!(!dir.join("été.TXT").exists());
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changes_made_at_the_same_time_are_all_kept() {
+        let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        edit(&db, |_| vec!["C:\\old".into()]).unwrap();
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let db = &db;
+                s.spawn(move || {
+                    for n in 0..10 {
+                        edit(db, |all| merged(all, vec![format!("C:\\{t}-{n}")])).unwrap();
+                    }
+                });
+            }
+            s.spawn(|| remove(&db, Some("c:\\OLD")).unwrap());
+        });
+        let all = paths(&db);
+        assert_eq!(all.len(), 40, "{all:?}");
+        assert!(!all.contains(&"C:\\old".to_string()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Profiles (« Travail », « Jeu », « Cours »…): whole dock setups saved under a name and switched in one click.
-//! A profile is a copy of the stored pieces that make the dock: the settings, the widget layout, the dock pins, the
-//! Start menu pins and its folders / order. Kept in `kv.profiles` as `{ "active": name, "list": [Profile] }`.
+//! A profile is a copy of the stored pieces that make the dock: the settings, the widget layout, what a screen has of its
+//! own, the dock pins, the Start menu pins and its folders / order. Kept in `kv.profiles` as `{ "active": name, "list": [Profile] }`.
 //! Switching saves the current setup into the active profile first, so nothing changed since is lost.
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,9 @@ use super::db::Db;
 
 /// The kv keys a profile copies.
 pub const KV_KEYS: [&str; 4] = ["settings", "layout", "pinned_apps", "start_pins"];
+/// Each screen's own bar look, and its own widgets (`layout:<screen>`): copied together.
+const SCREENS: &str = "screen_settings";
+const SCREEN_LAYOUT: &str = "layout:";
 /// The notes a profile copies (Start menu folders and order).
 pub const NOTE_KEYS: [&str; 2] = ["start-folders", "start-order"];
 
@@ -84,23 +87,39 @@ pub fn snapshot(db: &Db, name: &str) -> Profile {
             data.insert(k.to_string(), v);
         }
     }
+    // Always there, so that a profile without a look or layout per screen clears those of another one.
+    data.insert(SCREENS.to_string(), db.kv_get(SCREENS).unwrap_or_else(|| "{}".into()));
+    data.extend(db.kv_prefix(SCREEN_LAYOUT));
     for k in NOTE_KEYS {
         data.insert(format!("note:{k}"), db.get_note(k));
     }
     Profile { name: name.to_string(), data }
 }
 
-/// Writes `p` back as the current setup (the caller then applies it live).
-pub fn restore(db: &Db, p: &Profile) -> Result<(), String> {
-    for (k, v) in &p.data {
+/// Makes `name` the current setup (the caller then applies it live). What changed since the last switch is kept in the
+/// profile being left. All of it is written in one go: after an error, nothing has changed. False: no such profile.
+pub fn switch(db: &Db, name: &str) -> Result<bool, String> {
+    let mut ps = Profiles::load(db);
+    let Some(target) = ps.list.iter().find(|p| p.name == name).cloned() else { return Ok(false) };
+    if let Some(a) = ps.active.clone() {
+        ps.upsert(snapshot(db, &a));
+    }
+    ps.active = Some(target.name.clone());
+    let mut kv = vec![("profiles", serde_json::to_string(&ps).map_err(|e| e.to_string())?)];
+    let mut notes = Vec::new();
+    // Profiles saved before they had the screens' own setups leave those as they are.
+    let screens = target.data.contains_key(SCREENS);
+    for (k, v) in &target.data {
         match k.strip_prefix("note:") {
-            Some(note) if NOTE_KEYS.contains(&note) => db.save_note(note, v).map_err(|e| e.to_string())?,
-            None if KV_KEYS.contains(&k.as_str()) => db.kv_set(k, v).map_err(|e| e.to_string())?,
+            Some(note) if NOTE_KEYS.contains(&note) => notes.push((note, v.as_str())),
+            None if KV_KEYS.contains(&k.as_str()) || (screens && (k == SCREENS || k.starts_with(SCREEN_LAYOUT))) => kv.push((k.as_str(), v.clone())),
             // Unknown keys (a later version's) are skipped, never written blind.
             _ => {}
         }
     }
-    Ok(())
+    let old: Vec<String> = if screens { db.kv_prefix(SCREEN_LAYOUT).into_iter().map(|(k, _)| k).filter(|k| !target.data.contains_key(k)).collect() } else { Vec::new() };
+    db.write_setup(&kv, &notes, &old.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -129,5 +148,46 @@ mod tests {
         ps.remove("gaming");
         assert_eq!(ps.names(), ["travail", "Profil 1"]);
         assert_eq!(ps.active, None);
+    }
+
+    /// A database with « A » (two screens with their own setup) in use and « B » (none) saved.
+    fn two() -> Db {
+        let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        let mut ps = Profiles::default();
+        for (k, v) in [("settings", "b"), ("layout", "[1]")] {
+            db.kv_set(k, v).unwrap();
+        }
+        db.save_note("start-order", "order b").unwrap();
+        ps.upsert(snapshot(&db, "B"));
+        for (k, v) in [("settings", "a"), ("layout", "[2]"), ("screen_settings", r#"{"D1":{}}"#), ("layout:D1", "[3]")] {
+            db.kv_set(k, v).unwrap();
+        }
+        db.save_note("start-order", "order a").unwrap();
+        ps.upsert(p("A"));
+        ps.active = Some("A".into());
+        ps.save(&db).unwrap();
+        db
+    }
+
+    #[test]
+    fn a_switch_keeps_each_profiles_screens_apart() {
+        let db = two();
+        assert_eq!(switch(&db, "B"), Ok(true));
+        assert_eq!(Profiles::load(&db).active.as_deref(), Some("B"));
+        assert_eq!((db.kv_get("settings").as_deref(), db.kv_get("screen_settings").as_deref(), db.kv_get("layout:D1")), (Some("b"), Some("{}"), None));
+        assert_eq!(db.get_note("start-order"), "order b");
+        assert_eq!(switch(&db, "A"), Ok(true));
+        assert_eq!((db.kv_get("settings").as_deref(), db.kv_get("screen_settings").as_deref(), db.kv_get("layout:D1").as_deref()), (Some("a"), Some(r#"{"D1":{}}"#), Some("[3]")));
+        assert_eq!(switch(&db, "C"), Ok(false));
+    }
+
+    #[test]
+    fn an_older_profile_leaves_the_screens_alone() {
+        let db = two();
+        let mut ps = Profiles::load(&db);
+        ps.list[0].data.remove("screen_settings");
+        ps.save(&db).unwrap();
+        assert_eq!(switch(&db, "B"), Ok(true));
+        assert_eq!((db.kv_get("settings").as_deref(), db.kv_get("layout:D1").as_deref()), (Some("b"), Some("[3]")));
     }
 }
