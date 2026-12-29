@@ -2431,7 +2431,10 @@ mod tests {
             }
         }
         // Under a name of its own: as the test binary, it would be one app with the tests.
-        let exe = std::env::temp_dir().join(format!("airybar-fake-{kind}-{}.exe", std::process::id()));
+        // And one per call: tests run at the same time, and a running program's file is locked.
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let exe = std::env::temp_dir().join(format!("airybar-fake-{kind}-{}-{call}.exe", std::process::id()));
         std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
         let child = std::process::Command::new(&exe)
             .args(["--ignored", "--exact", "win32::tray_icons::tests::fake_app"])
