@@ -512,8 +512,6 @@ export const zh: Dictionary = {
   "settings.glassAllMonitors": "所有屏幕使用液态玻璃",
   "settings.glassAllMonitorsHint": "其他屏幕上的程序坞也会折射各自的实时桌面。会占用更多 CPU 和内存：每个屏幕多一路桌面捕获。",
 
-  "settings.winKeySearch": "Windows 键打开搜索",
-  "settings.winKeySearchHint": "单独按一下会打开 Airybar 搜索，而不是开始菜单。Win+E 等快捷键照常可用。",
   "settings.altTab": "Alt+Tab 打开 Airybar 切换器",
   "settings.altTabHint": "以 Airybar 风格实时预览窗口。关闭后恢复 Windows 菜单。",
   "settings.windowOverlap": "窗口与程序坞",

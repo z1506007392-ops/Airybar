@@ -170,7 +170,8 @@ pub fn set(on: bool) -> Result<(), String> {
     use windows::Win32::System::Threading::GetExitCodeProcess;
     use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
-    let args = HSTRING::from(format!("{SETUP_FLAG} {}", if on { "on" } else { "off" }));
+    // Who asks: on a standard account the prompt takes another person's administrator password (see `install`).
+    let args = HSTRING::from(format!("{SETUP_FLAG} {} \"{}\"", if on { "on" } else { "off" }, this_user()?));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -185,7 +186,11 @@ pub fn set(on: bool) -> Result<(), String> {
         let mut code = 1u32;
         let _ = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
-        if code == 0 { Ok(()) } else { Err(format!("setup ended with code {code}")) }
+        match code {
+            0 => Ok(()),
+            OTHER_USER => Err(NOT_ADMIN.into()),
+            _ => Err(format!("setup ended with code {code}")),
+        }
     }
 }
 
@@ -210,6 +215,22 @@ fn schtasks(args: &[&str]) -> Result<(), String> {
     let exe = PathBuf::from(String::from_utf16_lossy(&buf[..n.min(buf.len())])).join("schtasks.exe");
     let out = std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+/// `run_setup`'s exit code when the prompt was answered with another account.
+const OTHER_USER: u32 = 2;
+/// `set`'s error for it.
+pub const NOT_ADMIN: &str = "this account is not an administrator";
+
+/// `DOMAIN\name` of the account this process runs as.
+fn this_user() -> Result<String, String> {
+    Ok(format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").map_err(|e| e.to_string())?))
+}
+
+/// The task runs with the rights of the one who asked, `asker` (none given: run by hand). Set up by another account it
+/// would belong to that one and never start here.
+fn same_user(asker: Option<&str>, elevated: &str) -> bool {
+    asker.is_none_or(|a| a.to_lowercase() == elevated.to_lowercase())
 }
 
 fn escape(s: &str) -> String {
@@ -239,7 +260,14 @@ fn task_xml(user: &str, exe: &str) -> String {
 /// The elevated copy (`args` = what follows `SETUP_FLAG`). Returns the exit code.
 pub fn run_setup(args: &[String]) -> i32 {
     let out = match args.first().map(String::as_str) {
-        Some("on") => install(),
+        Some("on") => match this_user() {
+            Ok(me) if !same_user(args.get(1).map(String::as_str), &me) => {
+                eprintln!("airybar: administrator key helper: allowed by another account, nothing was set up");
+                return OTHER_USER as i32;
+            }
+            Ok(me) => install(&me),
+            Err(e) => Err(e),
+        },
         Some("off") => remove(),
         _ => Err("on or off".into()),
     };
@@ -252,7 +280,7 @@ pub fn run_setup(args: &[String]) -> i32 {
     }
 }
 
-fn install() -> Result<(), String> {
+fn install(user: &str) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     let base = program_files()?;
     let dir = base.join(TASK);
@@ -264,9 +292,8 @@ fn install() -> Result<(), String> {
     let _ = std::fs::rename(&exe, &old);
     std::fs::copy(std::env::current_exe().map_err(text)?, &exe).map_err(text)?;
     let _ = std::fs::remove_file(&old);
-    let user = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").map_err(|e| e.to_string())?);
     let xml = dir.join("task.xml");
-    let bytes: Vec<u8> = std::iter::once(0xFEFF).chain(task_xml(&user, &exe.to_string_lossy()).encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    let bytes: Vec<u8> = std::iter::once(0xFEFF).chain(task_xml(user, &exe.to_string_lossy()).encode_utf16()).flat_map(u16::to_le_bytes).collect();
     std::fs::write(&xml, bytes).map_err(text)?;
     let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &xml.to_string_lossy()]);
     let _ = std::fs::remove_file(&xml);
@@ -309,6 +336,12 @@ mod tests {
         let x = task_xml("PC\\Tom & <Ann>", r"C:\Program Files\Airybar Keys\airybar-keys.exe");
         assert!(x.contains("<UserId>PC\\Tom &amp; &lt;Ann&gt;</UserId>"));
         assert!(x.contains("<Arguments>--lucent-winkey $(Arg0)</Arguments>") && x.contains("HighestAvailable"));
+    }
+
+    #[test]
+    fn only_the_account_that_asks_can_set_the_helper_up() {
+        assert!(same_user(Some("PC\\Ann"), "pc\\ann") && same_user(None, "PC\\Ann"));
+        assert!(!same_user(Some("PC\\Ann"), "PC\\Admin"));
     }
 
     #[test]

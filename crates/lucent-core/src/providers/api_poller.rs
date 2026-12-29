@@ -2,7 +2,8 @@
 //! have a clean state to render.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use once_cell::sync::Lazy;
@@ -244,33 +245,46 @@ pub async fn retry(app: &HostRef, id: &str) {
 }
 
 /// Sequential on purpose: serial requests keep the app a polite API citizen.
-pub async fn refresh_all(app: &HostRef) {
+/// True when every one of them answered.
+pub async fn refresh_all(app: &HostRef) -> bool {
+    let mut ok = true;
     for id in PROVIDERS {
-        refresh(app, id).await;
+        ok &= refresh(app, id).await.status == "ok";
     }
+    ok
 }
 
-/// The poll loop: every provider now, then each `pollMinutes` (weather every 30 min). Runs forever on the caller's
-/// Tokio runtime (Tauri's async runtime, or the native app's own).
+/// Whether a visible widget reads a provider. Off, nothing is asked of the network.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_wanted(on: bool) {
+    WANTED.store(on, Ordering::Relaxed);
+}
+
+/// Minutes until the next request: `pollMinutes`, or sooner after one that failed.
+fn wait_minutes(poll: u32, ok: bool) -> u64 {
+    let poll = poll.max(1);
+    u64::from(if ok { poll } else { poll.min(RETRY_MINUTES) })
+}
+const RETRY_MINUTES: u32 = 5;
+
+/// The poll loop: every provider now, then each `pollMinutes` while a widget shows them. Hidden for longer than that, they
+/// are asked again within a minute of coming back. Runs forever on the caller's Tokio runtime.
 pub async fn run(app: HostRef) {
-    {
-        let mut minute: u64 = 0;
-        refresh_all(&app).await;
-        loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            minute += 1;
-            let poll = app.settings().providers.poll_minutes.max(1) as u64;
-            if minute % poll == 0 {
-                refresh_all(&app).await;
-            } else if minute % 30 == 0 {
-                refresh(&app, "weather").await;
-            }
+    let mut last: Option<(Instant, bool)> = None;
+    loop {
+        let poll = app.settings().providers.poll_minutes;
+        let due = last.is_none_or(|(at, ok)| at.elapsed() >= Duration::from_secs(60 * wait_minutes(poll, ok)));
+        if due && WANTED.load(Ordering::Relaxed) {
+            let at = Instant::now();
+            last = Some((at, refresh_all(&app).await));
         }
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
 
 #[cfg(test)]
-mod geo_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -280,5 +294,11 @@ mod geo_tests {
         assert_eq!(geo_language("en"), "en");
         assert_eq!(geo_language("uk"), "en");
         assert_eq!(geo_language(""), "en");
+    }
+
+    #[test]
+    fn a_failed_request_is_tried_again_sooner() {
+        assert_eq!((wait_minutes(30, true), wait_minutes(30, false)), (30, 5));
+        assert_eq!((wait_minutes(2, false), wait_minutes(0, true)), (2, 1));
     }
 }

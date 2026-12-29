@@ -1,6 +1,6 @@
-//! « La touche Windows ouvre le menu Lucent » (`winKeyMenu`) / « … la recherche » (`winKeySearch`): a
+//! « La touche Windows ouvre le menu Lucent » (`winKeyMenu`, or its search with `winKeyOpensSearch`): a
 //! `WH_KEYBOARD_LL` hook on its own thread turns every *lone* Windows key press-and-release into a toggle of Lucent's
-//! Start menu (or search) instead of Windows' Start (`winkey:press`; the menu wins when both are on). Press 1 opens
+//! Start menu (or search) instead of Windows' Start (`winkey:press`). Press 1 opens
 //! it, press 2 closes it, press 3 opens it again: the dock flips its own open state, so a menu closed by a click
 //! outside or Esc is never out of step. Windows Start never opens from a lone press.
 //! The Win key press is held back until it is clear what it is for: released alone, Windows never saw it, so Start
@@ -8,7 +8,7 @@
 //! other key first (Win+E, Win+Shift+S…), and the held Win press is injected right there, inside the hook, before
 //! that key goes on, so every shortcut still works. Injected events (ours included) are never looked at.
 //! Start keeps working whenever the hook is absent or steps aside: setting off, no Start button / Search widget on
-//! the dock (the dock decides, `set_win_key_search`), app quit (unhooked at exit, and Windows drops LL hooks with
+//! the dock (the dock decides, `set_enabled`), app quit (unhooked at exit, and Windows drops LL hooks with
 //! the process), or an elevated foreground window (UIPI would drop the
 //! replayed Win press there). Ctrl+Alt+Shift+R and the tray menu stay the escapes if the dock stops answering.
 //!

@@ -1468,6 +1468,7 @@ impl App {
             temp: needs.contains(&Need::TelemetryTemp),
             radios: needs.contains(&Need::TelemetryRadios),
         }));
+        api_poller::set_wanted(needs.contains(&Need::Providers));
         for &n in &needs {
             if self.started.insert(n) {
                 self.start_service(n);
@@ -3172,7 +3173,6 @@ impl App {
         // `save_settings`, which keeps the stored theme / frost / language under a command-line override.
         self.save_settings();
         let mut ps = Profiles::load(self.host.db());
-        let mut switched = false;
         match op {
             ProfileOp::New => {
                 let base = lucent_core::i18n::bi(self.lang, "Profil", "Profile");
@@ -3181,17 +3181,22 @@ impl App {
                 ps.active = Some(name);
             }
             ProfileOp::Switch(name) => {
-                let Some(target) = ps.list.iter().find(|p| p.name == name).cloned() else { return };
-                // What changed since the last switch stays in the profile being left.
-                if let Some(a) = ps.active.clone() {
-                    ps.upsert(profiles::snapshot(self.host.db(), &a));
+                // What changed since the last switch stays in the profile being left. All of it is written, or nothing:
+                // `ps` is not saved over it.
+                match profiles::switch(self.host.db(), &name) {
+                    Ok(true) => {
+                        // An undo would put the other profile's bar into this one.
+                        self.history.clear();
+                        self.reload_setup(event_loop);
+                    }
+                    Ok(false) => return,
+                    Err(e) => {
+                        eprintln!("airybar: profile: {e}");
+                        return;
+                    }
                 }
-                if let Err(e) = profiles::restore(self.host.db(), &target) {
-                    eprintln!("airybar: profile: {e}");
-                    return;
-                }
-                ps.active = Some(name);
-                switched = true;
+                self.runner.send(Act::LoadProfiles);
+                return;
             }
             ProfileOp::Delete(name) => ps.remove(&name),
             ProfileOp::Rename(old, new) => {
@@ -3201,24 +3206,36 @@ impl App {
         if let Err(e) = ps.save(self.host.db()) {
             eprintln!("airybar: profiles: {e}");
         }
-        if switched {
-            let db = self.host.db();
-            let new = Settings::load(db);
-            let items = widgets::layout(db.kv_get("layout").as_deref(), &[]);
-            let start: Option<Vec<serde_json::Value>> = stored_start_pins(db);
-            apps_enum::load_pins(db);
-            self.apply_settings(event_loop, new, false);
-            self.edit_bar = 0;
-            self.apply_layout(&items);
-            self.set_start_list(start);
-            for k in profiles::NOTE_KEYS {
-                self.runner.send(Act::LoadNote(k.into()));
-            }
-            for bar in &mut self.bars {
-                bar.force();
-            }
-        }
         self.runner.send(Act::LoadProfiles);
+    }
+
+    /// What is stored was replaced (a profile, an imported file): every setting, the screens' own looks and layouts, the
+    /// pins and the Start notes, live without a restart.
+    fn reload_setup(&mut self, event_loop: &ActiveEventLoop) {
+        let db = self.host.db();
+        self.screen_settings = db.kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let new = Settings::load(db);
+        let shared = widgets::layout(db.kv_get("layout").as_deref(), &new.disabled_modules);
+        let start: Option<Vec<serde_json::Value>> = stored_start_pins(db);
+        apps_enum::load_pins(db);
+        self.edit_bar = 0;
+        self.layout = shared;
+        self.apply_settings(event_loop, new, false);
+        let layouts: Vec<Vec<widgets::Item>> = self.bars.iter().map(|b| self.layout_of(&b.monitor)).collect();
+        for (bar, l) in self.bars.iter_mut().zip(layouts) {
+            bar.dock.reload_layout(l);
+            bar.sync_capture();
+            bar.force();
+        }
+        let stored = self.edit_stored_layout();
+        if let Some(p) = &mut self.picker {
+            p.set_items(stored);
+        }
+        self.set_start_list(start);
+        self.sync_demand();
+        for k in lucent_core::storage::profiles::NOTE_KEYS {
+            self.runner.send(Act::LoadNote(k.into()));
+        }
     }
 
     /// Save a layout from the picker and show it on every dock at once (no restart).
@@ -3556,6 +3573,8 @@ impl ApplicationHandler<UserEvent> for App {
                 Ok(t) => self.toast(event_loop, t),
                 Err(e) => eprintln!("airybar: toast: {e}"),
             },
+            // Its window was gone or did not come back in front: the user pastes it.
+            UserEvent::Data(topic, _) if topic == "clipboard:copied" => self.toast(event_loop, toast::Toast::new("clip-copied", "success", i18n::ui(self.lang, "clipboard.copiedOnly"), None)),
             UserEvent::Data(topic, v) if topic == "admin:keys" => {
                 let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
                 match failed {
@@ -3574,7 +3593,8 @@ impl ApplicationHandler<UserEvent> for App {
                                 p.panel.redraw();
                             }
                         }
-                        self.toast(event_loop, toast::Toast::new("admin-keys", "warning", i18n::ui(self.lang, "settings.adminKeysFailed"), None));
+                        let why = if e == admin_keys::NOT_ADMIN { "settings.adminKeysOther" } else { "settings.adminKeysFailed" };
+                        self.toast(event_loop, toast::Toast::new("admin-keys", "warning", i18n::ui(self.lang, why), None));
                     }
                     _ => {}
                 }
@@ -3610,28 +3630,8 @@ impl ApplicationHandler<UserEvent> for App {
                 let backup_dir = lucent_core::storage::db::data_dir();
                 match lucent_core::storage::portable::import_from_file(self.host.db(), &path, Some(&backup_dir)) {
                     Ok(report) => {
-                        // Reload every setting, per-screen layout, pin list, and Start note live without restart.
-                        let db = self.host.db();
-                        widgets::dock_detached(db);
-                        self.screen_settings = db.kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-                        let new_settings = Settings::load(db);
-                        let shared_layout = widgets::layout(db.kv_get("layout").as_deref(), &new_settings.disabled_modules);
-                        let start: Option<Vec<serde_json::Value>> = stored_start_pins(db);
-                        apps_enum::load_pins(db);
-                        self.edit_bar = 0;
-                        self.layout = shared_layout;
-                        self.apply_settings(event_loop, new_settings, false);
-                        let layouts: Vec<Vec<widgets::Item>> = self.bars.iter().map(|b| self.layout_of(&b.monitor)).collect();
-                        for (bar, l) in self.bars.iter_mut().zip(layouts) {
-                            bar.dock.reload_layout(l);
-                            bar.sync_capture();
-                            bar.force();
-                        }
-                        self.set_start_list(start);
-                        self.sync_demand();
-                        for k in lucent_core::storage::profiles::NOTE_KEYS {
-                            self.runner.send(Act::LoadNote(k.into()));
-                        }
+                        widgets::dock_detached(self.host.db());
+                        self.reload_setup(event_loop);
                         let title = lucent_core::i18n::bi(self.lang, "Disposition importée", "Layout imported");
                         let sub = if report.skipped_missing_paths.is_empty() {
                             Some(path.display().to_string())

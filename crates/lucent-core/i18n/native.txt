@@ -95,6 +95,9 @@ Select a window by moving the mouse over it|鼠标悬停时选中窗口
 Work over administrator apps|在管理员应用上方也可用
 Alt+Tab and the Windows key keep opening Airybar while an app run as administrator is in front. Windows asks for permission once: a small helper is added to Program Files.|当以管理员身份运行的应用在前面时，Alt+Tab 和 Windows 键仍会打开 Airybar。Windows 只询问一次权限：会在 Program Files 中添加一个小助手。
 Permission was not given: nothing was changed|未获得权限：未作任何更改
+This Windows account is not an administrator: nothing was changed|当前 Windows 账户不是管理员：未作任何更改
+New York|北京
+Copied: press Ctrl+V where you want it|已复制：请在需要的位置按 Ctrl+V 粘贴
 The key helper is out of date|按键助手版本过旧
 Update|更新
 Doesn't share its battery level|不提供电量信息

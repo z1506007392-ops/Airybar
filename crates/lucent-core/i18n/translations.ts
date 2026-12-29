@@ -541,8 +541,6 @@ const en = {
   "settings.glassAllMonitors": "Liquid glass on every screen",
   "settings.glassAllMonitorsHint": "The docks on your other screens refract their own live desktop. Uses more CPU and RAM: one more desktop capture per screen.",
 
-  "settings.winKeySearch": "Windows key opens Search",
-  "settings.winKeySearchHint": "A single press opens Airybar search instead of Start. Shortcuts like Win+E still work.",
   "settings.altTab": "Alt+Tab opens the Airybar switcher",
   "settings.altTabHint": "Live previews of your windows in Airybar's look. Turned off, the Windows menu comes back.",
   "settings.windowOverlap": "Windows and the dock",

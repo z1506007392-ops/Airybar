@@ -78,14 +78,14 @@ pub fn export_bundle(db: &Db) -> Result<PortableBundle, String> {
         exported_at: chrono::Utc::now().to_rfc3339(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         settings,
-        screen_settings: parse_kv_json(db, "screen_settings")?,
+        screen_settings: Some(parse_kv_json(db, "screen_settings")?.unwrap_or_else(|| Value::Object(Default::default()))),
         layout: parse_kv_json(db, "layout")?,
         screen_layouts,
         pinned_apps: parse_kv_json(db, "pinned_apps")?,
         start_pins: parse_kv_json(db, "start_pins")?,
         start_folders: (!start_folders.is_empty()).then_some(start_folders),
         start_order: (!start_order.is_empty()).then_some(start_order),
-        // Explicit empty states clear an older setup. Omitted fields in partial
+        // Explicit empty states (here and for the screens) clear an older setup. Omitted fields in partial
         // bundles from older versions still leave their destination unchanged.
         pinned_widgets: Some(parse_kv_json(db, "pinned_widgets")?.unwrap_or_else(|| Value::Array(Vec::new()))),
     })
@@ -124,44 +124,130 @@ pub fn validate_bundle(bundle: &PortableBundle) -> Result<(), String> {
             return Err(format!("bundle '{name}' must be a JSON array"));
         }
     }
+    if let Some(folders) = &bundle.start_folders {
+        clean_folders(folders, &mut Vec::new())?;
+    }
     Ok(())
+}
+
+// `steam://…`, `https://…`: a link some app opens, not a file. A one-letter scheme is a drive (`c://x`).
+fn is_link(target: &str) -> bool {
+    target.split_once("://").is_some_and(|(s, _)| s.len() > 1 && !s.eq_ignore_ascii_case("file") && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
 }
 
 // Distinguish concrete Windows filesystem targets from shell/UWP/URI identifiers before checking `exists()`.
 fn is_filesystem_path(target: &str) -> bool {
     let lower = target.to_ascii_lowercase();
-    if lower.starts_with("shell:") || lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ms-") {
+    if lower.starts_with("shell:") || lower.starts_with("ms-") || is_link(target) {
         return false;
     }
     target.contains('\\') || target.contains('/') || matches!(target.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..])
 }
 
-// On this PC. A network path from someone else's file is dropped without a look: only asking if it exists would sign
-// in to that server.
-fn usable(path: &str) -> bool {
-    !path.replace('/', "\\").starts_with("\\\\") && Path::new(path).exists()
+// On another computer (`\\server\share`, `file://server/…`). Such a path from someone else's file is dropped without a
+// look: only asking if it exists would sign in to that server. `\\?\`, `\\.\` and `\??\` can lead there too, so nothing that
+// starts with a `\` is taken (Airybar itself writes none).
+fn is_network_path(path: &str) -> bool {
+    let p = path.trim().trim_start_matches('"').trim_start().replace('/', "\\").to_ascii_lowercase();
+    // An icon stored whole, in letters that may well hold « // ».
+    if p.starts_with("data:") {
+        return false;
+    }
+    // `res:<name>|<file>`, an icon inside a program: only from a drive (`apps_enum::resource_icon_key` makes no other).
+    if let Some(res) = p.strip_prefix("res:") {
+        return !res.split_once('|').is_some_and(|(_, file)| matches!(file.as_bytes(), [b'a'..=b'z', b':', b'\\', ..]));
+    }
+    // A real link has no `\\` of its own, in any mix of slashes; `//` it may have, further on (`https://a/https://b`).
+    let link = is_link(path) && path.split_once("://").is_some_and(|(_, rest)| !rest.starts_with("//") && ![r"\\", r"\/", r"/\"].iter().any(|s| rest.contains(s)));
+    let drive = matches!(p.as_bytes(), [b'a'..=b'z', b':', ..]);
+    // A place inside Windows' own Network folder, by its name or its two ids.
+    let network = ["networkplacesfolder\\", "{208d2c60-3aea-1069-a2d7-08002b30309d}\\", "{f02c1a0d-be21-4350-88b0-7367fc96ef3c}\\"].iter().any(|n| p.contains(n));
+    p.starts_with('\\') || p.starts_with("file:") || network || (p.contains("\\\\") && !link && !drive)
 }
 
-// Filters array pin entries (`pinned_apps` / `start_pins`) whose executable or shortcut path does not exist on this PC.
+// An icon is read as soon as it shows, without a click. Next to files, only keys Airybar makes itself and the links whose
+// icon is the program that opens them; Windows would look up anything else (`http:`, `search-ms:`…) wherever it leads.
+fn icon_is_known(icon: &str) -> bool {
+    const KEYS: [&str; 13] = ["data", "res", "lucide", "brand", "media", "metric", "devices", "picker", "stone", "hwnd", "shell", "steam", "ms-settings"];
+    let drive = |p: &str| matches!(p.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..]);
+    if let Some(picture) = icon.strip_prefix("file:") {
+        return drive(picture);
+    }
+    // No `:`: an app id. Nothing before it: `::{…}`, a place in Windows.
+    drive(icon) || icon.split_once(':').is_none_or(|(s, _)| s.is_empty() || KEYS.contains(&s))
+}
+
+// On this PC.
+fn usable(path: &str) -> bool {
+    !is_network_path(path) && Path::new(path).exists()
+}
+
+fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    item.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+// Filters array pin entries (`pinned_apps` / `start_pins`, the apps of a Start folder) that cannot be opened on this PC. What a click opens is judged
+// (`target` of a dock pin, `path` of a Start pin, `exe` in older files); every path is checked for another computer, since
+// the icon is read from one of them.
 fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
     let Some(arr) = val.as_array_mut() else {
         return;
     };
-    arr.retain(|item| {
-        let candidate = ["exe", "path", "target"]
-            .iter()
-            .find_map(|k| item.get(*k).and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(p) = candidate
+    arr.retain_mut(|item| {
+        // A pin written as a plain list would be read all the same, with paths nobody looked at.
+        if !item.is_object() {
+            return false;
+        }
+        // An icon key may be a picture file behind `file:`; a pin's own paths are plain.
+        let paths = ["target", "path", "exe"].iter().filter_map(|k| text(item, k));
+        let icons = ["iconKey", "icon"].iter().filter_map(|k| text(item, k)).map(|p| p.strip_prefix("file:").unwrap_or(p));
+        if let Some(p) = paths.chain(icons).find(|p| is_network_path(p)) {
+            skipped.push(p.to_string());
+            return false;
+        }
+        let opens = ["target", "path", "exe"].iter().find_map(|k| text(item, k));
+        if let Some(p) = opens
             && is_filesystem_path(p)
             && !usable(p)
         {
             skipped.push(p.to_string());
             return false;
         }
+        // It opens, but the program behind it sits elsewhere here: found again when it runs.
+        if text(item, "exe").is_some_and(|p| is_filesystem_path(p) && !usable(p))
+            && let Some(o) = item.as_object_mut()
+        {
+            o.insert("exe".into(), Value::Null);
+        }
+        for k in ["iconKey", "icon"] {
+            if text(item, k).is_some_and(|i| !icon_is_known(i)) {
+                item[k] = "lucide:globe".into();
+            }
+        }
         true
     });
+}
+
+// The Start folders (a JSON list kept as text) with their apps filtered like the pins.
+fn clean_folders(raw: &str, skipped: &mut Vec<String>) -> Result<String, String> {
+    let mut folders: Vec<Value> = serde_json::from_str(raw).map_err(|e| format!("bundle 'start_folders' must hold a JSON list: {e}"))?;
+    folders.retain(Value::is_object);
+    for apps in folders.iter_mut().filter_map(|f| f.get_mut("apps")) {
+        filter_missing_pin_paths(apps, skipped);
+    }
+    serde_json::to_string(&folders).map_err(|e| e.to_string())
+}
+
+// Takes a Start button picture that is a path away, when it leads to another computer or to nothing.
+fn clear_missing_picture(settings: &mut Value, skipped: &mut Vec<String>) {
+    if let Some(obj) = settings.as_object_mut()
+        && let Some(img) = obj.get("startButtonImagePath").and_then(Value::as_str).map(str::to_string)
+        && is_filesystem_path(&img)
+        && !usable(&img)
+    {
+        skipped.push(img);
+        obj.remove("startButtonImagePath");
+    }
 }
 
 /// Validates `bundle`, creates an automatic backup if `backup_dir` is provided, sanitizes missing paths,
@@ -182,19 +268,18 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     let mut skipped_missing_paths = Vec::new();
 
     // Clear missing custom Start button image paths instead of keeping broken paths from another machine.
-    if let Some(obj) = clean.settings.as_object_mut()
-        && let Some(img) = obj.get("startButtonImagePath").and_then(Value::as_str).map(str::to_string)
-        && is_filesystem_path(&img)
-        && !usable(&img)
-    {
-        skipped_missing_paths.push(img);
-        obj.remove("startButtonImagePath");
+    clear_missing_picture(&mut clean.settings, &mut skipped_missing_paths);
+    for look in clean.screen_settings.as_mut().and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()) {
+        clear_missing_picture(look, &mut skipped_missing_paths);
     }
     if let Some(pins) = clean.pinned_apps.as_mut() {
         filter_missing_pin_paths(pins, &mut skipped_missing_paths);
     }
     if let Some(start_pins) = clean.start_pins.as_mut() {
         filter_missing_pin_paths(start_pins, &mut skipped_missing_paths);
+    }
+    if let Some(folders) = clean.start_folders.as_mut() {
+        *folders = clean_folders(folders, &mut skipped_missing_paths)?;
     }
 
     // Collect every kv entry into one atomic SQLite transaction.
@@ -229,7 +314,10 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     if let Some(order) = clean.start_order.as_deref() {
         notes.push(("start-order", order));
     }
-    db.write_setup(&kv_refs, &notes).map_err(|e| format!("failed to write imported bundle: {e}"))?;
+    // A file that knows the screens replaces all of their layouts: one left from before would show on its screen.
+    let screens = clean.screen_settings.is_some() || !clean.screen_layouts.is_empty();
+    let old: Vec<String> = if screens { db.kv_prefix("layout:").into_iter().map(|(k, _)| k).filter(|k| !clean.screen_layouts.contains_key(k)).collect() } else { Vec::new() };
+    db.write_setup(&kv_refs, &notes, &old.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| format!("failed to write imported bundle: {e}"))?;
     let applied_keys = kv_refs.len() + notes.len();
 
     Ok(ImportReport { backup_path, skipped_missing_paths, applied_keys })
@@ -289,7 +377,7 @@ mod tests {
             serde_json::from_str::<Value>(&dst_db.kv_get("layout:DISPLAY1").unwrap()).unwrap(),
             serde_json::json!([{"widget": "weather", "instance": "w-1"}])
         );
-        assert_eq!(dst_db.get_note("start-folders"), r#"[{"name":"Dev","apps":[]}]"#);
+        assert_eq!(serde_json::from_str::<Value>(&dst_db.get_note("start-folders")).unwrap(), serde_json::json!([{"name": "Dev", "apps": []}]));
 
         let pins: Value = serde_json::from_str(&dst_db.kv_get("pinned_apps").unwrap()).unwrap();
         assert_eq!(pins.as_array().unwrap().len(), 2, "existing exe and UWP app stay pinned while missing path is skipped");
@@ -297,6 +385,100 @@ mod tests {
         drop(src_db);
         drop(dst_db);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pins_are_judged_by_what_they_open_and_never_reach_another_computer() {
+        let here = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let mut pins = serde_json::json!([
+            // Opens a file that is gone, though its program is here.
+            { "target": r"C:\NoSuchDir\gone.lnk", "exe": here, "name": "Gone" },
+            // Opens, with a program that sits elsewhere on this PC.
+            { "target": here, "exe": r"C:\NoSuchDir\old.exe", "name": "Moved" },
+            // The path to another computer hides behind a good one, in every spelling.
+            { "target": r"\\192.0.2.1\s\a.lnk", "exe": here, "name": "Target" },
+            { "path": here, "iconKey": "//192.0.2.1/s/a.ico", "name": "Icon" },
+            { "path": here, "iconKey": r"file:\\192.0.2.1\s\b.ico", "name": "Picture" },
+            { "path": here, "exe": "file://192.0.2.1/s/c.exe", "name": "Link" },
+            { "target": here, "exe": r"\\?\UNC\192.0.2.1\s\d.exe", "name": "Long" },
+            // An icon inside a program of another computer, dressed up as a link.
+            { "path": here, "iconKey": r"res://x|\\192.0.2.1\s\e.dll", "name": "Resource" },
+            { "path": here, "iconKey": "res://x|//192.0.2.1/s/f.dll", "name": "Resource 2" },
+            { "path": here, "iconKey": r"file:res:#1|\\192.0.2.1\s\g.dll", "name": "Resource 3" },
+            { "path": r"any://\\192.0.2.1\s\h.exe", "name": "Scheme" },
+            { "path": r"any:///\192.0.2.1/s/h.exe", "name": "Scheme 2" },
+            { "path": r"any://\/192.0.2.1/s/h.exe", "name": "Scheme 3" },
+            // Windows' own Network folder, and a path as the kernel spells it.
+            { "path": here, "iconKey": r"::{208D2C60-3AEA-1069-A2D7-08002B30309D}\\\192.0.2.1\s\j.ico", "name": "Place" },
+            { "path": here, "iconKey": r"shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}\192.0.2.1\s\k.ico", "name": "Place 2" },
+            { "path": here, "iconKey": r"shell:NetworkPlacesFolder\192.0.2.1", "name": "Place 3" },
+            { "path": here, "iconKey": r"file:\??\UNC\192.0.2.1\s\l.ico", "name": "Kernel" },
+            { "path": here, "iconKey": r"res:#1|::\\192.0.2.1\s\m.dll", "name": "Resource 4" },
+            // The same pin without its names.
+            [here, "List", r"\\192.0.2.1\s\i.ico", null],
+            { "path": here, "iconKey": format!("res:#1|{here}"), "name": "Own icon" },
+            { "target": "steam://rungameid/570", "iconKey": "data:image/png;base64,AA//BB==", "name": "Game" },
+            { "target": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "iconKey": "lucide:folder", "name": "UWP" },
+            { "target": "https://example.com/a/https://example.org", "iconKey": "https://example.com", "name": "Web" },
+            { "target": "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "iconKey": "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "name": "This PC" },
+            { "target": here, "iconKey": "search-ms:crumb=location:%5C%5C192.0.2.1", "name": "Search" },
+            { "target": here, "iconKey": "file:http://192.0.2.1/n.ico", "name": "Picture 2" },
+            { "target": here, "iconKey": format!("file:{here}"), "name": "Own picture" }
+        ]);
+        let mut skipped = Vec::new();
+        filter_missing_pin_paths(&mut pins, &mut skipped);
+        let kept: Vec<&str> = pins.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+        assert_eq!(kept, ["Moved", "Own icon", "Game", "UWP", "Web", "This PC", "Search", "Picture 2", "Own picture"]);
+        // Kept, with a picture that asks nobody.
+        let icons: Vec<&str> = pins.as_array().unwrap().iter().skip(4).map(|p| p["iconKey"].as_str().unwrap()).collect();
+        assert_eq!(icons, ["lucide:globe", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "lucide:globe", "lucide:globe", format!("file:{here}").as_str()]);
+        assert!(pins[0]["exe"].is_null());
+        assert_eq!(skipped.len(), 17);
+
+        let mut look = serde_json::json!({ "startButtonImagePath": r"\\192.0.2.1\s\x.png" });
+        clear_missing_picture(&mut look, &mut skipped);
+        assert!(look.get("startButtonImagePath").is_none());
+    }
+
+    #[test]
+    fn start_folders_are_filtered_like_the_pins() {
+        let here = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let away = r"\\192.0.2.1\s\a.ico";
+        let folders = serde_json::json!([
+            { "name": "Mixed", "id": 7, "apps": [
+                { "name": "Here", "target": here, "icon": here },
+                { "name": "Icon", "target": here, "icon": away },
+                { "name": "Target", "target": away, "icon": here },
+                ["List", here, away]
+            ] },
+            ["List", [{ "name": "Icon", "target": here, "icon": away }], 8]
+        ]);
+        let db = Db::open_file(Path::new(":memory:")).unwrap();
+        let mut bundle = export_bundle(&db).unwrap();
+        bundle.start_folders = Some(folders.to_string());
+        let report = import_bundle(&db, &bundle, None).unwrap();
+        assert_eq!(report.skipped_missing_paths, [away, away]);
+        let kept: Value = serde_json::from_str(&db.get_note("start-folders")).unwrap();
+        assert_eq!(kept, serde_json::json!([{ "name": "Mixed", "id": 7, "apps": [{ "name": "Here", "target": here, "icon": here }] }]));
+
+        bundle.start_folders = Some("not a list".into());
+        assert!(import_bundle(&db, &bundle, None).is_err());
+    }
+
+    #[test]
+    fn import_leaves_no_layout_of_a_screen_behind() {
+        let db = Db::open_file(Path::new(":memory:")).unwrap();
+        let src = Db::open_file(Path::new(":memory:")).unwrap();
+        src.kv_set("layout:D1", "[1]").unwrap();
+        db.kv_set("layout:D1", "[8]").unwrap();
+        db.kv_set("layout:D2", "[9]").unwrap();
+        let mut old = export_bundle(&Db::open_file(Path::new(":memory:")).unwrap()).unwrap();
+        // Written by a version that left out what is not set: nothing is known about the screens.
+        old.screen_settings = None;
+        import_bundle(&db, &old, None).unwrap();
+        assert_eq!(db.kv_get("layout:D2").as_deref(), Some("[9]"));
+        import_bundle(&db, &export_bundle(&src).unwrap(), None).unwrap();
+        assert_eq!((db.kv_get("layout:D1").as_deref(), db.kv_get("layout:D2")), (Some("[1]"), None));
     }
 
     #[test]

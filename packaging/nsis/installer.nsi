@@ -72,10 +72,15 @@ Var DesktopLnk
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+LangString NeedsWin10 ${LANG_ENGLISH} "${NAME} needs 64-bit Windows 10 or later."
+LangString NeedsWin10 ${LANG_SIMPCHINESE} "${NAME} 需要 64 位 Windows 10 或更高版本。"
+LangString InUse ${LANG_ENGLISH} "$INSTDIR\${BIN} is in use. Close ${NAME} and retry."
+LangString InUse ${LANG_SIMPCHINESE} "$INSTDIR\${BIN} 正在使用中。请先关闭 ${NAME}，然后重试。"
+
 Function .onInit
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 or later." /SD IDOK
+    MessageBox MB_ICONSTOP "$(NeedsWin10)" /SD IDOK
     Abort
   ${EndIf}
   ; The pages follow Windows' display language: any Chinese (NSIS matches the primary language, so zh-TW too) gets
@@ -238,7 +243,7 @@ Section "Install"
     ${EndIf}
   SetOverwrite on
   ${If} ${Errors}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$INSTDIR\${BIN} is in use. Close ${NAME} and retry." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(InUse)" /SD IDCANCEL IDRETRY retry
     Abort
   ${EndIf}
 
@@ -303,7 +308,10 @@ Section "Install"
   ; Windows asks for admin rights; never in a silent run, where the app offers it later.
   ${IfNot} ${Silent}
   ${AndIf} ${FileExists} "$PROGRAMFILES64\Lucent Obsidian Keys\*.*"
-    ExecShellWait "runas" "$INSTDIR\${BIN}" "--lucent-admin-keys on"
+    ; Who asks: the helper refuses to be set up for another account.
+    ReadEnvStr $0 USERDOMAIN
+    ReadEnvStr $1 USERNAME
+    ExecShellWait "runas" "$INSTDIR\${BIN}" '--lucent-admin-keys on "$0\$1"'
   ${EndIf}
 
   ${If} $Relaunch = 1
@@ -334,6 +342,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar"
+  ; Task Manager's on / off for it.
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Airybar"
   DeleteRegKey HKCU "${UNINSTKEY}"
   ; The graphics card asked for this exe (dxgi_capture.rs).
   DeleteRegValue HKCU "Software\Microsoft\DirectX\UserGpuPreferences" "$INSTDIR\${BIN}"

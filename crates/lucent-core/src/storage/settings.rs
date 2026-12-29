@@ -28,7 +28,7 @@ impl Default for ProviderConfig {
             weather_longitude: -74.0060,
             weather_city: "New York".into(),
             weather_fahrenheit: true,
-            poll_minutes: 5,
+            poll_minutes: 30,
         }
     }
 }
@@ -186,9 +186,7 @@ pub struct Settings {
     pub split_open_apps: bool,
     /// How many app icons the dock shows (0 = all).
     pub apps_max: u32,
-    /// A lone Windows key press opens Lucent search instead of Start (off by default).
-    pub win_key_search: bool,
-    /// A lone Windows key press opens Lucent's Start menu instead of Windows' (on by default, Windows Start stays one more press away; wins over search).
+    /// A lone Windows key press opens Lucent's Start menu, or its search (`win_key_opens_search`), instead of Windows' (on by default, Windows Start stays one more press away).
     pub win_key_menu: bool,
     /// Alt+Tab opens Lucent's window switcher instead of Windows' (on by default).
     pub alt_tab: bool,
@@ -338,7 +336,6 @@ impl Default for Settings {
             app_order: Vec::new(),
             split_open_apps: true,
             apps_max: 0,
-            win_key_search: false,
             alt_tab: true,
             alt_tab_hover: true,
             admin_keys: false,
@@ -386,9 +383,21 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// A new profile: Windows' display language, and for Chinese the weather of Beijing in °C (New York in °F otherwise)
+    /// until a city is picked.
+    fn fresh(system: Option<crate::i18n::Lang>) -> Settings {
+        use crate::i18n::Lang;
+        let lang = system.unwrap_or(Lang::En);
+        let mut s = Settings { language: lang.code().into(), ..Settings::default() };
+        if lang == Lang::Zh {
+            s.providers = ProviderConfig { weather_latitude: 39.9042, weather_longitude: 116.4074, weather_city: "北京".into(), weather_fahrenheit: false, ..s.providers };
+        }
+        s
+    }
+
     pub fn load(db: &Db) -> Settings {
         // A fresh profile speaks Windows' display language: Chinese (any region) or English.
-        let Some(json) = db.kv_get("settings") else { return Settings { language: crate::i18n::Lang::system().unwrap_or(crate::i18n::Lang::En).code().into(), ..Settings::default() } };
+        let Some(json) = db.kv_get("settings") else { return Settings::fresh(crate::i18n::Lang::system()) };
         let (settings, migrated) = Settings::parse(&json);
         if migrated {
             let _ = settings.save(db);
@@ -428,12 +437,18 @@ impl Settings {
         // those defaults over the user's settings. Now only the fields that do not read go back to their default.
         let parsed = serde_json::from_str::<Settings>(json).ok().or_else(|| Settings::lenient(json));
         let Some(mut settings) = parsed else {
-            return (Settings { language: crate::i18n::Lang::system().unwrap_or(crate::i18n::Lang::En).code().into(), ..Settings::default() }, false);
+            return (Settings::fresh(crate::i18n::Lang::system()), false);
         };
         // `#[serde(default)]` fills a missing `schema` with the current one, so read it raw.
         let raw = serde_json::from_str::<serde_json::Value>(json).ok();
         let stored = raw.as_ref().and_then(|v| v.get("schema").and_then(|s| s.as_u64())).unwrap_or(1) as u32;
-        let migrated = stored < SCHEMA;
+        let mut migrated = stored < SCHEMA;
+        // « The Windows key opens Search » was a switch of its own that turned the key off: it is now where the key leads.
+        if raw.as_ref().is_some_and(|v| v.get("winKeySearch") == Some(&serde_json::Value::Bool(true))) {
+            settings.win_key_menu = true;
+            settings.win_key_opens_search = true;
+            migrated = true;
+        }
         // The old « Bannière large » flag became a free width; it showed at about 2.5 tiles.
         if raw.as_ref().is_some_and(|v| v.get("startButtonWide") == Some(&serde_json::Value::Bool(true)) && v.get("startButtonWidth").is_none()) {
             settings.start_button_width = 2.5;
@@ -662,6 +677,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::{DEFAULT_FROST_LEVEL, DEFAULT_MINIMIZED_OPACITY, MAX_CUSTOM_CSS, MAX_DOCK_OFFSET, Settings};
+
+    #[test]
+    fn a_new_profile_in_chinese_has_the_weather_of_beijing() {
+        use crate::i18n::Lang;
+        let zh = Settings::fresh(Some(Lang::Zh));
+        assert_eq!((zh.language.as_str(), zh.providers.weather_city.as_str(), zh.providers.weather_fahrenheit), ("zh", "北京", false));
+        let en = Settings::fresh(None);
+        assert_eq!((en.language.as_str(), en.providers.weather_city.as_str(), en.providers.weather_fahrenheit), ("en", "New York", true));
+    }
+
+    #[test]
+    fn the_old_windows_key_search_switch_opens_search_now() {
+        let (s, changed) = Settings::parse(r#"{"schema":11,"winKeySearch":true,"winKeyMenu":false}"#);
+        assert!(changed && s.win_key_menu && s.win_key_opens_search);
+        assert!(!serde_json::to_string(&s).unwrap().contains("winKeySearch"), "written back without it");
+        let (s, changed) = Settings::parse(r#"{"schema":11,"winKeySearch":false,"winKeyMenu":false}"#);
+        assert!(!changed && !s.win_key_menu && !s.win_key_opens_search, "off stays off");
+    }
 
     #[test]
     fn built_in_start_buttons_replace_the_picture_and_reset_the_logo() {

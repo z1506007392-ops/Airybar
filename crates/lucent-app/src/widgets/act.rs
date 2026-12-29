@@ -55,7 +55,8 @@ pub enum Act {
     /// Windows' notification center: one gone, all gone.
     NoteDismiss(u32),
     NotesClear,
-    ClipPaste(u64),
+    /// An entry, and the window it goes into.
+    ClipPaste(u64, isize),
     ClipPin(u64, bool),
     ClipDelete(u64),
     ClipClear,
@@ -486,7 +487,10 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             Ok(s) => emit("mic", value(&s)),
             Err(e) => report("microphone", Err(e)),
         },
-        Act::ClipPaste(id) => report("paste", clipboard::paste(id).map(drop)),
+        Act::ClipPaste(id, window) => match clipboard::paste(id, window) {
+            Ok("copied") => emit("clipboard:copied", Value::Null),
+            r => report("paste", r.map(drop)),
+        },
         Act::ClipPin(id, p) => emit("clipboard:changed", value(&clipboard::set_pinned(id, p))),
         Act::ClipDelete(id) => emit("clipboard:changed", value(&clipboard::delete(id))),
         Act::ClipClear => emit("clipboard:changed", value(&clipboard::clear())),

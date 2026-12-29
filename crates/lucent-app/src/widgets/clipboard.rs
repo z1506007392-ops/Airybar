@@ -162,7 +162,7 @@ impl DockWidget for Clipboard {
                     }
                     // The rest of the row pastes into the app that was in front.
                     if !on_buttons && ui.clicked(b) {
-                        ui.act(Act::ClipPaste(id));
+                        ui.act(Act::ClipPaste(id, lucent_core::win32::sentinel::last_external_foreground()));
                         ui.close_flyout = true;
                     }
                     ry += h;

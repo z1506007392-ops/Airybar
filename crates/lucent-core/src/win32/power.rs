@@ -29,7 +29,7 @@ impl PowerAction {
     }
 
     /// `shutdown.exe` arguments (restart / shut down only). The normal session-end path runs, so
-    /// WM_QUERYENDSESSION restores the taskbar before Windows goes down.
+    /// WM_ENDSESSION restores the taskbar before Windows goes down.
     fn shutdown_args(self) -> Option<[&'static str; 3]> {
         match self {
             PowerAction::Restart => Some(["/r", "/t", "0"]),

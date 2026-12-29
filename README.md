@@ -63,6 +63,9 @@ Airybar 基于 [Lucent-Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian)�
 
 - 没有统计，也不上传数据，设置和笔记都只存在 `%APPDATA%\airybar`。
 - 只有两个功能会联网：天气（[Open-Meteo](https://open-meteo.com)）和搜索里的汇率换算（[Frankfurter](https://frankfurter.dev)）。
+- 剪贴板历史里固定住的内容会原样（不加密）存进 `%APPDATA%\airybar` 的 `lucent.db`，密码之类的内容请不要固定。
+- 拖进文件架的文字会存成文本文件，放在“文档”里的 `Airybar` 文件夹，卸载时不会删除。
+- 打开“在管理员应用上方也可用”时，会经 Windows 授权把一个小助手放进 `C:\Program Files\Airybar Keys`；关掉它或正常卸载时一并移除。
 
 ## 自己编译
 

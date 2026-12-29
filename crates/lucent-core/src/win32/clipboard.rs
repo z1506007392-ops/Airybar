@@ -7,7 +7,8 @@
 //!   `CanIncludeInClipboardHistory` = 0, `Clipboard Viewer Ignore`) is never read. Unpinned history
 //!   lives in memory only; only items the user pins are written to the database (`kv.clipboard_pins`).
 //! * Paste-back: the item goes on the clipboard (text, or image as CF_DIB + "PNG"), the last
-//!   external foreground window gets focus back if needed, then Ctrl+V is sent.
+//!   external foreground window gets focus back if needed, then Ctrl+V is sent. If that window does not come
+//!   back to the front, nothing is typed: the item stays on the clipboard.
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, Ordering};
@@ -32,13 +33,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, ASFW_ANY, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, HWND_MESSAGE, MSG, RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+    AllowSetForegroundWindow, ASFW_ANY, CreateWindowExW, DefWindowProcW, DispatchMessageW, DestroyWindow, GetForegroundWindow,
+    GetMessageW, HWND_MESSAGE, IsWindow, MSG, RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_CLIPBOARDUPDATE, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
-use super::sentinel;
 
 /// Unpinned items kept (Windows' own Win+V keeps 25).
 const MAX_RECENT: usize = 25;
@@ -49,6 +49,7 @@ const THUMB_PX: u32 = 240;
 /// Text sent to the UI per item (the full text stays here for paste-back).
 const PREVIEW_CHARS: usize = 400;
 const PINS_KEY: &str = "clipboard_pins";
+const CF_HDROP: u32 = 15;
 
 #[derive(Clone, PartialEq)]
 enum Content {
@@ -199,9 +200,9 @@ pub fn clear() -> Vec<ClipView> {
     mutate(|entries| entries.retain(|e| e.pinned))
 }
 
-/// Put the item back on the clipboard and paste it into the app that had focus.
+/// Put the item back on the clipboard and paste it into `target`, the window that was in front when it was picked.
 /// Returns "pasted", or "copied" when there was no window to paste into.
-pub fn paste(id: u64) -> Result<&'static str, String> {
+pub fn paste(id: u64, target: isize) -> Result<&'static str, String> {
     let content = ENTRIES.lock().iter().find(|e| e.id == id).map(|e| e.content.clone()).ok_or("this item is no longer in the history")?;
     write_clipboard(&content)?;
     // Most recently used goes to the top, as if copied again.
@@ -213,19 +214,31 @@ pub fn paste(id: u64) -> Result<&'static str, String> {
         }
     });
 
-    let target = HWND(sentinel::last_external_foreground() as *mut core::ffi::c_void);
-    if target.is_invalid() {
+    if !bring_back(HWND(target as *mut core::ffi::c_void)) {
         return Ok("copied");
-    }
-    unsafe {
-        if GetForegroundWindow() != target {
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
-            super::apps_enum::focus(target);
-            std::thread::sleep(Duration::from_millis(80));
-        }
     }
     send_ctrl_v()?;
     Ok("pasted")
+}
+
+/// Puts `target` in front and waits until it really is. False: it is gone, or Windows kept another window there, and
+/// keys sent now would land in the wrong app.
+fn bring_back(target: HWND) -> bool {
+    if target.is_invalid() || !unsafe { IsWindow(Some(target)) }.as_bool() {
+        return false;
+    }
+    if unsafe { GetForegroundWindow() } == target {
+        return true;
+    }
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    super::apps_enum::focus(target);
+    // About half a second at most; an app usually takes one step.
+    (0..6).any(|_| {
+        std::thread::sleep(Duration::from_millis(80));
+        unsafe { GetForegroundWindow() == target }
+    })
 }
 
 fn mutate(f: impl FnOnce(&mut Vec<Entry>)) -> Vec<ClipView> {
@@ -540,29 +553,65 @@ fn dib_from_rgba(img: &image::RgbaImage) -> Vec<u8> {
     out
 }
 
-fn write_clipboard(content: &Content) -> Result<(), String> {
-    let owner = HWND(LISTENER.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-    if owner.is_invalid() {
-        return Err("clipboard listener not running".into());
-    }
-    let guard = open_clipboard(owner)?;
-    unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
-    match content {
-        Content::Text(text) => {
-            let mut bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            bytes.extend_from_slice(&[0, 0]);
-            set_data(u32::from(CF_UNICODETEXT.0), &bytes)?;
+/// The window that owns what we put on the clipboard. The listener's, or without a Clipboard widget a short-lived one:
+/// with no owner at all, `SetClipboardData` fails once the clipboard has been emptied.
+struct Owner {
+    hwnd: HWND,
+    temp: bool,
+}
+
+impl Owner {
+    fn get() -> Result<Owner, String> {
+        let hwnd = HWND(LISTENER.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+        if !hwnd.is_invalid() {
+            return Ok(Owner { hwnd, temp: false });
         }
-        Content::Image { png, .. } => {
-            let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())?.into_rgba8();
-            set_data(u32::from(CF_DIB.0), &dib_from_rgba(&img))?;
-            // Apps that understand "PNG" (browsers, Office, Paint) keep the transparency.
-            let _ = set_data(format_id(w!("PNG")), png);
+        let hwnd = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) };
+        hwnd.map(|hwnd| Owner { hwnd, temp: true }).map_err(|e| format!("clipboard window creation failed: {e}"))
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        if self.temp {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+/// Replaces the clipboard by these formats, best first, in one go. The first must be taken; the others are extras.
+fn put(formats: &[(u32, Vec<u8>)]) -> Result<(), String> {
+    // Declared first, so dropped last: the clipboard is closed before its owner goes.
+    let owner = Owner::get()?;
+    let guard = open_clipboard(owner.hwnd)?;
+    unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
+    for (i, (format, bytes)) in formats.iter().enumerate() {
+        let set = set_data(*format, bytes);
+        if i == 0 {
+            set?;
         }
     }
     drop(guard);
     OWN_SEQ.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
     Ok(())
+}
+
+/// CF_UNICODETEXT: UTF-16, ended by a zero.
+fn unicode_text(text: &str) -> (u32, Vec<u8>) {
+    (u32::from(CF_UNICODETEXT.0), text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect())
+}
+
+fn write_clipboard(content: &Content) -> Result<(), String> {
+    match content {
+        Content::Text(text) => put(&[unicode_text(text)]),
+        Content::Image { png, .. } => {
+            let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())?.into_rgba8();
+            // Apps that understand "PNG" (browsers, Office, Paint) keep the transparency.
+            put(&[(u32::from(CF_DIB.0), dib_from_rgba(&img)), (format_id(w!("PNG")), png.clone())])
+        }
+    }
 }
 
 /// DROPFILES header (pFiles = 20, pt = 0,0, fNC = 0, fWide = 1) + double-NUL-terminated UTF-16 paths.
@@ -580,40 +629,17 @@ pub fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
 
 /// File shelf « Copier »: the files as CF_HDROP, so Explorer or any app pastes them (Ctrl+V).
 pub fn copy_files(paths: &[String]) -> Result<(), String> {
-    const CF_HDROP: u32 = 15;
-    let owner = HWND(LISTENER.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-    let guard = open_clipboard(owner)?;
-    unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
-    set_data(CF_HDROP, &hdrop_bytes(paths))?;
-    drop(guard);
-    OWN_SEQ.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
-    Ok(())
+    put(&[(CF_HDROP, hdrop_bytes(paths))])
 }
 
 /// A text of the shelf: its file, and the text itself for apps that paste text.
 pub fn copy_file_and_text(path: &str, text: &str) -> Result<(), String> {
-    const CF_UNICODETEXT: u32 = 13;
-    copy_files(&[path.to_string()])?;
-    let owner = HWND(LISTENER.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-    let guard = open_clipboard(owner)?;
-    let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-    set_data(CF_UNICODETEXT, &bytes)?;
-    drop(guard);
-    OWN_SEQ.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
-    Ok(())
+    put(&[(CF_HDROP, hdrop_bytes(&[path.to_string()])), unicode_text(text)])
 }
 
 /// Search answers « Copier »: one text as CF_UNICODETEXT.
 pub fn copy_text(text: &str) -> Result<(), String> {
-    const CF_UNICODETEXT: u32 = 13;
-    let owner = HWND(LISTENER.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-    let guard = open_clipboard(owner)?;
-    unsafe { EmptyClipboard() }.map_err(|e| e.to_string())?;
-    let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-    set_data(CF_UNICODETEXT, &bytes)?;
-    drop(guard);
-    OWN_SEQ.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
-    Ok(())
+    put(&[unicode_text(text)])
 }
 
 fn send_ctrl_v() -> Result<(), String> {

@@ -927,11 +927,11 @@ fn build() -> Table {
 
     b.sec(K("settings.weather"), Some("settings.weatherDesc"));
     b.custom(K("weather.searchCity"), Custom::Weather);
-    b.row(K("settings.cityLabel"), None, Ctl::Text(text!("Paris", providers.weather_city), 240.0));
+    b.row(K("settings.cityLabel"), None, Ctl::Text(text!("settings.cityExample", providers.weather_city), 240.0));
     b.row(
         K("settings.latLon"),
         None,
-        Ctl::Pair(number!("48.85", -90.0, 90.0, f64, providers.weather_latitude), number!("2.35", -180.0, 180.0, f64, providers.weather_longitude), [116.0, 116.0]),
+        Ctl::Pair(number!("0.00", -90.0, 90.0, f64, providers.weather_latitude), number!("0.00", -180.0, 180.0, f64, providers.weather_longitude), [116.0, 116.0]),
     );
     b.row(
         K("settings.units"),
@@ -992,24 +992,8 @@ fn build() -> Table {
     // ------------------------------------------------ Shortcuts
     b.tab = Tab::Keys;
     b.sec(En("Windows key"), None);
-    // One lone Win press cannot do both.
-    b.row(
-        K("settings.winKeyMenu"),
-        Some("settings.winKeyMenuHint"),
-        Ctl::Toggle(|s| s.win_key_menu, |s, v| {
-            s.win_key_menu = v;
-            s.win_key_search &= !v;
-        }),
-    );
-    b.row(
-        K("settings.winKeySearch"),
-        Some("settings.winKeySearchHint"),
-        Ctl::Toggle(|s| s.win_key_search, |s, v| {
-            s.win_key_search = v;
-            s.win_key_menu &= !v;
-        }),
-    );
-    b.row(K("settings.winKeyOpensSearch"), Some("settings.winKeyOpensSearchHint"), toggle!(win_key_opens_search));
+    b.row(K("settings.winKeyMenu"), Some("settings.winKeyMenuHint"), toggle!(win_key_menu));
+    b.row(K("settings.winKeyOpensSearch"), Some("settings.winKeyOpensSearchHint"), toggle!(win_key_opens_search)).sub().when(|s| s.win_key_menu);
     b.sec(En("Alt + Tab and search"), None);
     b.row(K("settings.altTab"), Some("settings.altTabHint"), toggle!(alt_tab));
     b.row(K("settings.altTabHover"), None, toggle!(alt_tab_hover)).sub().when(|s| s.alt_tab);
@@ -1041,7 +1025,7 @@ fn build() -> Table {
     // ------------------------------------------------ Advanced
     b.tab = Tab::Advanced;
     b.sec(K("settings.data"), None);
-    b.row(K("settings.pollMinutes"), None, Ctl::Text(number!("5", 1, 120, u32, providers.poll_minutes), 72.0));
+    b.row(K("settings.pollMinutes"), None, Ctl::Text(number!("30", 1, 120, u32, providers.poll_minutes), 72.0));
     b.row(K("settings.storage"), Some("settings.storageHint"), Ctl::Info(|_| data_dir(), Some((K("report.open"), Cmd::DataFolder))));
     // Portable JSON layout/config export & import using native COM file dialogs.
     b.row(En("Portable layout backup"), None, Ctl::Actions(&[(En("Export layout…"), Cmd::ExportLayout), (En("Import layout…"), Cmd::ImportLayout)]));
@@ -2915,7 +2899,7 @@ mod tests {
         let tb = table();
         for key in "position visibility autoHideStyle desktopDoubleClickIcons dockSnap appAttentionFlash attentionStyle desktopOnly windowOverlap barStyle adaptiveKeepStretched \
                     autoBalanceSearch adaptiveSplitStretch dockOffset windowGap dockHeight dockExtraHeight allMonitors glassAllMonitors hideFullscreen hideMaximized keepOtherScreens \
-                    appPreviewControls nativeTaskbar language dateFormat timeFormat showSeconds launchAtLogin winKeyMenu winKeySearch altTab altTabHover adminKeys searchHotkey \
+                    appPreviewControls nativeTaskbar language dateFormat timeFormat showSeconds launchAtLogin winKeyMenu altTab altTabHover adminKeys searchHotkey \
                     winKeyOpensSearch glassStyle surface dayNight oldThemes legacy font frost dockRadius refraction glassTint accent accentWindows barText size iconMagnify iconMagnifyInPlace \
                     dimMinimized minimizedOpacity barOutline screenshotDock gameMode ecoMode addWidgets lockWidgets lockBarSize appsScope appsMax volumeStep cityLabel latLon units \
                     toggleHotspot toggleFocus toggleMic toggleSaver toggleDark pomodoroMinutes gpuMode gpuActive setupGuide dnd pollMinutes storage glassCapture restoreNow restoreQuit"

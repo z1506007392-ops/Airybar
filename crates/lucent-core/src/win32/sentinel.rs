@@ -2,7 +2,7 @@
 //!
 //! It owns everything that must react even when the webviews are wedged:
 //! * global emergency hotkey Ctrl+Alt+Shift+R (RegisterHotKey)
-//! * WM_QUERYENDSESSION / WM_ENDSESSION (logoff / shutdown) -> restore taskbar
+//! * WM_ENDSESSION (logoff / shutdown that really happens) -> restore taskbar
 //! * "TaskbarCreated" broadcast (Explorer restart) -> re-apply taskbar mode
 //! * EVENT_SYSTEM_FOREGROUND WinEvent hook -> last external foreground window
 //! * opt-in Alt+Space search hotkey (`searchHotkey`), registered and released on this thread
@@ -44,7 +44,6 @@ use super::taskbar;
 
 pub const HOTKEY_RESTORE_ID: i32 = 0x4C42; // "LB"
 pub const HOTKEY_SEARCH_ID: i32 = 0x4C53; // "LS"
-pub const HOTKEY_REPORT_ID: i32 = 0x4C52; // "LR"
 /// Apply the wanted appbars (`appbar::sync`) on this thread.
 const WM_APP_APPBARS: u32 = WM_APP + 0x30;
 /// Register (wParam 1) or release (0) Alt+Space on this thread: a hotkey belongs to the thread of its window.
@@ -68,8 +67,6 @@ pub enum SentinelEvent {
     WindowStateChanged,
     /// Alt+Space (`searchHotkey`): open Lucent search.
     SearchHotkey,
-    /// Ctrl+Alt+Shift+B: snapshot Lucent's state, then open the bug report.
-    BugReportHotkey,
     /// The PC woke from sleep or hibernation.
     Resumed,
 }
@@ -148,10 +145,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             dispatch(SentinelEvent::EmergencyRestore);
             LRESULT(0)
         }
-        WM_HOTKEY if wparam.0 as i32 == HOTKEY_REPORT_ID => {
-            dispatch(SentinelEvent::BugReportHotkey);
-            LRESULT(0)
-        }
         WM_HOTKEY if wparam.0 as i32 == HOTKEY_SEARCH_ID => {
             dispatch(SentinelEvent::SearchHotkey);
             LRESULT(0)
@@ -164,13 +157,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             apply_search_hotkey(hwnd, wparam.0 != 0);
             LRESULT(0)
         }
-        WM_QUERYENDSESSION => {
-            taskbar::restore();
-            dispatch(SentinelEvent::SessionEnding);
-            LRESULT(1)
-        }
+        // Only a question: another program may still refuse, and the session (and the dock) then go on.
+        WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION => {
-            taskbar::restore();
+            // wParam 0: the shutdown was called off.
+            if wparam.0 != 0 {
+                taskbar::restore();
+                dispatch(SentinelEvent::SessionEnding);
+            }
             LRESULT(0)
         }
         WM_DEVICECHANGE if matches!(wparam.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => {
@@ -330,10 +324,6 @@ pub fn start(callback: Callback) {
             ) {
                 eprintln!("[airybar] could not register Ctrl+Alt+Shift+R: {err}");
             }
-            // Bug report: snapshot taken on the press, before anything opens (a glitch is still on screen).
-            if let Err(err) = RegisterHotKey(Some(hwnd), HOTKEY_REPORT_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'B')) {
-                eprintln!("[airybar] could not register Ctrl+Alt+Shift+B: {err}");
-            }
 
             // Out of context: Windows posts the event to this thread's queue, nothing is loaded
             // into other processes.
@@ -401,7 +391,6 @@ pub fn start(callback: Callback) {
             let _ = WTSUnRegisterSessionNotification(hwnd);
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_RESTORE_ID);
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_SEARCH_ID);
-            let _ = UnregisterHotKey(Some(hwnd), HOTKEY_REPORT_ID);
             let _ = DestroyWindow(hwnd);
         })
     {
