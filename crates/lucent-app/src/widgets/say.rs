@@ -103,7 +103,9 @@ const VOC: &[(W, &str)] = &[
     (Filler, "jveux veut le la les un une des de du d l s t au aux a et en sur dans moi mon ma mes ton ta tes ce cet cette ca c est il elle je tu j y peu peux pourrais peut veux voudrais stp svp plait plaît merci maintenant vite tout toute tres trop bien faire fais fait faut donc alors \
         prends prendre capturer vas va aller take get give go toma haz saca nimm gib prendi fai tira neem doe \n        the an to of in at it me my your this that is be i you can could would want please pls now just little bit really too very all and by for from app application programme program logiciel fichier file hey lucent\u{200B} ok \
         el los las al del por favor mi un poco quiero puedes ahora der die das den dem ein eine einen bitte mal auf zu zum mir mein meine ist etwas kannst du ich jetzt il lo gli i per favore puoi adesso po o os as no na um uma meu minha pode agora het een aub alsjeblieft mijn kun je nu naar op \
-        lutfen bana bir biraz beni simdi пожалуйста мне мой на до в и чуть немного сейчас من في على الى لي من فضلك رجاء لطفا را رو کن به を して ください 해줘 좀 을 를 请 把 一下 吧"),
+        lutfen bana bir biraz beni simdi пожалуйста мне мой на до в и чуть немного сейчас من في على الى لي من فضلك رجاء لطفا را رو کن به を は が の で に へ と も て し た して する ください お願い ちょっと 少し 今 すぐ この \
+        을 를 이 가 은 는 의 로 으로 에 좀 조금 줘 해 해줘 주세요 해주세요 하기 지금 내 \
+        请 帮我 帮 给我 给 我 我的 你 把 将 一下 一点 一些 有点 点 吧 吗 呢 啊 的 了 到 成 为 下 里 都 也 就 再 要 想 让 能 可以 现在 马上 立刻 麻烦 谢谢 这个 这 个 切换到 切换 切到 进入 变成"),
 ];
 
 /// Set phrases, word by word (spelling mistakes allowed in each), and what they mean.
@@ -278,8 +280,11 @@ fn parse(q: &str) -> Said {
     let glued_text = text.chars().any(glued);
     if glued_text {
         for (hex, names) in COLOURS {
-            if names.split_whitespace().any(|n| n.chars().any(glued) && text.contains(n)) {
-                s.colour = Some(hex);
+            for n in names.split_whitespace().filter(|n| n.chars().any(glued)).map(norm) {
+                if text.contains(&n) {
+                    s.colour = Some(hex);
+                    text = text.replace(&n, " ");
+                }
             }
         }
         let mut from = 0;
@@ -297,7 +302,12 @@ fn parse(q: &str) -> Said {
             }
             from += n;
         }
-        text.retain(|c| !glued(c));
+        // What is left says something else: « 锁屏壁纸 » is about a wallpaper, not about locking. No spaces to count words by,
+        // so one such sign is enough.
+        if text.chars().any(glued) {
+            s.unknown += 9;
+            text.retain(|c| !glued(c));
+        }
     }
     let mut t: Vec<Option<String>> = tokens(&text).into_iter().map(Some).collect();
     for (p, w) in &v.phrases {
@@ -658,6 +668,21 @@ mod tests {
         for q in ["chrome", "dark souls", "discord", "spotify", "obsidian", "visual studio", "n'éteins pas le pc", "don't shut down", "control panel", "photo vacances ete", "paint", "steam", "word", "lumiere blanche"] {
             assert_eq!(act(q), None, "{q} {:?}", parse(q).has);
         }
+    }
+
+    #[test]
+    fn a_command_inside_a_longer_name_is_no_command() {
+        for q in ["锁屏壁纸", "睡眠助手", "黑暗之魂", "深色壁纸", "关机助手", "电脑关机助手", "重启精灵", "关于电脑", "静音耳机", "红色警戒", "白色相簿", "スリープタイマー", "ロック画面の壁紙", "잠금화면 배경"] {
+            assert_eq!(act(q), None, "{q} {:?}", parse(q).has);
+        }
+        all(Act::Power(PowerAction::Lock), &["锁屏", "请锁定电脑", "帮我锁定一下屏幕", "パソコンをロックして"]);
+        all(Act::Power(PowerAction::Sleep), &["睡眠", "电脑睡眠", "让电脑进入睡眠"]);
+        all(Act::Power(PowerAction::Shutdown), &["帮我关机", "现在关机吧", "关闭电脑"]);
+        all(Act::Power(PowerAction::Restart), &["重启电脑", "请重新启动电脑"]);
+        all(Act::Radio("bluetooth", true), &["帮我打开蓝牙", "ブルートゥースをオンにして"]);
+        all(Act::VolumeStep(10), &["帮我把音量调大一点"]);
+        all(Act::DarkMode(true), &["切换到深色模式"]);
+        all(Act::Tweak(Tweak::Accent("#FF453A".into())), &["把颜色换成红色", "任务栏红色"]);
     }
 
     #[test]
