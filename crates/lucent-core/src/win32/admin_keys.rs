@@ -188,7 +188,7 @@ pub fn set(on: bool) -> Result<(), String> {
         let _ = CloseHandle(info.hProcess);
         match code {
             0 => Ok(()),
-            OTHER_USER => Err("this account is not an administrator".into()),
+            OTHER_USER => Err(NOT_ADMIN.into()),
             _ => Err(format!("setup ended with code {code}")),
         }
     }
@@ -219,13 +219,15 @@ fn schtasks(args: &[&str]) -> Result<(), String> {
 
 /// `run_setup`'s exit code when the prompt was answered with another account.
 const OTHER_USER: u32 = 2;
+/// `set`'s error for it.
+pub const NOT_ADMIN: &str = "this account is not an administrator";
 
 /// `DOMAIN\name` of the account this process runs as.
 fn this_user() -> Result<String, String> {
     Ok(format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").map_err(|e| e.to_string())?))
 }
 
-/// The task runs with the rights of the one who asked, `asker` (the installer does not say who). Set up by another account it
+/// The task runs with the rights of the one who asked, `asker` (none given: run by hand). Set up by another account it
 /// would belong to that one and never start here.
 fn same_user(asker: Option<&str>, elevated: &str) -> bool {
     asker.is_none_or(|a| a.to_lowercase() == elevated.to_lowercase())

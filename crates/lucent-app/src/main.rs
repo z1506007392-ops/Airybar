@@ -3573,6 +3573,8 @@ impl ApplicationHandler<UserEvent> for App {
                 Ok(t) => self.toast(event_loop, t),
                 Err(e) => eprintln!("airybar: toast: {e}"),
             },
+            // Its window was gone or did not come back in front: the user pastes it.
+            UserEvent::Data(topic, _) if topic == "clipboard:copied" => self.toast(event_loop, toast::Toast::new("clip-copied", "success", i18n::ui(self.lang, "clipboard.copiedOnly"), None)),
             UserEvent::Data(topic, v) if topic == "admin:keys" => {
                 let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
                 match failed {
@@ -3591,7 +3593,8 @@ impl ApplicationHandler<UserEvent> for App {
                                 p.panel.redraw();
                             }
                         }
-                        self.toast(event_loop, toast::Toast::new("admin-keys", "warning", i18n::ui(self.lang, "settings.adminKeysFailed"), None));
+                        let why = if e == admin_keys::NOT_ADMIN { "settings.adminKeysOther" } else { "settings.adminKeysFailed" };
+                        self.toast(event_loop, toast::Toast::new("admin-keys", "warning", i18n::ui(self.lang, why), None));
                     }
                     _ => {}
                 }

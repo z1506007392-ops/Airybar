@@ -100,10 +100,11 @@ pub fn snapshot(db: &Db, name: &str) -> Profile {
 /// profile being left. All of it is written in one go: after an error, nothing has changed. False: no such profile.
 pub fn switch(db: &Db, name: &str) -> Result<bool, String> {
     let mut ps = Profiles::load(db);
-    let Some(target) = ps.list.iter().find(|p| p.name == name).cloned() else { return Ok(false) };
     if let Some(a) = ps.active.clone() {
         ps.upsert(snapshot(db, &a));
     }
+    // Looked up after that: a switch to the profile in use changes nothing.
+    let Some(target) = ps.list.iter().find(|p| p.name == name).cloned() else { return Ok(false) };
     ps.active = Some(target.name.clone());
     let mut kv = vec![("profiles", serde_json::to_string(&ps).map_err(|e| e.to_string())?)];
     let mut notes = Vec::new();
@@ -167,6 +168,14 @@ mod tests {
         ps.active = Some("A".into());
         ps.save(&db).unwrap();
         db
+    }
+
+    #[test]
+    fn a_switch_to_the_profile_in_use_changes_nothing() {
+        let db = two();
+        assert_eq!(switch(&db, "A"), Ok(true));
+        assert_eq!((db.kv_get("settings").as_deref(), db.kv_get("layout:D1").as_deref()), (Some("a"), Some("[3]")));
+        assert_eq!(switch(&db, "nobody"), Ok(false));
     }
 
     #[test]

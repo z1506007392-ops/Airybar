@@ -308,7 +308,10 @@ Section "Install"
   ; Windows asks for admin rights; never in a silent run, where the app offers it later.
   ${IfNot} ${Silent}
   ${AndIf} ${FileExists} "$PROGRAMFILES64\Lucent Obsidian Keys\*.*"
-    ExecShellWait "runas" "$INSTDIR\${BIN}" "--lucent-admin-keys on"
+    ; Who asks: the helper refuses to be set up for another account.
+    ReadEnvStr $0 USERDOMAIN
+    ReadEnvStr $1 USERNAME
+    ExecShellWait "runas" "$INSTDIR\${BIN}" '--lucent-admin-keys on "$0\$1"'
   ${EndIf}
 
   ${If} $Relaunch = 1

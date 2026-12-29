@@ -460,7 +460,7 @@ mod tests {
             let mut bundle = export_bundle(&db).unwrap();
             bundle.settings = serde_json::json!({"theme": "cobalt"});
             bundle.layout = Some(serde_json::json!([{"widgetId":"clock"}]));
-            bundle.start_folders = Some("new folders".into());
+            bundle.start_folders = Some("[]".into());
             bundle.start_order = Some("new order".into());
             db.conn.lock().execute_batch(&format!(
                 "CREATE TRIGGER reject_note BEFORE INSERT ON notes WHEN NEW.note_id = '{rejected}'

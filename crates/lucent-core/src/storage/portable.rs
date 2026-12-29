@@ -78,14 +78,14 @@ pub fn export_bundle(db: &Db) -> Result<PortableBundle, String> {
         exported_at: chrono::Utc::now().to_rfc3339(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         settings,
-        screen_settings: parse_kv_json(db, "screen_settings")?,
+        screen_settings: Some(parse_kv_json(db, "screen_settings")?.unwrap_or_else(|| Value::Object(Default::default()))),
         layout: parse_kv_json(db, "layout")?,
         screen_layouts,
         pinned_apps: parse_kv_json(db, "pinned_apps")?,
         start_pins: parse_kv_json(db, "start_pins")?,
         start_folders: (!start_folders.is_empty()).then_some(start_folders),
         start_order: (!start_order.is_empty()).then_some(start_order),
-        // Explicit empty states clear an older setup. Omitted fields in partial
+        // Explicit empty states (here and for the screens) clear an older setup. Omitted fields in partial
         // bundles from older versions still leave their destination unchanged.
         pinned_widgets: Some(parse_kv_json(db, "pinned_widgets")?.unwrap_or_else(|| Value::Array(Vec::new()))),
     })
@@ -124,6 +124,9 @@ pub fn validate_bundle(bundle: &PortableBundle) -> Result<(), String> {
             return Err(format!("bundle '{name}' must be a JSON array"));
         }
     }
+    if let Some(folders) = &bundle.start_folders {
+        clean_folders(folders, &mut Vec::new())?;
+    }
     Ok(())
 }
 
@@ -149,7 +152,13 @@ fn is_network_path(path: &str) -> bool {
     if p.starts_with("data:") {
         return false;
     }
-    p.starts_with("\\\\") || p.starts_with("file:") || (p.contains("\\\\") && !is_link(path) && !p.as_bytes().get(1).is_some_and(|c| *c == b':'))
+    // `res:<name>|<file>`, an icon inside a program: only from a drive (`apps_enum::resource_icon_key` makes no other).
+    if let Some(res) = p.strip_prefix("res:") {
+        return !res.split_once('|').is_some_and(|(_, file)| file.get(1..3) == Some(":\\"));
+    }
+    // A real link has no `\\` of its own.
+    let link = is_link(path) && !path.contains("\\\\");
+    p.starts_with("\\\\") || p.starts_with("file:") || (p.contains("\\\\") && !link && !p.as_bytes().get(1).is_some_and(|c| *c == b':'))
 }
 
 // On this PC.
@@ -161,7 +170,7 @@ fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
     item.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
-// Filters array pin entries (`pinned_apps` / `start_pins`) that cannot be opened on this PC. What a click opens is judged
+// Filters array pin entries (`pinned_apps` / `start_pins`, the apps of a Start folder) that cannot be opened on this PC. What a click opens is judged
 // (`target` of a dock pin, `path` of a Start pin, `exe` in older files); every path is checked for another computer, since
 // the icon is read from one of them.
 fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
@@ -169,6 +178,10 @@ fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
         return;
     };
     arr.retain_mut(|item| {
+        // A pin written as a plain list would be read all the same, with paths nobody looked at.
+        if !item.is_object() {
+            return false;
+        }
         // An icon key may be a picture file behind `file:`; a pin's own paths are plain.
         let paths = ["target", "path", "exe"].iter().filter_map(|k| text(item, k));
         let icons = ["iconKey", "icon"].iter().filter_map(|k| text(item, k)).map(|p| p.strip_prefix("file:").unwrap_or(p));
@@ -192,6 +205,16 @@ fn filter_missing_pin_paths(val: &mut Value, skipped: &mut Vec<String>) {
         }
         true
     });
+}
+
+// The Start folders (a JSON list kept as text) with their apps filtered like the pins.
+fn clean_folders(raw: &str, skipped: &mut Vec<String>) -> Result<String, String> {
+    let mut folders: Vec<Value> = serde_json::from_str(raw).map_err(|e| format!("bundle 'start_folders' must hold a JSON list: {e}"))?;
+    folders.retain(Value::is_object);
+    for apps in folders.iter_mut().filter_map(|f| f.get_mut("apps")) {
+        filter_missing_pin_paths(apps, skipped);
+    }
+    serde_json::to_string(&folders).map_err(|e| e.to_string())
 }
 
 // Takes a Start button picture that is a path away, when it leads to another computer or to nothing.
@@ -234,6 +257,9 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     if let Some(start_pins) = clean.start_pins.as_mut() {
         filter_missing_pin_paths(start_pins, &mut skipped_missing_paths);
     }
+    if let Some(folders) = clean.start_folders.as_mut() {
+        *folders = clean_folders(folders, &mut skipped_missing_paths)?;
+    }
 
     // Collect every kv entry into one atomic SQLite transaction.
     let mut owned_kv: Vec<(String, String)> = Vec::new();
@@ -267,7 +293,10 @@ pub fn import_bundle(db: &Db, bundle: &PortableBundle, backup_dir: Option<&Path>
     if let Some(order) = clean.start_order.as_deref() {
         notes.push(("start-order", order));
     }
-    db.write_setup(&kv_refs, &notes, &[]).map_err(|e| format!("failed to write imported bundle: {e}"))?;
+    // A file that knows the screens replaces all of their layouts: one left from before would show on its screen.
+    let screens = clean.screen_settings.is_some() || !clean.screen_layouts.is_empty();
+    let old: Vec<String> = if screens { db.kv_prefix("layout:").into_iter().map(|(k, _)| k).filter(|k| !clean.screen_layouts.contains_key(k)).collect() } else { Vec::new() };
+    db.write_setup(&kv_refs, &notes, &old.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| format!("failed to write imported bundle: {e}"))?;
     let applied_keys = kv_refs.len() + notes.len();
 
     Ok(ImportReport { backup_path, skipped_missing_paths, applied_keys })
@@ -327,7 +356,7 @@ mod tests {
             serde_json::from_str::<Value>(&dst_db.kv_get("layout:DISPLAY1").unwrap()).unwrap(),
             serde_json::json!([{"widget": "weather", "instance": "w-1"}])
         );
-        assert_eq!(dst_db.get_note("start-folders"), r#"[{"name":"Dev","apps":[]}]"#);
+        assert_eq!(serde_json::from_str::<Value>(&dst_db.get_note("start-folders")).unwrap(), serde_json::json!([{"name": "Dev", "apps": []}]));
 
         let pins: Value = serde_json::from_str(&dst_db.kv_get("pinned_apps").unwrap()).unwrap();
         assert_eq!(pins.as_array().unwrap().len(), 2, "existing exe and UWP app stay pinned while missing path is skipped");
@@ -351,19 +380,68 @@ mod tests {
             { "path": here, "iconKey": r"file:\\192.0.2.1\s\b.ico", "name": "Picture" },
             { "path": here, "exe": "file://192.0.2.1/s/c.exe", "name": "Link" },
             { "target": here, "exe": r"\\?\UNC\192.0.2.1\s\d.exe", "name": "Long" },
+            // An icon inside a program of another computer, dressed up as a link.
+            { "path": here, "iconKey": r"res://x|\\192.0.2.1\s\e.dll", "name": "Resource" },
+            { "path": here, "iconKey": "res://x|//192.0.2.1/s/f.dll", "name": "Resource 2" },
+            { "path": here, "iconKey": r"file:res:#1|\\192.0.2.1\s\g.dll", "name": "Resource 3" },
+            { "path": r"any://\\192.0.2.1\s\h.exe", "name": "Scheme" },
+            // The same pin without its names.
+            [here, "List", r"\\192.0.2.1\s\i.ico", null],
+            { "path": here, "iconKey": format!("res:#1|{here}"), "name": "Own icon" },
             { "target": "steam://rungameid/570", "iconKey": "data:image/png;base64,AA//BB==", "name": "Game" },
             { "target": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "iconKey": "lucide:folder", "name": "UWP" }
         ]);
         let mut skipped = Vec::new();
         filter_missing_pin_paths(&mut pins, &mut skipped);
         let kept: Vec<&str> = pins.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
-        assert_eq!(kept, ["Moved", "Game", "UWP"]);
+        assert_eq!(kept, ["Moved", "Own icon", "Game", "UWP"]);
         assert!(pins[0]["exe"].is_null());
-        assert_eq!(skipped.len(), 6);
+        assert_eq!(skipped.len(), 10);
 
         let mut look = serde_json::json!({ "startButtonImagePath": r"\\192.0.2.1\s\x.png" });
         clear_missing_picture(&mut look, &mut skipped);
         assert!(look.get("startButtonImagePath").is_none());
+    }
+
+    #[test]
+    fn start_folders_are_filtered_like_the_pins() {
+        let here = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let away = r"\\192.0.2.1\s\a.ico";
+        let folders = serde_json::json!([
+            { "name": "Mixed", "id": 7, "apps": [
+                { "name": "Here", "target": here, "icon": here },
+                { "name": "Icon", "target": here, "icon": away },
+                { "name": "Target", "target": away, "icon": here },
+                ["List", here, away]
+            ] },
+            ["List", [{ "name": "Icon", "target": here, "icon": away }], 8]
+        ]);
+        let db = Db::open_file(Path::new(":memory:")).unwrap();
+        let mut bundle = export_bundle(&db).unwrap();
+        bundle.start_folders = Some(folders.to_string());
+        let report = import_bundle(&db, &bundle, None).unwrap();
+        assert_eq!(report.skipped_missing_paths, [away, away]);
+        let kept: Value = serde_json::from_str(&db.get_note("start-folders")).unwrap();
+        assert_eq!(kept, serde_json::json!([{ "name": "Mixed", "id": 7, "apps": [{ "name": "Here", "target": here, "icon": here }] }]));
+
+        bundle.start_folders = Some("not a list".into());
+        assert!(import_bundle(&db, &bundle, None).is_err());
+    }
+
+    #[test]
+    fn import_leaves_no_layout_of_a_screen_behind() {
+        let db = Db::open_file(Path::new(":memory:")).unwrap();
+        let src = Db::open_file(Path::new(":memory:")).unwrap();
+        src.kv_set("layout:D1", "[1]").unwrap();
+        db.kv_set("layout:D1", "[8]").unwrap();
+        db.kv_set("layout:D2", "[9]").unwrap();
+        let mut old = export_bundle(&Db::open_file(Path::new(":memory:")).unwrap()).unwrap();
+        // Written by a version that left out what is not set: nothing is known about the screens.
+        old.screen_settings = None;
+        import_bundle(&db, &old, None).unwrap();
+        assert_eq!(db.kv_get("layout:D2").as_deref(), Some("[9]"));
+        import_bundle(&db, &export_bundle(&src).unwrap(), None).unwrap();
+        assert_eq!((db.kv_get("layout:D1").as_deref(), db.kv_get("layout:D2")), (Some("[1]"), None));
     }
 
     #[test]

@@ -927,11 +927,11 @@ fn build() -> Table {
 
     b.sec(K("settings.weather"), Some("settings.weatherDesc"));
     b.custom(K("weather.searchCity"), Custom::Weather);
-    b.row(K("settings.cityLabel"), None, Ctl::Text(text!("Paris", providers.weather_city), 240.0));
+    b.row(K("settings.cityLabel"), None, Ctl::Text(text!("settings.cityExample", providers.weather_city), 240.0));
     b.row(
         K("settings.latLon"),
         None,
-        Ctl::Pair(number!("48.85", -90.0, 90.0, f64, providers.weather_latitude), number!("2.35", -180.0, 180.0, f64, providers.weather_longitude), [116.0, 116.0]),
+        Ctl::Pair(number!("0.00", -90.0, 90.0, f64, providers.weather_latitude), number!("0.00", -180.0, 180.0, f64, providers.weather_longitude), [116.0, 116.0]),
     );
     b.row(
         K("settings.units"),

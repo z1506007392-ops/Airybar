@@ -39,7 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::sentinel;
 
 /// Unpinned items kept (Windows' own Win+V keeps 25).
 const MAX_RECENT: usize = 25;
@@ -201,12 +200,10 @@ pub fn clear() -> Vec<ClipView> {
     mutate(|entries| entries.retain(|e| e.pinned))
 }
 
-/// Put the item back on the clipboard and paste it into the app that had focus.
+/// Put the item back on the clipboard and paste it into `target`, the window that was in front when it was picked.
 /// Returns "pasted", or "copied" when there was no window to paste into.
-pub fn paste(id: u64) -> Result<&'static str, String> {
+pub fn paste(id: u64, target: isize) -> Result<&'static str, String> {
     let content = ENTRIES.lock().iter().find(|e| e.id == id).map(|e| e.content.clone()).ok_or("this item is no longer in the history")?;
-    // The window the user was in, before anything here can move the focus.
-    let target = HWND(sentinel::last_external_foreground() as *mut core::ffi::c_void);
     write_clipboard(&content)?;
     // Most recently used goes to the top, as if copied again.
     mutate(|entries| {
@@ -217,7 +214,7 @@ pub fn paste(id: u64) -> Result<&'static str, String> {
         }
     });
 
-    if !bring_back(target) {
+    if !bring_back(HWND(target as *mut core::ffi::c_void)) {
         return Ok("copied");
     }
     send_ctrl_v()?;
