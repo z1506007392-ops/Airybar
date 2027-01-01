@@ -48,6 +48,23 @@ jobs:
           name: installer
           path: C:/BuildCache/lucent-optimized/dist/bundle/nsis/*
           if-no-files-found: error
+      # The same app as the version after this one: what the update test updates to.
+      - name: Installer of a next version
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: powershell
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $v = [version][regex]::Match($toml, '(?m)^version = "(.+)"').Groups[1].Value
+          [IO.File]::WriteAllText("$pwd\Cargo.toml", $toml.Replace("version = `"$v`"", "version = `"$($v.Major).$($v.Minor).$($v.Build + 1)`""))
+          Remove-Item -Recurse -Force C:/BuildCache/lucent-optimized/dist/bundle
+          ./scripts/build-release.ps1 -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
+          git checkout Cargo.toml Cargo.lock
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          name: next
+          path: C:/BuildCache/lucent-optimized/dist/bundle/nsis/*.exe
+          if-no-files-found: error
 
   # A clean Windows with a real older version, then the installer: the settings stay, nothing of the old one does.
   upgrade:
@@ -57,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [obsidian, nsis, msi, "1.0.0", "1.0.1", "1.0.2", "1.0.3", none]
+        from: [obsidian, nsis, msi, "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", none]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -72,4 +89,32 @@ jobs:
         if: always()
         with:
           name: upgrade-${{ matrix.from }}
+          path: upgrade-log/*
+
+  # The app updates itself to the next version, from a stand-in for GitHub; what fails or is declined changes nothing.
+  update:
+    needs: windows
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.windows.result == 'success' || inputs.installer_run) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: setup
+          run-id: ${{ inputs.installer_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: next
+          path: next
+          run-id: ${{ inputs.installer_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - shell: powershell
+        run: ./scripts/test-update.ps1 -SetupDir setup -NextDir next
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update
           path: upgrade-log/*
