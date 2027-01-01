@@ -45,6 +45,7 @@ mod shell;
 mod switcher;
 mod toast;
 mod ui;
+mod update;
 mod widgets;
 mod window_drag;
 mod watch;
@@ -3303,17 +3304,19 @@ impl App {
         Some(toast::Anchor { center_x: (p[0] + p[2] / 2.0) as i32, edge_y: if up { p[1] } else { p[1] + p[3] } as i32, up, scale: bar.scale })
     }
 
-    /// Show a toast. Under « Ne pas déranger » only system ones; none over a fullscreen app.
-    fn toast(&mut self, event_loop: &ActiveEventLoop, t: toast::Toast) {
-        let Some(bar) = self.bars.first() else { return };
+    /// Show a toast. Under « Ne pas déranger » only system ones; none over a fullscreen app. True when it shows.
+    fn toast(&mut self, event_loop: &ActiveEventLoop, t: toast::Toast) -> bool {
+        let Some(bar) = self.bars.first() else { return false };
         if self.gaming.is_some() || bar.full || (bar.dock.settings.do_not_disturb && !t.is_system()) {
-            return;
+            return false;
         }
-        let Some(anchor) = self.toast_anchor() else { return };
+        let Some(anchor) = self.toast_anchor() else { return false };
         let exclude = self.panels_excluded();
-        if let Err(e) = self.toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude) {
+        let shown = self.toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude);
+        if let Err(e) = &shown {
             eprintln!("airybar: toast: {e}");
         }
+        shown.is_ok()
     }
 
     fn toast_event(&mut self, id: WindowId, event: WindowEvent) {
@@ -3579,11 +3582,20 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, v) if topic == "toast" => match serde_json::from_value::<toast::Toast>(v) {
-                Ok(t) => self.toast(event_loop, t),
+                Ok(t) => {
+                    self.toast(event_loop, t);
+                }
                 Err(e) => eprintln!("airybar: toast: {e}"),
             },
+            UserEvent::Data(topic, v) if topic == "update:card" => {
+                if self.toast(event_loop, update::toast(self.lang, &v)) {
+                    update::seen();
+                }
+            }
             // Its window was gone or did not come back in front: the user pastes it.
-            UserEvent::Data(topic, _) if topic == "clipboard:copied" => self.toast(event_loop, toast::Toast::new("clip-copied", "success", i18n::ui(self.lang, "clipboard.copiedOnly"), None)),
+            UserEvent::Data(topic, _) if topic == "clipboard:copied" => {
+                self.toast(event_loop, toast::Toast::new("clip-copied", "success", i18n::ui(self.lang, "clipboard.copiedOnly"), None));
+            }
             UserEvent::Data(topic, v) if topic == "admin:keys" => {
                 let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
                 match failed {
@@ -3666,6 +3678,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_layout(&items);
             }
             UserEvent::Data(topic, v) => {
+                if topic == "update" && widgets::data::text(&v, "state") == "downloading" {
+                    self.toasts.set_subtitle(update::CARD, update::amount(&v));
+                }
                 self.automate(event_loop, &topic, &v);
                 let mut changed = false;
                 for bar in &mut self.bars {
@@ -4351,6 +4366,7 @@ fn main() {
     if let Err(err) = host.db().forget_secrets() {
         eprintln!("[airybar] could not delete the stored secrets: {err}");
     }
+    rt_handle.spawn(update::watch(host.clone()));
     let _ = std::thread::Builder::new().name("lucent-leftovers".into()).spawn(lucent_core::storage::leftovers::remove);
     let db_start_pins: Option<Vec<serde_json::Value>> = stored_start_pins(host.db());
     let screen_settings: std::collections::BTreeMap<String, Settings> = host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();

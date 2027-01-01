@@ -148,6 +148,9 @@ pub enum Act {
     LoadProfiles,
     /// Lucent's own settings (the Step 4 hook; main.rs runs it).
     LucentSettings,
+    /// Settings › About: ask whether there is a newer version, and install it (update.rs).
+    UpdateCheck,
+    UpdateInstall,
     /// A card on the toast overlay (main.rs shows it).
     Toast(crate::toast::Toast),
     /// Settings: city search (target "weather", query, language), answered as `geocode`.
@@ -359,6 +362,11 @@ impl Runner {
 /// Uninstall off the UI thread; a failure shows as a warning toast.
 pub fn uninstall(target: String, name: String) {
     slow("uninstall", move || report("uninstall", lucent_core::win32::uninstall::uninstall(&target, &name).map(|_| ())));
+}
+
+/// A page of this app's own, in the browser.
+pub fn open_page(url: &'static str) {
+    slow("page", move || report("open", apps_enum::open_target(url)));
 }
 
 fn slow(name: &str, f: impl FnOnce() + Send + 'static) {
@@ -721,6 +729,13 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             slow("folder-image", move || report("folder picture", folder_image(&host, owner, &instance, &title)));
         }
         Act::RefreshAll => refresh_all(host, rt),
+        Act::UpdateCheck => {
+            let host = host.clone();
+            rt.spawn(async move { crate::update::check(&host, true).await });
+        }
+        Act::UpdateInstall => {
+            rt.spawn(crate::update::install(host.clone()));
+        }
         Act::Dnd(on) => edit_settings(host, |s| s.do_not_disturb = on),
         Act::Flag(name, on) => edit_settings(host, |s| match name {
             "clear" => s.clear_mode = on,

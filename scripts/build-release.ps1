@@ -3,7 +3,9 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 #
-# Airybar has no in-app updater: a newer installer is run by hand over the installed version.
+# The app updates itself from the latest GitHub release (crates/lucent-core/src/updater.rs). It looks there for the tag
+# v<version> and the installer under exactly this name; its size and SHA-256 come from GitHub itself, so the .sha256 file is
+# only for whoever checks by hand.
 param(
     [switch]$SkipBuild,
     [string]$MakeNsis = ""

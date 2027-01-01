@@ -42,7 +42,7 @@ pub struct Toast {
     pub id: String,
     pub title: String,
     pub subtitle: Option<String>,
-    /// system, plus success / warning for results and failures.
+    /// system, plus success / warning for results and failures, and update.
     pub kind: Option<String>,
     pub action_label: Option<String>,
     pub action: Option<ToastAction>,
@@ -56,6 +56,8 @@ pub struct Toast {
 pub enum ToastAction {
     Open { target: String },
     Window { label: String },
+    /// Download and install the version on offer (update.rs).
+    Update,
     Dismiss,
 }
 
@@ -86,6 +88,7 @@ fn kind_mark(kind: Option<&str>, accent: Rgba) -> (char, Rgba) {
     match kind.unwrap_or("system") {
         "success" => (glyph::CHECK, rgba(0x22, 0xC5, 0x5E, 1.0)),
         "warning" => (glyph::WARNING, AMBER),
+        "update" => (glyph::DOWNLOAD, accent),
         _ => (glyph::BELL, accent),
     }
 }
@@ -215,6 +218,14 @@ impl Toasts {
             l.panel.show();
         }
         Ok(())
+    }
+
+    /// The second line of a card that is still up: one the user closed stays closed.
+    pub fn set_subtitle(&mut self, id: &str, line: String) {
+        if let Some(l) = self.live.iter_mut().find(|l| l.spec.id == id && !l.leaving && l.spec.subtitle.as_ref() != Some(&line)) {
+            l.spec.subtitle = Some(line);
+            l.panel.redraw();
+        }
     }
 
     /// Slots for the current stack: every card springs to its own.
@@ -362,6 +373,7 @@ impl Toasts {
             }
             match acted {
                 Some(Some(ToastAction::Open { target })) => ui.act(Act::OpenTarget(target)),
+                Some(Some(ToastAction::Update)) => ui.act(Act::UpdateInstall),
                 Some(Some(ToastAction::Window { label })) if label == "settings" => ui.act(Act::LucentSettings),
                 Some(Some(ToastAction::Window { label })) if label == "admin-keys" => ui.act(Act::UpdateAdminKeys),
                 _ => {}
