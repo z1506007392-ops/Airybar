@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANCELL
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, GetObjectW, HBITMAP, HGDIOBJ, ReleaseDC, SelectObject,
+    DeleteDC, DeleteObject, GetDC, GetObjectW, HBITMAP, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::System::Com::{
@@ -78,6 +78,8 @@ pub struct AppWindow {
     pub title: String,
     pub is_minimized: bool,
     pub is_active: bool,
+    /// The screen it is on (HMONITOR), or comes back to when it is minimized.
+    pub monitor: isize,
 }
 
 pub struct RawWindow {
@@ -808,7 +810,7 @@ mod order_tests {
             icon_key: id.into(),
             pinned_path: None,
             launch_path: None,
-            windows: windows.iter().map(|&hwnd| AppWindow { hwnd, title: String::new(), is_minimized: false, is_active: false }).collect(),
+            windows: windows.iter().map(|&hwnd| AppWindow { hwnd, title: String::new(), is_minimized: false, is_active: false, monitor: 0 }).collect(),
             is_active: false,
             opened: None,
         }
@@ -880,6 +882,7 @@ pub fn list_apps() -> Vec<AppEntry> {
         title: w.title.clone(),
         is_minimized: unsafe { IsIconic(w.hwnd).as_bool() },
         is_active: w.hwnd.0 as isize == fg_raw,
+        monitor: unsafe { MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTONEAREST) }.0 as isize,
     };
 
     let mut used = vec![false; raw.len()];

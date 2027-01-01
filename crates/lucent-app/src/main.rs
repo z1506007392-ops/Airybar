@@ -1800,6 +1800,7 @@ impl App {
             bar.renderer.set_media(m.w, m.h, &m.frames[self.media_due.map_or(0, |_| bar.dock.media_frame)].0);
         }
         bar.dock.set_attention_apps(self.flashing_apps.clone());
+        bar.dock.monitor = hmonitor(&bar.monitor).0 as isize;
         // Only upload icons used on this monitor. Widgets request their own pictures when painted.
         for key in bar.dock.set_apps(self.apps.clone()) {
             if let Some(mips) = self.icon_cache.get(&key) {

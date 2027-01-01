@@ -399,3 +399,24 @@ fn the_most_icons_setting_keeps_showing_the_same_ones() {
     d.set_apps(vec![at("a", Some(0)), at("b", None), at("c", Some(1)), at("d", None), loose("x", 2)]);
     assert_eq!(ids(&d), ["b", "a", "c"]);
 }
+
+#[test]
+fn this_screen_leaves_out_the_windows_of_the_others() {
+    let on = |mut a: AppEntry, screens: &[isize]| {
+        let window = a.windows[0].clone();
+        a.windows = screens.iter().map(|&monitor| AppWindow { monitor, ..window.clone() }).collect();
+        a
+    };
+    let list = || vec![at("a", None), on(at("b", Some(0)), &[2]), on(at("c", Some(1)), &[1, 2, 2]), on(loose("x", 2), &[2]), on(loose("y", 3), &[1])];
+    let mut d = split_dock(Vec::new());
+    d.monitor = 1;
+    d.set_apps(list());
+    settle(&mut d);
+    assert_eq!(row(&d), "a|bcxy", "all screens");
+    d.settings.apps_scope = "monitor".into();
+    d.set_apps(list());
+    settle(&mut d);
+    // b is open on the other screen only: here it is a pin. x is not pinned: it is not here at all.
+    assert_eq!(row(&d), "ab|cy");
+    assert_eq!(d.apps.iter().find(|a| a.id == "c").unwrap().windows.len(), 1);
+}

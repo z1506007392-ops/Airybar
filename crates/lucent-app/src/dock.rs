@@ -386,12 +386,27 @@ pub struct Frame {
     pub load_pictures: Vec<(String, String)>,
 }
 
+/// The windows on `monitor` only. An app without one there is closed as far as this bar goes: its pin stays, else it goes.
+fn on_screen(mut list: Vec<AppEntry>, monitor: isize) -> Vec<AppEntry> {
+    list.retain_mut(|a| {
+        a.windows.retain(|w| w.monitor == monitor);
+        a.is_active = a.windows.iter().any(|w| w.is_active);
+        if a.windows.is_empty() {
+            a.opened = None;
+        }
+        a.pinned_path.is_some() || !a.windows.is_empty()
+    });
+    list
+}
+
 pub struct Dock {
     pub settings: Settings,
     pub lang: Lang,
     pub theme: Theme,
     pub size: Size,
     pub apps: Vec<AppEntry>,
+    /// The screen this bar is on (HMONITOR), for « This screen » (`apps_scope`).
+    pub monitor: isize,
     /// How many of them come before the divider: the open ones have their own side (`split_open_apps`). All when off.
     shelf: usize,
     /// Their ids in the saved order, whichever side they are on.
@@ -550,6 +565,7 @@ impl Dock {
             theme,
             size,
             apps: Vec::new(),
+            monitor: 0,
             shelf: 0,
             home: Vec::new(),
             icons: Layers::default(),
@@ -1431,6 +1447,7 @@ impl Dock {
             self.pending = Some(list);
             return Vec::new();
         }
+        let list = if self.settings.apps_scope == "monitor" { on_screen(list, self.monitor) } else { list };
         let before = std::mem::take(&mut self.apps);
         self.arrange(list, self.settings.apps_max as usize);
         // More icons than the bar has room for: the app just opened is shown, at the end of the strip.
@@ -3608,7 +3625,7 @@ mod tests {
             icon_key: format!("{id}.exe"),
             pinned_path: Some(format!("{id}.lnk")),
             launch_path: Some(format!("{id}.lnk")),
-            windows: windows.iter().map(|&(hwnd, is_active, is_minimized)| AppWindow { hwnd, title: String::new(), is_minimized, is_active }).collect(),
+            windows: windows.iter().map(|&(hwnd, is_active, is_minimized)| AppWindow { hwnd, title: String::new(), is_minimized, is_active, monitor: 0 }).collect(),
             is_active: windows.iter().any(|w| w.1),
             opened: None,
         }
