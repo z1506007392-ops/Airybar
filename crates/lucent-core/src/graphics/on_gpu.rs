@@ -45,7 +45,8 @@ impl Drop for Picture {
 /// Pictures alive at once: the one shown, one or two the renderer's card still reads, the next one.
 const MAX_PICTURES: usize = 6;
 /// The card is this late (a game takes all of it): the picture is given up, the next one tries again.
-const WAIT: Duration = Duration::from_secs(1);
+/// The tests draw in software, on a machine that other tests keep busy: they wait longer.
+const WAIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 1 });
 
 /// One 8 x 8 group per cell: its mean brightness (gamma, WCAG linear) as two 16-bit fractions, from every 4th pixel each
 /// way as `pill_luminance` does (the glass is tinted by it: both ways must look the same), and whether any pixel
