@@ -120,6 +120,8 @@ pub struct Settings {
     pub has_completed_setup: bool,
     pub do_not_disturb: bool,
     pub launch_at_login: bool,
+    /// Ask GitHub once a day whether there is a newer version, and say so. Nothing is downloaded before a click.
+    pub update_check: bool,
     /// Keep the Settings window above other apps after it loses focus.
     pub settings_always_on_top: bool,
     /// The Settings window's own look, apart from the bar's theme: "auto" (Windows' light or dark mode) | "light" | "dark".
@@ -301,6 +303,7 @@ impl Default for Settings {
             glass_all_monitors: false,
             glass_tint: "clear".into(),
             has_completed_setup: false,
+            update_check: true,
             do_not_disturb: false,
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,

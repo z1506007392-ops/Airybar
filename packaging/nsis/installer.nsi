@@ -2,10 +2,12 @@
 ; Built by scripts/build-release.ps1, which passes /DVERSION=<x.y.z> /DEXE=<airybar.exe> /DOUTFILE=<setup.exe>.
 ;
 ; Switches:  /S         silent
-;            /RELAUNCH  start Airybar once installed
+;            /RELAUNCH  start Airybar once installed, or the version that stays when installing failed
+;                       (« /S /RELAUNCH »: the app's own updater, crates/lucent-core/src/updater.rs)
 ;            /UPDATE    what Lucent 2.x's own updater passes (« /P /R /UPDATE /ARGS »): same as /S /RELAUNCH
 ;            /WIPEDATA  (uninstaller only) also delete the settings, and those of the former names still on the PC
-;                       (kept for a former version that is still installed).
+;                       (kept for a former version that is still installed): the box on its page, ticked. Without it a
+;                       silent uninstall keeps them.
 ;
 ; Upgrade and uninstall close a running copy with « airybar.exe --quit »: WM_CLOSE to its sentinel, which
 ; restores the Windows taskbar first, then waits for it, its guardian and its Win key helper to end.
@@ -62,10 +64,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 Var Relaunch
 Var DesktopLnk
+Var Wipe
+Var WipeBox
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
@@ -76,6 +82,13 @@ LangString NeedsWin10 ${LANG_ENGLISH} "${NAME} needs 64-bit Windows 10 or later.
 LangString NeedsWin10 ${LANG_SIMPCHINESE} "${NAME} 需要 64 位 Windows 10 或更高版本。"
 LangString InUse ${LANG_ENGLISH} "$INSTDIR\${BIN} is in use. Close ${NAME} and retry."
 LangString InUse ${LANG_SIMPCHINESE} "$INSTDIR\${BIN} 正在使用中。请先关闭 ${NAME}，然后重试。"
+LangString NoRoom ${LANG_ENGLISH} "${NAME} could not be written to $INSTDIR. Check that the disk has room and that you may write there."
+LangString NoRoom ${LANG_SIMPCHINESE} "无法把 ${NAME} 写入 $INSTDIR。请检查磁盘空间，以及是否有写入权限。"
+
+LangString WipeBox ${LANG_ENGLISH} "Also delete my settings"
+LangString WipeBox ${LANG_SIMPCHINESE} "同时清除我的设置"
+LangString WipeHint ${LANG_ENGLISH} "Your theme, pinned apps, widgets, to-dos and notes on this PC. They cannot be brought back. The Airybar folder in Documents stays."
+LangString WipeHint ${LANG_SIMPCHINESE} "包括这台电脑上的主题、固定的应用、小组件、待办和笔记，清除后无法恢复。“文档”里的 Airybar 文件夹会保留。"
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -226,26 +239,50 @@ Function CloseRunning
   Delete "$PLUGINSDIR\${BIN}"
 FunctionEnd
 
+; What could not be installed leaves the version that was there, which the updater's user still needs for a taskbar.
+Function GiveUp
+  ${If} ${FileExists} "$INSTDIR\${BIN}"
+    Delete "$INSTDIR\airybar.new"
+    ${If} $Relaunch = 1
+      Exec '"$INSTDIR\${BIN}" --hide-taskbar'
+    ${EndIf}
+  ${EndIf}
+  SetErrorLevel 2
+  Abort
+FunctionEnd
+
 Section "Install"
+  ; The new exe is written whole beside the old one first (a full disk shows here, with the old one still running), then
+  ; takes its name.
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  SetOverwrite try
+  File "/oname=airybar.new" "${EXE}"
+  SetOverwrite on
+  ${If} ${Errors}
+    Delete "$INSTDIR\airybar.new"
+    MessageBox MB_ICONSTOP "$(NoRoom)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   Call CloseRunning
   SetOutPath "$INSTDIR"
-  ; The exe can stay locked a moment after its process ended (antivirus scan): retry for 5 s before asking.
+  ; The old exe can stay locked a moment after its process ended (antivirus scan): retry for 5 s before asking. What tells
+  ; is whether the new one still has its first name: « ${Errors} » would clear the error it reads.
   StrCpy $1 0
   retry:
-    ClearErrors
-    SetOverwrite try
-    File "${EXE}"
-    ${If} ${Errors}
-    ${AndIf} $1 < 10
+  Delete "$INSTDIR\${BIN}"
+  Rename "$INSTDIR\airybar.new" "$INSTDIR\${BIN}"
+  ${If} ${FileExists} "$INSTDIR\airybar.new"
+    ${If} $1 < 10
       IntOp $1 $1 + 1
       Sleep 500
       Goto retry
     ${EndIf}
-  SetOverwrite on
-  ${If} ${Errors}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(InUse)" /SD IDCANCEL IDRETRY retry
-    Abort
+    Call GiveUp
   ${EndIf}
+  ClearErrors
 
   StrCpy $DesktopLnk 0
   ; Starting with Windows goes on under the new name even if the app is not opened now. The app itself keeps this entry
@@ -321,6 +358,39 @@ SectionEnd
 
 Function un.onInit
   SetRegView 64
+  StrCpy $Wipe 0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/WIPEDATA" $1
+  ${IfNot} ${Errors}
+    StrCpy $Wipe 1
+  ${EndIf}
+FunctionEnd
+
+; The box under the folder on the confirm page, which has none of its own. The rectangles are in dialog units, so they
+; follow the page's font and the screen's scale.
+!macro UNCONTROL CLASS STYLE TEXT X Y W H OUT
+  System::Call "*(i ${X}, i ${Y}, i ${W}, i ${H}) p .r3"
+  System::Call "user32::MapDialogRect(p r1, p r3)"
+  System::Call "*$3(i .r4, i .r5, i .r6, i .r7)"
+  System::Free $3
+  System::Call 'user32::CreateWindowEx(i 0, w "${CLASS}", w "${TEXT}", i ${STYLE}, i r4, i r5, i r6, i r7, p r1, p 0, p 0, p 0) p .r8'
+  SendMessage $8 ${WM_SETFONT} $2 1
+  StrCpy ${OUT} $8
+!macroend
+
+Function un.ConfirmShow
+  FindWindow $1 "#32770" "" $HWNDPARENT
+  SendMessage $1 ${WM_GETFONT} 0 0 $2
+  !insertmacro UNCONTROL "BUTTON" "${WS_CHILD}|${WS_VISIBLE}|${WS_TABSTOP}|${BS_AUTOCHECKBOX}" "$(WipeBox)" 0 72 300 11 $WipeBox
+  !insertmacro UNCONTROL "STATIC" "${WS_CHILD}|${WS_VISIBLE}" "$(WipeHint)" 11 86 285 30 $9
+  ${If} $Wipe = 1
+    SendMessage $WipeBox ${BM_SETCHECK} ${BST_CHECKED} 0
+  ${EndIf}
+FunctionEnd
+
+Function un.ConfirmLeave
+  SendMessage $WipeBox ${BM_GETCHECK} 0 0 $Wipe
 FunctionEnd
 
 Section "Uninstall"
@@ -337,8 +407,11 @@ Section "Uninstall"
     ${EndIf}
   ${EndIf}
   Delete "$INSTDIR\${BIN}"
+  Delete "$INSTDIR\airybar.new"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  ; What the updater downloads, if the app did not get to deleting it.
+  RMDir /r "$TEMP\airybar-update"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Airybar"
@@ -350,10 +423,7 @@ Section "Uninstall"
 
   ; Settings, widgets and the taskbar state stay unless asked: an uninstall is not a reset. A former version's
   ; folder is kept while that one is installed.
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/WIPEDATA" $1
-  ${IfNot} ${Errors}
+  ${If} $Wipe = 1
     RMDir /r "$APPDATA\airybar"
     ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LucentObsidian" "InstallLocation"
     ${If} $2 == ""

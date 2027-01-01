@@ -193,6 +193,8 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("clipboard.copiedOnly", "Copied: press Ctrl+V where you want it", "Copié : appuyez sur Ctrl+V où vous voulez"),
     ("settings.adminKeysOld", "The key helper is out of date", "L'assistant clavier n'est plus à jour"),
     ("settings.adminKeysUpdate", "Update", "Mettre à jour"),
+    ("settings.updateCheck", "Tell me about new versions", "Me signaler les nouvelles versions"),
+    ("settings.updateCheckHint", "Asks GitHub once a day. Nothing is downloaded until you click Update.", "Demande à GitHub une fois par jour. Rien n'est téléchargé avant un clic sur Mettre à jour."),
     ("devices.noLevel", "Doesn't share its battery level", "Ne communique pas sa batterie"),
     ("devices.emptyHint", "No connected device found. Bluetooth devices, Logitech wireless devices and Xbox controllers appear here once they are on.", "Aucun appareil connecté. Les appareils Bluetooth, les périphériques sans fil Logitech et les manettes Xbox apparaissent ici une fois allumés."),
     ("devices.settings", "Bluetooth settings", "Paramètres Bluetooth"),

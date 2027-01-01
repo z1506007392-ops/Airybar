@@ -239,6 +239,8 @@ enum Custom {
     Recipes,
     Modules,
     About,
+    /// Whether there is a newer version, and the button that fits (update.rs).
+    Update,
 }
 
 #[derive(Clone, Copy)]
@@ -1038,8 +1040,9 @@ fn build() -> Table {
     // ------------------------------------------------ About
     b.tab = Tab::About;
     b.sec(Raw("Airybar"), None);
-    // The version this build is (updates are installed by hand: Airybar does not check for them).
     b.custom(Native(Text::About), Custom::About).bare();
+    b.custom(En("Updates"), Custom::Update).bare();
+    b.row(K("settings.updateCheck"), Some("settings.updateCheckHint"), toggle!(update_check));
     // The upstream project's MIT notice (LICENSE).
     b.row(En("License"), None, Ctl::Info(|_| "MIT · Based on Lucent Obsidian, Copyright (c) 2026 Ayoub-Yone".into(), None));
     b.t
@@ -2011,7 +2014,37 @@ impl State {
                 (300.0, h)
             }
             Custom::About => (w, 132.0),
+            Custom::Update => (w, FIELD_H),
         }
+    }
+
+    /// The state of updates at the start of the line, what can be done about it at its end.
+    fn update_line(&self, ui: &mut Ui, r: [f32; 4], c: &Ctx, p: &mut Pending) {
+        let (k, lang) = (self.k, c.lang);
+        let v = c.data.get("update");
+        let state = text(v, "state");
+        let by_hand = crate::widgets::data::flag(v, "byHand");
+        let page = Act::OpenTarget(lucent_core::updater::LATEST_PAGE.into());
+        let buttons: Vec<(&'static str, Face, Act)> = match state {
+            "checking" | "downloading" | "installing" => Vec::new(),
+            "available" if by_hand => vec![("Download page", Face::Go, page)],
+            "available" => vec![("Update", Face::Go, Act::UpdateInstall)],
+            "network" | "damaged" | "install" => vec![("Download page", Face::Plain, page), ("Try again", Face::Go, Act::UpdateInstall)],
+            "unknown" => vec![("Download page", Face::Plain, page), ("Check now", Face::Plain, Act::UpdateCheck)],
+            _ => vec![("Check now", Face::Plain, Act::UpdateCheck)],
+        };
+        let mut end = r[0] + r[2];
+        for (label, face, act) in buttons.into_iter().rev() {
+            let label = bi(lang, "", label);
+            let w = button_w(ui, label);
+            if k.button(ui, [end - w, r[1], w, FIELD_H], label, face) {
+                p.acts.push(act);
+            }
+            end -= w + 8.0;
+        }
+        let (line, bad) = crate::update::line(lang, v);
+        let line = if line.is_empty() { bi(lang, "", "Updates").to_string() } else { line };
+        ui.label(&line, 13.5, 500, r[0], (end - r[0] - 8.0).max(0.0), r[1] + FIELD_H / 2.0, Align::Start, if bad { k.link } else { k.ink });
     }
 
     fn screen_labels(&self, lang: Lang) -> Vec<String> {
@@ -2650,6 +2683,7 @@ impl State {
                 ui.label("Airybar", 26.0, 650, r[0] + 112.0, r[2] - 112.0, r[1] + 50.0, Align::Start, k.ink);
                 ui.label(&format!("v{}", env!("CARGO_PKG_VERSION")), 13.0, 400, r[0] + 112.0, r[2] - 112.0, r[1] + 75.0, Align::Start, k.muted);
             }
+            Custom::Update => self.update_line(ui, r, c, p),
         }
     }
 

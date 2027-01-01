@@ -14,4 +14,5 @@ pub mod perf;
 pub mod providers;
 pub mod search;
 pub mod storage;
+pub mod updater;
 pub mod win32;

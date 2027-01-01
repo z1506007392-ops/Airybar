@@ -1,53 +1,18 @@
 # Installs a real older version, gives it some settings, then runs the new Airybar installer over it, and checks that the
-# settings are there and that nothing of the old one is left. Every new version has to pass this. -From:
+# settings are there and that nothing of the old one is left. Every new version has to pass this (and test-update.ps1, the
+# same done by the app itself). -From:
 #   obsidian   the original author's Lucent Obsidian 3.0.25, which this app comes from, running
 #   nsis, msi  Lucent 2.1.6, running
 #   1.0.0      installed over Lucent Obsidian 3.0.25, as this app's first users did, running
 #   1.0.1      in another folder than the new one, ended as by a power cut: the Windows taskbar was not given back
-#   1.0.2, 1.0.3  in the usual folder, running: the versions before this one
+#   1.0.2, 1.0.3, 1.0.4  in the usual folder, running: the versions before this one
 #   none
 # For a throw-away machine only (CI): it installs and uninstalls for real.
-param([ValidateSet("obsidian", "nsis", "msi", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
-$ErrorActionPreference = "Stop"
-if (-not $env:CI) { throw "throw-away machines only" }
-New-Item -ItemType Directory -Force upgrade-log | Out-Null
-$script:failed = 0
-function Check($what, $ok) { Write-Host ("{0}  {1}" -f $(if ($ok) { "ok  " } else { "FAIL" }), $what); if (-not $ok) { $script:failed++ } }
-function Save-Screen($name) {
-    try {
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $b = [Windows.Forms.SystemInformation]::VirtualScreen
-        $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-        [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-        $bmp.Save("$pwd\upgrade-log\$name.png")
-    } catch { Write-Host "no screenshot: $_" }
-}
-# The app itself, without its helper processes (guardian, key helper).
-function Main-Process($name) { @(Get-CimInstance Win32_Process -Filter "Name='$name.exe'" | Where-Object { $_.CommandLine -notmatch "--lucent-" }) }
-function Read-Settings($folder) { python -c "import os,sqlite3;c=sqlite3.connect(os.environ['APPDATA']+'/$folder/lucent.db');print('\n'.join(str(r) for r in c.execute('select * from kv')))" }
-function Wait-For($seconds, $test) { for ($i = 0; $i -lt $seconds; $i++) { if (& $test) { return $true }; Start-Sleep 1 }; return $false }
+param([ValidateSet("obsidian", "nsis", "msi", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "none")][string]$From = "obsidian", [string]$SetupDir = "setup")
+. "$PSScriptRoot\test-lib.ps1"
 function Get-Setup($url, $file, $sha) {
     Invoke-WebRequest $url -OutFile $file -UseBasicParsing
     if ($sha -and (Get-FileHash ".\$file" -Algorithm SHA256).Hash -ne $sha) { throw "$url is not the file this test was written for" }
-}
-# A finished setup, a look, a pin and a picture of its own, as a real user has.
-function Seed($folder, $more) {
-    @"
-import json, os, sqlite3
-c = sqlite3.connect(os.environ['APPDATA'] + '/$folder/lucent.db')
-row = c.execute("select value from kv where key='settings'").fetchone()
-s = json.loads(row[0]) if row else {'schema': 8}
-s.update(hasCompletedSetup=True, theme='cobalt', language='zh', $more)
-pad = r'C:\Windows\notepad.exe'
-pins = [dict(target=pad, name='Kept pin', iconKey=pad, exe=pad)]
-for key, value in (('settings', json.dumps(s)), ('pinned_apps', json.dumps(pins)), ('upgrade_test', 'kept')):
-    c.execute("insert or replace into kv(key, value, updated_at) values(?, ?, 0)", (key, value))
-c.commit()
-"@ | Set-Content seed.py -Encoding ascii
-    python seed.py
-    Check "settings were seeded" ($LASTEXITCODE -eq 0)
-    New-Item -ItemType Directory -Force "$env:APPDATA\$folder\widget_media" | Out-Null
-    Set-Content "$env:APPDATA\$folder\widget_media\frame-17.gif" "kept"
 }
 # Everything on this PC that carries a former name: files, the registry (names and contents), scheduled tasks.
 function Traces {
@@ -72,25 +37,11 @@ function Traces {
     $found += @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match $name } | ForEach-Object { "task  $($_.TaskName)" })
     $found | Where-Object { $_ -notmatch $fine } | Sort-Object -Unique
 }
-Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class Tray {
-  [StructLayout(LayoutKind.Sequential)] struct AppBar { public int size; public IntPtr window; public uint message, edge; public int left, top, right, bottom; public IntPtr param; }
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string n);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint m, ref AppBar d);
-  public static bool Visible() { return IsWindowVisible(FindWindow("Shell_TrayWnd", null)); }
-  public static bool AutoHides() { var d = new AppBar(); d.size = Marshal.SizeOf(typeof(AppBar)); return (SHAppBarMessage(4, ref d).ToInt64() & 1) == 1; }
-}
-"@
 
-$uninstall = "Software\Microsoft\Windows\CurrentVersion\Uninstall"
-$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $approved = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 $airybar = "https://github.com/z1506007392-ops/Airybar/releases/download"
 $author = "https://github.com/Ayoub-Yone"
 $desk = [Environment]::GetFolderPath("Desktop")
-$new = "$env:LOCALAPPDATA\Airybar\airybar.exe"
 $autoHid = [Tray]::AutoHides()
 
 if ($From -in "obsidian", "1.0.0") {
@@ -149,10 +100,11 @@ if ($From -eq "1.0.1") {
     Start-Sleep 3
     Check "ended by force, it leaves what the Windows taskbar was like" (Test-Path "$env:APPDATA\lucent\taskbar_state.json")
 }
-if ($From -in "1.0.2", "1.0.3") {
+if ($From -in "1.0.2", "1.0.3", "1.0.4") {
     $sum = @{
         "1.0.2" = "7ccadc29c833d6d446d1654de16f9b6b8d75649360261e58e2547f4c553872f5"
         "1.0.3" = "337990e102f1b4b8b4150f959c7080d62d178dba28a35b6f0e479ca939b1e5e2"
+        "1.0.4" = "9d2fd7fe1572f3de867f566fdb4a37f5401198e4f6e4d7e177d53d6171a8fc7e"
     }[$From]
     Get-Setup "$airybar/v$From/Airybar_${From}_x64-setup.exe" older.exe $sum
     Start-Process .\older.exe "/S" -Wait
@@ -238,7 +190,7 @@ if ($From -in "obsidian", "1.0.0") {
     Check "kept: Task Manager's choice" ($choice.Airybar[0] -eq 3)
 }
 if ($From -in "obsidian", "1.0.0", "nsis") { Check "kept: the desktop shortcut" (Test-Path "$desk\Airybar.lnk") }
-if ($From -in "1.0.2", "1.0.3") { Check "the program is the new one" ((Get-FileHash $new).Hash -ne $oldHash) }
+if ($From -in "1.0.2", "1.0.3", "1.0.4") { Check "the program is the new one" ((Get-FileHash $new).Hash -ne $oldHash) }
 if ($From -eq "1.0.1") { Check "the other folder is gone" (-not (Test-Path (Split-Path $old))) }
 if ($From -eq "obsidian") {
     # A silent install may not ask for administrator rights: the app does it later, with this.
@@ -271,6 +223,7 @@ if ($From -eq "obsidian") {
 Start-Process "$env:LOCALAPPDATA\Airybar\uninstall.exe" "/S" -Wait
 Check "uninstalling closes it" (Wait-For 40 { @(Get-Process airybar -ErrorAction SilentlyContinue).Count -eq 0 })
 Check "the Windows taskbar is back as it was" (Wait-For 10 { [Tray]::Visible() -and ([Tray]::AutoHides() -eq $autoHid) })
+Check "an uninstall without a question keeps the settings" (Test-Path "$env:APPDATA\airybar\lucent.db")
 Check "nothing starts with the session any more" (-not ((Get-Item $run).Property -like "Airybar"))
 Save-Screen "3-uninstalled"
 Copy-Item "$env:APPDATA\airybar\exit.log" upgrade-log\ -ErrorAction SilentlyContinue

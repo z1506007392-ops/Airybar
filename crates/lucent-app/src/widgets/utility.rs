@@ -12,9 +12,11 @@ use serde_json::Value;
 use super::data::{flag, list, num, text};
 use super::format;
 use super::caret::Caret;
-use super::ui::{GREEN, KeyIn, RED, Ui, glyph};
-use super::{Act, Cx, DockWidget, Span};
+use super::ui::{GREEN, KeyIn, RED, Ui, glyph, text_w};
+use super::{Act, Cx, DockWidget, Span, span_width};
+use crate::dock::Measure;
 use crate::ui::paint::Align;
+use crate::ui::theme::Size;
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     Some(match id {
@@ -79,6 +81,20 @@ impl Pomodoro {
         }
     }
 
+    fn start_or_pause(&mut self, left: Duration) {
+        if self.ends.take().is_some() {
+            self.remaining = Some(left);
+        } else {
+            self.ends = Some(Instant::now() + left);
+        }
+    }
+
+    /// The widest the time gets, in either phase: the tile never changes its width.
+    fn widest(cx: &Cx) -> String {
+        let minutes = cx.settings.pomodoro_focus_minutes.max(cx.settings.pomodoro_break_minutes).max(1);
+        format::clock(f64::from(minutes) * 60.0).replace(|c: char| c.is_ascii_digit(), "0")
+    }
+
     /// The running phase ran out: the next one waits for a click, as in the WebView.
     fn finish(&mut self, cx: &Cx) -> crate::toast::Toast {
         let focus_done = self.phase == Phase::Focus;
@@ -96,28 +112,40 @@ impl Pomodoro {
 }
 
 impl DockWidget for Pomodoro {
+    /// The smallest tile has room for the whole time beside its button (« 25:… » in 100 px).
+    fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
+        let fixed = span_width(size, span);
+        if span != Span::One { fixed } else { fixed.max(10.0 + text_w(m, &Self::widest(cx), size.font + 4.0, 600).ceil() + 2.0 + 6.0 + 28.0 + 8.0) }
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         if self.ends.is_some_and(|e| Instant::now() >= e) {
             let toast = self.finish(cx);
             ui.act(Act::Toast(toast));
         }
-        ui.card(r, false);
+        let one = span == Span::One;
+        // A side bar's tile is too narrow for time and button in a row: one above the other, the whole tile is the button.
+        let column = one && cx.settings.side();
+        let pressed = ui.card(r, column);
         let running = self.ends.is_some();
         let left = self.left(cx);
         let total = self.total(cx);
         let color = if self.phase == Phase::Focus { RED } else { GREEN };
+        let clock = format::clock(left.as_secs_f64().ceil());
         let cy = r[1] + r[3] / 2.0;
-        let one = span == Span::One;
+        if column {
+            if pressed {
+                self.start_or_pause(left);
+            }
+            ui.label_ltr(&clock, cx.size.font, 600, r[0] + 1.0, r[2] - 2.0, cy - crate::widgets::ls(7.0), Align::Center, if running { color } else { cx.theme.text });
+            ui.glyph(if running { glyph::PAUSE } else { glyph::PLAY }, 11.0, r[0] + r[2] / 2.0, cy + crate::widgets::ls(9.0), color);
+            return;
+        }
         // Buttons at the reading end: play / pause (28), reset (24) on 2x1.
         let play = [ui.at(r, r[2] - 8.0 - if one { 28.0 } else { 28.0 + 4.0 + 24.0 }, 28.0), cy - crate::widgets::ls(14.0), 28.0, 28.0];
         if ui.icon_button(play, if running { glyph::PAUSE } else { glyph::PLAY }, 12.0, crate::ui::theme::ink_on(color), Some(color)) {
-            if running {
-                self.remaining = Some(left);
-                self.ends = None;
-            } else {
-                self.ends = Some(Instant::now() + left);
-            }
+            self.start_or_pause(left);
         }
         let mut text_w = r[2] - 10.0 - 8.0 - 28.0 - 6.0;
         if !one {
@@ -131,7 +159,6 @@ impl DockWidget for Pomodoro {
         let big = cx.size.font + 4.0;
         let top = if one { cy - crate::widgets::ls(7.0) } else { cy - crate::widgets::ls(11.0) };
         ui.label(&label, cx.size.small, 400, ui.at(r, 10.0, text_w), text_w, top - 2.0, Align::Start, cx.theme.muted);
-        let clock = format::clock(left.as_secs_f64().ceil());
         ui.label_ltr(&clock, big, 600, ui.at(r, 10.0, text_w), text_w, top + big * 0.75, if cx.rtl { Align::End } else { Align::Start }, if running { color } else { cx.theme.text });
         if !one {
             let frac = 1.0 - left.as_secs_f32() / total.as_secs_f32().max(1.0);
@@ -609,6 +636,31 @@ impl DockWidget for Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_smallest_pomodoro_has_room_for_its_whole_time() {
+        struct Wide;
+        impl Measure for Wide {
+            fn measure(&mut self, text: &str, style: lucent_render::TextStyle) -> [f32; 2] {
+                [text.chars().count() as f32 * style.size * 0.7, style.size]
+            }
+            fn has_icons(&self) -> bool {
+                true
+            }
+        }
+        for (focus, time) in [(25, "00:00"), (90, "0:00:00")] {
+            for id in ["compact", "medium", "large"] {
+                let size = crate::ui::theme::size(id);
+                let settings = lucent_core::storage::settings::Settings { pomodoro_focus_minutes: focus, ..Default::default() };
+                let parts = crate::widgets::CxParts { settings: &settings, theme: &crate::ui::theme::theme("dark", ""), size: &size, lang: lucent_core::i18n::Lang::Zh, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+                let data = crate::widgets::Data::default();
+                let w = Pomodoro::default().width(&parts.cx(&data, "pomodoro"), &mut Wide, Span::One, &size);
+                // What `tile` leaves for the time: 10 before it, the 6 + 28 + 8 of the button after it.
+                assert!(w - 52.0 >= time.len() as f32 * (size.font + 4.0) * 0.7, "{id} {focus}: {w}");
+                assert!(w >= span_width(&size, Span::One));
+            }
+        }
+    }
 
     #[test]
     fn pomodoro_rounds_cycle_like_the_webview() {

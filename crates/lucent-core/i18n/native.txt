@@ -296,3 +296,28 @@ Preview|预览
 Pick which screen's bar you edit at the top of this page.|打开后，在本页顶部选择要编辑哪个屏幕的栏。
 Shortcuts|快捷键
 System|跟随系统
+Updates|更新
+Tell me about new versions|有新版本时提醒我
+Asks GitHub once a day. Nothing is downloaded until you click Update.|每天向 GitHub 查一次，点了「更新」才会下载。
+Checking…|正在检查…
+Check now|检查更新
+This is the latest version|已经是最新版本
+GitHub did not answer. Try again later|没连上 GitHub，请稍后再试
+Version {version} is out|有新版本 {version}
+Downloading {version}|正在下载 {version}
+Installing {version}|正在安装 {version}
+The download did not finish|更新没有下载成功
+The download was damaged|下载的安装包已损坏，没有安装
+The update could not be installed|更新没有装上
+Airybar {version} is out|Airybar {version} 可以更新了
+Installs and restarts, settings are kept|自动下载安装并重新打开，设置会保留
+Later|以后再说
+Downloading Airybar {version}|正在下载 Airybar {version}
+Installing Airybar {version}|正在安装 Airybar {version}
+The bar is away for a few seconds|任务栏会消失几秒，马上回来
+Updated to Airybar {version}|已更新到 Airybar {version}
+Your settings are as they were|设置都还在
+What's new|更新内容
+Try again|再试一次
+Download page|下载页
+This version keeps working|现在的版本照常能用
